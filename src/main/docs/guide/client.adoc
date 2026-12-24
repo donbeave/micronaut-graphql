@@ -83,6 +83,36 @@ Use `compileGroovy` for Groovy sources or `kaptKotlin` for Kotlin kapt.
 
 Java, kapt and KSP read the option only from the compiler's processor options, so a system property of the build, which another compilation in the same JVM may have set, does not change the directory. The Groovy compiler has no processor options: pass `-Dmicronaut.graphql.client.dir=...` in the JVM arguments of its compiler daemon (`groovyOptions.forkOptions.jvmArgs`).
 
+=== Interfaces and unions
+
+A result whose type in the schema is an interface or a union is read into a Java interface or abstract class, whose `@JsonTypeInfo` names the property that tells the client which subtype to create. The document is sent as written, so select that property yourself, usually `__typename`:
+
+[source,java]
+----
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "__typename")
+@JsonSubTypes({
+    @JsonSubTypes.Type(value = Book.class, name = "Book"),
+    @JsonSubTypes.Type(value = Film.class, name = "Film")
+})
+@Serdeable
+public sealed interface Item permits Book, Film {
+}
+
+@GraphQLOperation("""
+    { items { __typename ... on Book { title } ... on Film { minutes } } }
+    """)
+List<Item> items();
+----
+
+With a schema, the processor checks that:
+
+* the property is selected for every object type that the field can give, without `@skip` or `@include`. It is an error, or a warning when `@JsonTypeInfo` has a `defaultImpl`, which such a value is then read as;
+* each of those object types has a subtype, named by `@JsonSubTypes`, `@JsonTypeName` or its simple class name, unless there is a `defaultImpl`. A missing one is a warning, as only a response with that type fails;
+* the properties of each subtype match the fields that the operation selects on its object type, those of fragments on other types left out. A nullable property that is not selected is a warning, a non-null one an error;
+* each subtype name is an object type of the schema, else it is a warning.
+
+The names and properties of subtypes are checked only when the property is `__typename`, as the values of another field are not known at build time. A `@JsonTypeInfo` that deduces the subtype is not checked, and an interface or abstract class without one is a warning.
+
 == Documents and variables
 
 Operations can be stored in `.graphql` or `.gql` files (such as `src/main/resources/graphql-client/bookById.graphql`) instead of inline strings:

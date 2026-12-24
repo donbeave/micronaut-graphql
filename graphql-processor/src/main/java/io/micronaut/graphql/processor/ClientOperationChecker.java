@@ -61,6 +61,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -538,6 +539,22 @@ final class ClientOperationChecker {
             names.add(field.getName());
         }
         return String.join(", ", names);
+    }
+
+    Optional<ClassElement> classElement(String name) {
+        return context.getClassElement(name).or(() -> context.getClassElement(name.replace('$', '.')));
+    }
+
+    /**
+     * @return whether a type that is not concrete says itself how its values are read
+     */
+    static boolean hasOwnDeserialization(ClassElement type) {
+        return type.hasAnnotation("com.fasterxml.jackson.databind.annotation.JsonDeserialize")
+            || type.hasAnnotation("tools.jackson.databind.annotation.JsonDeserialize")
+            || type.stringValue(DESERIALIZABLE, "as").isPresent()
+            || type.stringValue(DESERIALIZABLE, "using").isPresent()
+            || !type.getEnclosedElements(ElementQuery.ALL_METHODS.onlyStatic()
+                .annotated(a -> a.hasAnnotation("com.fasterxml.jackson.annotation.JsonCreator"))).isEmpty();
     }
 
     boolean isSerializable(ClassElement type) {
