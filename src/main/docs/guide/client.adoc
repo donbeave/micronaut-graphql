@@ -128,7 +128,7 @@ Two kinds of input fields need such an inclusion:
 * An input type marked `@oneOf` takes exactly one field, and rejects the others even when they are `null`. Annotate its class with `@JsonInclude(NON_NULL)`, or with `@JsonInclude(NON_ABSENT)` when it has `Optional` properties, or declare its properties as `InputValue`. With Micronaut Serialization, a class that would write a `null` or several fields for a `@oneOf` input fails compilation.
 * A nullable input field with a default value, such as `limit: Int = 10`, gets the default only when it is left out: an explicit `null` replaces the default. Annotate the property with `@JsonInclude(NON_NULL)` to get the default for a `null`, or declare it as an `InputValue` and omit it.
 
-The records of the <<build-plugins, build plugins>> declare both when they are generated with `serdeable` enabled.
+The records of the <<build-plugins, build plugins>> declare both when they are generated with `serdeable` enabled. With their `inputValues` option, every nullable input field and variable of these records is an `InputValue`.
 
 == Request customization and HTTP GET
 

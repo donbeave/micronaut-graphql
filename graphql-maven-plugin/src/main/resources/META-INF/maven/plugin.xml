@@ -408,6 +408,13 @@
           <description>The SourceEmitter style name.</description>
         </parameter>
         <parameter>
+          <name>inputValues</name>
+          <type>boolean</type>
+          <required>false</required>
+          <editable>true</editable>
+          <description>Whether nullable variables and input fields are generated as InputValue.</description>
+        </parameter>
+        <parameter>
           <name>outputDirectory</name>
           <type>java.io.File</type>
           <required>false</required>
@@ -441,6 +448,7 @@
         <nullability implementation="java.lang.String" default-value="JSPECIFY">${graphql.nullability}</nullability>
         <failOnUnmappedScalars implementation="boolean" default-value="false">${graphql.failOnUnmappedScalars}</failOnUnmappedScalars>
         <style implementation="java.lang.String" default-value="records">${graphql.style}</style>
+        <inputValues implementation="boolean" default-value="false">${graphql.inputValues}</inputValues>
         <outputDirectory implementation="java.io.File" default-value="${project.build.directory}/generated-sources/graphql">${graphql.outputDirectory}</outputDirectory>
         <mojoExecution implementation="org.apache.maven.plugin.MojoExecution" default-value="${mojoExecution}" />
         <project implementation="org.apache.maven.project.MavenProject" default-value="${project}" />

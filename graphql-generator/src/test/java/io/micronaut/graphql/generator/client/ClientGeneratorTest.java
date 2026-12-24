@@ -73,7 +73,7 @@ class ClientGeneratorTest {
 
         GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(new ClientGeneratorConfig(
             List.of(schema, mistyped), List.of(operations), dir.resolve("out"), "example.client", false, Map.of(), dir,
-            NullabilityMode.JSPECIFY, false, ClientGeneratorConfig.DEFAULT_STYLE)));
+            NullabilityMode.JSPECIFY, false, ClientGeneratorConfig.DEFAULT_STYLE, false)));
 
         assertTrue(e.getMessage().contains("No GraphQL schema files found in [" + mistyped + "]"), e.getMessage());
         assertFalse(Files.exists(dir.resolve("out")));
@@ -872,7 +872,7 @@ class ClientGeneratorTest {
         ClientGeneratorConfig config = new ClientGeneratorConfig(
             List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops/send.graphql"), dir.resolve("ops/at.graphql")),
             dir.resolve("out"), "example.client", false, Map.of(), dir, NullabilityMode.JSPECIFY, true,
-            ClientGeneratorConfig.DEFAULT_STYLE);
+            ClientGeneratorConfig.DEFAULT_STYLE, false);
 
         GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(config));
 
@@ -887,6 +887,40 @@ class ClientGeneratorTest {
         assertTrue(e.getMessage().contains("ops/send.graphql:1:15: The variable $file"), e.getMessage());
         assertTrue(e.getMessage().contains("schema.graphqls:2:1: The scalar Stamp has no Java type mapping"), e.getMessage());
         assertFalse(Files.exists(dir.resolve("out")));
+    }
+
+    @Test
+    void nullableVariablesAndInputFieldsAreInputValuesByOption() {
+        Fixtures.write(dir, "schema.graphqls", """
+            type Query { a: String }
+            type Mutation { edit(edit: BookEdit!, key: Key, note: String = "x", count: Int): String }
+            input BookEdit { must: Int!, title: String, limit: Int = 10, tags: [String!], next: BookEdit, other: Other, value: InputValue }
+            input Other { edits: [BookEdit] }
+            input Key @oneOf { id: ID, isbn: String }
+            enum InputValue { A }
+            """);
+        Fixtures.write(dir, "ops/ops.graphql", """
+            mutation Edit($edit: BookEdit!, $key: Key, $note: String, $count: Int) {
+              edit(edit: $edit, key: $key, note: $note, count: $count)
+            }
+            """);
+
+        ClientGenerator.generate(new ClientGeneratorConfig(List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
+            dir.resolve("out"), "example.client", true, Map.of(), dir, NullabilityMode.JSPECIFY, false,
+            ClientGeneratorConfig.DEFAULT_STYLE, true));
+
+        String input = Fixtures.read(dir.resolve("out/example/client/BookEdit.java"));
+        for (String component : List.of("InputValue<String> title", "InputValue<Integer> limit", "InputValue<List<String>> tags",
+            "InputValue<BookEdit> next", "InputValue<Other> other", "InputValue<InputValue_> value")) {
+            assertTrue(input.contains(component), component + " in " + input);
+        }
+        assertFalse(input.contains("InputValue<Integer> must"), input);
+        String key = Fixtures.read(dir.resolve("out/example/client/Key.java"));
+        assertFalse(key.contains("InputValue"), key);
+        String operation = Fixtures.read(dir.resolve("out/example/client/EditMutation.java"));
+        assertTrue(operation.contains("InputValue<String> note"), operation);
+        assertTrue(operation.contains("InputValue<Integer> count"), operation);
+        assertEquals(List.of(), Fixtures.compile(dir.resolve("out"), dir.resolve("classes")));
     }
 
     @Test
@@ -995,7 +1029,7 @@ class ClientGeneratorTest {
         ClientGeneratorConfig cfg = new ClientGeneratorConfig(
             List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
             dir.resolve("out"), "example.client", false, Map.of(), dir,
-            NullabilityMode.NONE, false, ClientGeneratorConfig.DEFAULT_STYLE
+            NullabilityMode.NONE, false, ClientGeneratorConfig.DEFAULT_STYLE, false
         );
         ClientGenerator.Result result = ClientGenerator.generate(cfg);
 
@@ -1107,7 +1141,7 @@ class ClientGeneratorTest {
         ClientGeneratorConfig cfg = new ClientGeneratorConfig(
             List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
             dir.resolve("out"), "example.client", false, Map.of(), dir,
-            NullabilityMode.JSPECIFY, true, ClientGeneratorConfig.DEFAULT_STYLE
+            NullabilityMode.JSPECIFY, true, ClientGeneratorConfig.DEFAULT_STYLE, false
         );
         GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(cfg));
 
@@ -1132,7 +1166,7 @@ class ClientGeneratorTest {
         ClientGenerator.Result result = ClientGenerator.generate(new ClientGeneratorConfig(
             List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
             dir.resolve("out"), "example.client", false, Map.of("Book.published", "java.time.Instant"), dir,
-            NullabilityMode.JSPECIFY, true, ClientGeneratorConfig.DEFAULT_STYLE));
+            NullabilityMode.JSPECIFY, true, ClientGeneratorConfig.DEFAULT_STYLE, false));
 
         assertEquals(List.of(), result.warnings());
         assertTrue(Fixtures.read(dir.resolve("out/example/client/GetBookQuery.java")).contains("@Nullable Instant published"));
@@ -1206,7 +1240,7 @@ class ClientGeneratorTest {
         ClientGeneratorConfig badStyle = new ClientGeneratorConfig(
             List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
             dir.resolve("out"), "example.client", false, Map.of(), dir,
-            NullabilityMode.JSPECIFY, false, "nonexistent"
+            NullabilityMode.JSPECIFY, false, "nonexistent", false
         );
         IllegalArgumentException iae = assertThrows(IllegalArgumentException.class, () -> ClientGenerator.generate(badStyle));
         assertTrue(iae.getMessage().contains("Unknown GraphQL client style 'nonexistent'"), iae.getMessage());
@@ -1220,7 +1254,7 @@ class ClientGeneratorTest {
             ClientGeneratorConfig custom = new ClientGeneratorConfig(
                 List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
                 dir.resolve("out"), "example.client", false, Map.of(), dir,
-                NullabilityMode.JSPECIFY, false, "stub"
+                NullabilityMode.JSPECIFY, false, "stub", false
             );
             ClientGenerator.Result result = ClientGenerator.generate(custom);
             assertEquals(List.of("Stub.java"), result.files().stream().map(f -> f.getFileName().toString()).toList());
@@ -1485,7 +1519,7 @@ class ClientGeneratorTest {
 
     private ClientGeneratorConfig stubConfig(Map<String, String> scalars, boolean failOnUnmappedScalars) {
         return new ClientGeneratorConfig(List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
-            dir.resolve("out"), "example.client", false, scalars, dir, NullabilityMode.JSPECIFY, failOnUnmappedScalars, "stub");
+            dir.resolve("out"), "example.client", false, scalars, dir, NullabilityMode.JSPECIFY, failOnUnmappedScalars, "stub", false);
     }
 
     private ClientGenerator.Result generateWith(Class<? extends SourceEmitter> emitter, ClientGeneratorConfig config) throws Exception {

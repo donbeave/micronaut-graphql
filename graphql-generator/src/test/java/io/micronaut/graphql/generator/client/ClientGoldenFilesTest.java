@@ -43,6 +43,6 @@ class ClientGoldenFilesTest {
         ClientGenerator.generate(new ClientGeneratorConfig(
             List.of(SOURCES.resolve("schema.graphqls")), List.of(SOURCES.resolve("operations.graphql")),
             dir.resolve("out"), "example.client", serdeable, scalars, null, nullability, false,
-            ClientGeneratorConfig.DEFAULT_STYLE));
+            ClientGeneratorConfig.DEFAULT_STYLE, false));
     }
 }

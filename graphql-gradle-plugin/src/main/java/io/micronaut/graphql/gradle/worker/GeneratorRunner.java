@@ -141,7 +141,8 @@ final class GeneratorRunner {
                 baseDirectory(parameters),
                 NullabilityMode.parse(parameters.getNullability().get()),
                 parameters.getFailOnUnmappedScalars().get(),
-                parameters.getStyle().get()
+                parameters.getStyle().get(),
+                parameters.getInputValues().get()
             ));
         } catch (GraphQLSourceException e) {
             throw new GradleException(e.getMessage());

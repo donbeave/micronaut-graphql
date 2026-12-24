@@ -70,6 +70,13 @@ public abstract class GraphQLClientExtension {
     public abstract Property<String> getStyle();
 
     /**
+     * @return whether nullable variables and input fields are generated as
+     * {@code io.micronaut.graphql.InputValue}, which the project then needs from
+     * {@code io.micronaut.graphql:micronaut-graphql-annotations}; by default {@code false}
+     */
+    public abstract Property<Boolean> getInputValues();
+
+    /**
      * @return the directory of the generated sources, by default
      * {@code build/generated/sources/graphql-client}
      */

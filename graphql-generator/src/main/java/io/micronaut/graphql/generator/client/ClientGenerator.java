@@ -188,9 +188,15 @@ public final class ClientGenerator {
         this.classpathScalars = classpathScalars;
         // simple names a nested record must not shadow
         reservedNames.addAll(List.of("String", "Integer", "Double", "Boolean", "Object", "List", SERDEABLE, VARIABLES));
+        // the types that the sources import from other packages
+        Set<String> imported = new HashSet<>();
         if (config.nullability() == NullabilityMode.JSPECIFY) {
-            reservedNames.addAll(JSPECIFY_ANNOTATIONS);
+            imported.addAll(JSPECIFY_ANNOTATIONS);
         }
+        if (config.inputValues()) {
+            imported.add("InputValue");
+        }
+        reservedNames.addAll(imported);
         ClientGeneratorConfig.DEFAULT_SCALARS.values().forEach(reservedNames::add);
         classpathScalars.values().stream()
             .filter(type -> !type.contains("."))
@@ -219,9 +225,7 @@ public final class ClientGenerator {
             .forEach(type -> qualifiedNameRoots.addAll(qualifiedNameRoots(type)));
         reservedNames.addAll(qualifiedNameRoots);
         typeNames.putAll(escape(generatedTypes, name ->
-            isReservedTypeName(name)
-                || qualifiedNameRoots.contains(name)
-                || (config.nullability() == NullabilityMode.JSPECIFY && JSPECIFY_ANNOTATIONS.contains(name))));
+            isReservedTypeName(name) || qualifiedNameRoots.contains(name) || imported.contains(name)));
         reservedNames.addAll(typeNames.values());
     }
 
@@ -444,7 +448,8 @@ public final class ClientGenerator {
                 componentName(variable.getName(), used, Set.of()),
                 variable.getName(),
                 variableTypeRef(variable.getType()),
-                null), Presence.WRITE));
+                null), config.inputValues() && !(variable.getType() instanceof NonNullType)
+                    ? Presence.OMITTABLE : Presence.WRITE));
         }
         checkConstructorSize(inputFields(variables), className + "." + VARIABLES,
             "declare fewer variables in the operation, for example with an input object", operation.getSourceLocation());
@@ -673,18 +678,31 @@ public final class ClientGenerator {
         List<InputFieldModel> fields = new ArrayList<>();
         Set<String> used = new HashSet<>();
         for (GraphQLInputObjectField field : input.getFieldDefinitions()) {
-            boolean omitNull = input.isOneOf() || field.hasSetDefaultValue() && !GraphQLTypeUtil.isNonNull(field.getType());
             fields.add(new InputFieldModel(new FieldModel(
                 componentName(field.getName(), used, Set.of()),
                 field.getName(),
                 schemaTypeRef(field.getType(), null, input.getName(), field.getName(), false, false),
-                field.getDescription()), omitNull ? Presence.OMIT_NULL : Presence.WRITE));
+                field.getDescription()), presence(input, field)));
         }
         String javaName = typeNames.get(input.getName());
         checkConstructorSize(inputFields(fields), javaName, "the record of an input object has a component for each field it"
             + " declares in the schema, whatever the operations set, so " + input.getName() + " needs fewer fields in the schema",
             input.getDefinition() == null ? null : input.getDefinition().getSourceLocation());
         return new InputModel(javaName, input.getName(), input.getDescription(), fields);
+    }
+
+    private Presence presence(GraphQLInputObjectType input, GraphQLInputObjectField field) {
+        // a @oneOf input takes one field, and no null for another
+        if (input.isOneOf()) {
+            return Presence.OMIT_NULL;
+        }
+        if (GraphQLTypeUtil.isNonNull(field.getType())) {
+            return Presence.WRITE;
+        }
+        if (config.inputValues()) {
+            return Presence.OMITTABLE;
+        }
+        return field.hasSetDefaultValue() ? Presence.OMIT_NULL : Presence.WRITE;
     }
 
     private EnumModel lowerEnum(GraphQLEnumType enumType) {

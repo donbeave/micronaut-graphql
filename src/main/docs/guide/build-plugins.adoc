@@ -78,6 +78,7 @@ graphql {
         nullability = "JSPECIFY"
         failOnUnmappedScalars = false
         style = "records"
+        inputValues = false
         outputDirectory = layout.buildDirectory.dir("generated/sources/graphql-client")
     }
 }
@@ -297,6 +298,10 @@ The parameters mirror the Gradle extension, with Maven paths:
 |`false`
 |`generate-client`
 
+|`inputValues` (`graphql.inputValues`)
+|`false`
+|`generate-client`
+
 |`style` (`graphql.style`)
 |`records` (resolved via the `SourceEmitter` SPI)
 |`generate-client`
@@ -374,6 +379,7 @@ public record GetBookQuery(
 * Scalars map to `String` (`ID`, `String`), `Integer` (`Int`), `Double` (`Float`) and `Boolean` (`Boolean`). The scalars that Micronaut GraphQL provides to code-first schemas map to `Long` (`Long`), `BigInteger`, `BigDecimal`, `java.time.LocalDate` (`Date`), `java.time.LocalDateTime` (`LocalDateTime`), `java.time.OffsetDateTime` (`DateTime`) and `String` (`Time`, which can have an offset or not). A scalar of one of these names that a service writes in another form needs a mapping of its own. Add to these any mappings discovered from `META-INF/micronaut/graphql/scalars.properties` on the generator classpath (`fully.qualified.Type=ScalarName`). Override them per scalar or per field (`Type.field`) with `scalars` (for example `Date` to `java.time.LocalDate`, or `Book.published` to `java.time.Instant`). Unmapped custom scalars are generated as `Object` with a warning, or fail generation when `failOnUnmappedScalars = true`. Uploads are not supported: a variable of an operation whose type is `Upload`, or an input object with an `Upload` field, fails validation and generation, mapped or not. To leave such an operation out of the client, move it out of the operation sources, or into a file that does not end in `.graphql` or `.gql`.
 * Generation runs through the experimental `SourceEmitter` SPI of the package `io.micronaut.graphql.generator.model` (default style `records`, implemented via Micronaut SourceGen). Additional styles, whose target is `CLIENT`, can be registered with `ServiceLoader` and selected via `style`; two of the same name fail the generation. An emitter reads a `GeneratorModel`, which has the fields of the fragments merged into each selection as well as the fragments themselves, and returns `SourceFile` objects, of any extension, in the generated package or its subpackages: a file outside of them fails the generation. The command line does not delete the files of a subpackage that a style no longer writes to; the build plugins do.
 * With `serdeable` enabled, the types are annotated with `@Serdeable`, and fields whose name is a Java keyword get a `@JsonProperty` with the GraphQL name; the project then needs `micronaut-serde-jackson`, which brings the Jackson annotations as well, on its classpath, and the `micronaut-serde-processor` annotation processor. The fields of `@oneOf` inputs, and nullable input fields with a default value, are annotated with `@JsonInclude(JsonInclude.Include.NON_NULL)`: a `null` is left out, since a `@oneOf` input rejects it and it would replace the default value.
+* With `inputValues`, the nullable variables and the nullable fields of input objects are api:graphql.InputValue[]: `InputValue.omitted()` leaves one out, so that the service keeps the value or applies its default, `InputValue.nullValue()` sends `null`, and `InputValue.of(value)` sends the value. Without it, a `null` is sent for them, except for input fields with a default value. The fields of `@oneOf` inputs are unchanged. The project needs `io.micronaut.graphql:micronaut-graphql-annotations`, which the GraphQL client brings, and `serdeable` or a JSON mapper that knows `InputValue`.
 * Names that Java does not accept get a `+_+` suffix: fields and enum values named like a Java keyword, and enums and input objects named like a keyword or a restricted identifier (`record`, `var`, `yield`, `sealed`, `permits`). The suffix is repeated when the name is taken, so the inputs `class` and `+class_+` become `+class__+` and `+class_+`. Enums and input objects named like the first identifier of a qualified name the generated sources use (`java`, `io`, `com`, or that of `packageName` or of a scalar mapping) get the suffix too, since they would hide that package.
 * When an enum or input object has the name of a type the sources use (such as `Integer`, `Double`, `Object`, `List` or `Serdeable`), the sources qualify that type (`java.lang.Integer`). An input object or enum named `Variables` is referred to by its qualified name in operations, where `Variables` is the nested record.
 * Operations must be named, and all the operation files form one document, so a fragment declared in one file can be used in another. A fragment that no operation uses is a warning, and generates nothing.
@@ -391,4 +397,4 @@ java -cp micronaut-graphql-generator.jar:graphql-java.jar:... io.micronaut.graph
     validate --schema src/main/resources/graphql --operations src/main/graphql
 ----
 
-The commands are `validate`, `diff`, `update-baseline` and `generate-client`, with the options `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars` and `--style <name>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
+The commands are `validate`, `diff`, `update-baseline` and `generate-client`, with the options `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars`, `--style <name>` and `--input-values`. The exit code is `1` when the sources have problems or the schema has breaking changes.

@@ -108,6 +108,13 @@ public class GenerateClientMojo extends AbstractGraphQLMojo {
     String style = ClientGeneratorConfig.DEFAULT_STYLE;
 
     /**
+     * Whether nullable variables and input fields are generated as {@code io.micronaut.graphql.InputValue}, which
+     * the project then needs from {@code io.micronaut.graphql:micronaut-graphql-annotations}.
+     */
+    @Parameter(property = "graphql.inputValues", defaultValue = "false")
+    boolean inputValues;
+
+    /**
      * The directory of the generated sources.
      */
     @Parameter(property = "graphql.outputDirectory", defaultValue = "${project.build.directory}/generated-sources/graphql")
@@ -150,7 +157,7 @@ public class GenerateClientMojo extends AbstractGraphQLMojo {
         try {
             result = ClientGenerator.generate(new ClientGeneratorConfig(schema, List.of(operationsDirectory.toPath()),
                 outputDirectory.toPath(), packageName, serdeable, scalars == null ? Map.of() : scalars, baseDirectory(),
-                NullabilityMode.parse(nullability), failOnUnmappedScalars, style));
+                NullabilityMode.parse(nullability), failOnUnmappedScalars, style, inputValues));
         } catch (GraphQLSourceException e) {
             throw new MojoFailureException(e.getMessage(), e);
         }

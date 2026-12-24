@@ -103,6 +103,18 @@ class GraphQLGradlePluginFunctionalTest {
     }
 
     @Test
+    void generatesInputValuesByOption() {
+        write("build.gradle", BUILD + "\ngraphql { client { inputValues = true } }\n");
+        write("src/main/resources/graphql/schema.graphqls", SCHEMA);
+        write("src/main/graphql/book.graphql", "mutation AddBook($input: BookInput!) { addBook(input: $input) { id } }");
+
+        run("graphqlGenerateClient");
+
+        String input = read("build/generated/sources/graphql-client/graphql/client/BookInput.java");
+        assertTrue(input.contains("InputValue<Genre> genre"), input);
+    }
+
+    @Test
     void validateFailsWithTheLocationOfEachProblem() {
         write("build.gradle", BUILD);
         write("src/main/resources/graphql/schema.graphqls", SCHEMA);

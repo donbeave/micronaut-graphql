@@ -53,6 +53,9 @@ import java.util.TreeMap;
  * @param failOnUnmappedScalars whether an unmapped custom scalar causes generation to fail instead of
  *                              generating {@code Object} with a warning
  * @param style                 the {@link SourceEmitter#name()} style to use, defaulting to {@value #DEFAULT_STYLE}
+ * @param inputValues           whether the nullable variables and fields of input objects are generated as
+ *                              {@code io.micronaut.graphql.InputValue}, which tells a value that is left out from a
+ *                              {@code null}, except the fields of {@code @oneOf} inputs; {@code false} by default
  * @since 6.0.0
  */
 public record ClientGeneratorConfig(
@@ -65,7 +68,8 @@ public record ClientGeneratorConfig(
     @Nullable Path baseDir,
     NullabilityMode nullability,
     boolean failOnUnmappedScalars,
-    String style
+    String style,
+    boolean inputValues
 ) {
 
     /**
@@ -145,7 +149,7 @@ public record ClientGeneratorConfig(
         @Nullable Path baseDir
     ) {
         this(schemaSources, operationSources, outputDirectory, packageName, serdeable, scalars, baseDir,
-            NullabilityMode.JSPECIFY, false, DEFAULT_STYLE);
+            NullabilityMode.JSPECIFY, false, DEFAULT_STYLE, false);
     }
 
     /**

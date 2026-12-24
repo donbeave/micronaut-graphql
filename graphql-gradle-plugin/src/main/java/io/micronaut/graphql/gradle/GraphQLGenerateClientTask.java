@@ -98,6 +98,12 @@ public abstract class GraphQLGenerateClientTask extends AbstractGraphQLTask {
     public abstract Property<String> getStyle();
 
     /**
+     * @return whether nullable variables and input fields are generated as {@code InputValue}
+     */
+    @Input
+    public abstract Property<Boolean> getInputValues();
+
+    /**
      * @return the directory of the generated sources
      */
     @OutputDirectory
@@ -145,6 +151,7 @@ public abstract class GraphQLGenerateClientTask extends AbstractGraphQLTask {
             parameters.getNullability().set(getNullability());
             parameters.getFailOnUnmappedScalars().set(getFailOnUnmappedScalars());
             parameters.getStyle().set(getStyle());
+            parameters.getInputValues().set(getInputValues());
             parameters.getBaseDirectory().set(getBaseDirectory());
         });
     }

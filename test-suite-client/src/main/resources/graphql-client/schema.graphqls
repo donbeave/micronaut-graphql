@@ -6,6 +6,7 @@ type Query {
 type Mutation {
     addBook(input: BookInput!): Book!
     updateBook(id: ID!, patch: BookPatch!): String!
+    editBook(edit: BookEdit!, note: String): String!
 }
 
 type Subscription {
@@ -16,6 +17,13 @@ type Book {
     id: ID!
     title: String!
     tags: [String!]!
+}
+
+input BookEdit {
+    must: Int!
+    title: String
+    tags: [String!]
+    next: BookEdit
 }
 
 input BookPatch {

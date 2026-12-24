@@ -136,6 +136,7 @@ public final class GraphQLGradlePlugin implements Plugin<Project> {
         client.getNullability().convention("JSPECIFY");
         client.getFailOnUnmappedScalars().convention(false);
         client.getStyle().convention("records");
+        client.getInputValues().convention(false);
         client.getOutputDirectory().convention(layout.getBuildDirectory().dir("generated/sources/graphql-client"));
 
         TaskContainer tasks = project.getTasks();
@@ -177,6 +178,7 @@ public final class GraphQLGradlePlugin implements Plugin<Project> {
             task.getNullability().convention(client.getNullability());
             task.getFailOnUnmappedScalars().convention(client.getFailOnUnmappedScalars());
             task.getStyle().convention(client.getStyle());
+            task.getInputValues().convention(client.getInputValues());
             task.getOutputDirectory().convention(client.getOutputDirectory());
             task.getBaseDirectory().convention(projectDirectory);
         });

@@ -41,6 +41,12 @@ public record InputFieldModel(FieldModel field, Presence presence) {
          * It is left out: for the fields of a {@code @oneOf} input, which takes one field, and the nullable input
          * fields that have a default value, which an explicit {@code null} would replace.
          */
-        OMIT_NULL
+        OMIT_NULL,
+
+        /**
+         * It differs from a value that is left out, so the Java type is an {@code io.micronaut.graphql.InputValue} of
+         * the type of the field, which says whether there is a value.
+         */
+        OMITTABLE
     }
 }

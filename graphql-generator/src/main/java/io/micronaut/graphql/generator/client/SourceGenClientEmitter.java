@@ -64,6 +64,7 @@ public final class SourceGenClientEmitter implements SourceEmitter {
     private static final String JSON_PROPERTY_ANNOTATION = "com.fasterxml.jackson.annotation.JsonProperty";
     private static final String JSON_INCLUDE_ANNOTATION = "com.fasterxml.jackson.annotation.JsonInclude";
     private static final String NULLABLE_ANNOTATION = "org.jspecify.annotations.Nullable";
+    private static final String INPUT_VALUE = "io.micronaut.graphql.InputValue";
     private static final String STRING = "String";
     private static final Set<String> LANG_TYPES = Set.of(
         STRING, "Object", "Boolean", "Byte", "Short", "Character", "Integer", "Long", "Float", "Double"
@@ -77,10 +78,9 @@ public final class SourceGenClientEmitter implements SourceEmitter {
     private static final AnnotationDef NULLABLE_DEF =
         AnnotationDef.builder(ClassTypeDef.of(NULLABLE_ANNOTATION)).build();
     private static final ClassTypeDef INCLUDE_TYPE = ClassTypeDef.of(JSON_INCLUDE_ANNOTATION + "$Include", true);
-    private static final AnnotationDef INCLUDE_NON_NULL_DEF =
-        AnnotationDef.builder(ClassTypeDef.of(JSON_INCLUDE_ANNOTATION))
-            .addMember("value", INCLUDE_TYPE.getStaticField("NON_NULL", INCLUDE_TYPE))
-            .build();
+    private static final AnnotationDef INCLUDE_NON_NULL_DEF = include("NON_NULL");
+    // an InputValue is absent when it is omitted, whatever the inclusion of the mapper, and not when it is null
+    private static final AnnotationDef INCLUDE_NON_ABSENT_DEF = include("NON_ABSENT");
 
     private final JavaPoetSourceGenerator generator = new JavaPoetSourceGenerator();
 
@@ -89,6 +89,12 @@ public final class SourceGenClientEmitter implements SourceEmitter {
      */
     public SourceGenClientEmitter() {
         // for the service loader, which needs a public constructor
+    }
+
+    private static AnnotationDef include(String value) {
+        return AnnotationDef.builder(ClassTypeDef.of(JSON_INCLUDE_ANNOTATION))
+            .addMember("value", INCLUDE_TYPE.getStaticField(value, INCLUDE_TYPE))
+            .build();
     }
 
     @Override
@@ -182,14 +188,18 @@ public final class SourceGenClientEmitter implements SourceEmitter {
         for (InputFieldModel recordComponent : record.components()) {
             FieldModel component = recordComponent.field();
             PropertyDef.PropertyDefBuilder propBuilder = PropertyDef.builder(component.javaName())
-                .ofType(toTypeDef(component.type(), model.nullability()));
+                .ofType(recordComponent.presence() == Presence.OMITTABLE
+                    // the InputValue is never null, and neither is the type argument: it holds the null itself
+                    ? TypeDef.parameterized(ClassTypeDef.of(INPUT_VALUE), toTypeDef(component.type(), NullabilityMode.NONE, model.nullability()))
+                    : toTypeDef(component.type(), model.nullability(), model.nullability()));
             if (model.serdeable() && !component.javaName().equals(component.graphQLName())) {
                 propBuilder.addAnnotation(AnnotationDef.builder(ClassTypeDef.of(JSON_PROPERTY_ANNOTATION))
                     .addMember("value", component.graphQLName())
                     .build());
             }
-            if (model.serdeable() && recordComponent.presence() == Presence.OMIT_NULL) {
-                propBuilder.addAnnotation(INCLUDE_NON_NULL_DEF);
+            if (model.serdeable() && recordComponent.presence() != Presence.WRITE) {
+                propBuilder.addAnnotation(recordComponent.presence() == Presence.OMITTABLE
+                    ? INCLUDE_NON_ABSENT_DEF : INCLUDE_NON_NULL_DEF);
             }
             builder.addProperty(propBuilder.build());
         }
@@ -218,19 +228,24 @@ public final class SourceGenClientEmitter implements SourceEmitter {
         return builder.build();
     }
 
-    private TypeDef toTypeDef(TypeRef typeRef, NullabilityMode nullability) {
+    /**
+     * @param typeRef  the type
+     * @param outer    the annotations of the type itself
+     * @param elements the annotations of the elements of a list
+     */
+    private TypeDef toTypeDef(TypeRef typeRef, NullabilityMode outer, NullabilityMode elements) {
         return switch (typeRef) {
             case TypeRef.Primitive primitive -> toPrimitive(primitive.name());
             case TypeRef.ClassRef classRef -> {
                 ClassTypeDef raw = ClassTypeDef.of(classRef.qualifiedName(), classRef.nested());
-                yield classRef.nullable() && nullability == NullabilityMode.JSPECIFY
+                yield classRef.nullable() && outer == NullabilityMode.JSPECIFY
                     ? raw.annotated(NULLABLE_DEF)
                     : raw;
             }
             case TypeRef.ListRef listRef -> {
-                TypeDef element = toTypeDef(listRef.element(), nullability);
+                TypeDef element = toTypeDef(listRef.element(), elements, elements);
                 TypeDef parameterized = TypeDef.parameterized(ClassTypeDef.of(List.class), element);
-                yield listRef.nullable() && nullability == NullabilityMode.JSPECIFY
+                yield listRef.nullable() && outer == NullabilityMode.JSPECIFY
                     ? parameterized.annotated(NULLABLE_DEF)
                     : parameterized;
             }
