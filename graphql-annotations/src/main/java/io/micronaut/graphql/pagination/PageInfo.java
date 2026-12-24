@@ -15,6 +15,7 @@
  */
 package io.micronaut.graphql.pagination;
 
+import io.micronaut.core.annotation.AccessorsStyle;
 import io.micronaut.core.annotation.Introspected;
 import org.jspecify.annotations.Nullable;
 
@@ -28,5 +29,7 @@ import org.jspecify.annotations.Nullable;
  * @since 6.0.0
  */
 @Introspected
+// see Connection
+@AccessorsStyle(readPrefixes = "")
 public record PageInfo(boolean hasNextPage, boolean hasPreviousPage, @Nullable String startCursor, @Nullable String endCursor) {
 }
