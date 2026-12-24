@@ -56,6 +56,8 @@ final class Observations {
      * Whether the caller subscribed to the payloads, which then complete the observations.
      */
     private volatile boolean subscribed;
+    // why the operation ended before its payloads did, whose initial result has data
+    private volatile @Nullable GraphQLRequestOutcome stopped;
     // guarded by this: the initial result, once there is one
     private @Nullable IncrementalExecutionResult initial;
     // guarded by this: what ended the payloads of each execution before there was an initial result
@@ -78,9 +80,10 @@ final class Observations {
             return;
         }
         try {
-            context.propagate(() -> completeEach(outcome, result, error));
+            ContextCleanup.run(context, () -> completeEach(outcome, result, error));
         } catch (Throwable e) {
-            LOG.warn("The context of a GraphQL request could not be restored for its observers", e);
+            // of the context, as the failure of an observer is caught
+            LOG.warn("The context of a GraphQL request could not be left after its observers were told", e);
         }
     }
 
@@ -92,6 +95,16 @@ final class Observations {
                 LOG.warn("Observer of a GraphQL request failed", e);
             }
         }
+    }
+
+    /**
+     * Records that the operation is ended before its payloads are all delivered, which is then
+     * the outcome of the request.
+     *
+     * @param outcome why it ended
+     */
+    void stopped(GraphQLRequestOutcome outcome) {
+        stopped = outcome;
     }
 
     /**
@@ -125,7 +138,13 @@ final class Observations {
             }
         }
         if (first.getIncrementalItemPublisher() == payloads && !completed.get()) {
+            boolean timedOut = last.getIncremental() != null && last.getIncremental().stream()
+                    .anyMatch(item -> item.getErrors() != null
+                            && item.getErrors().stream().anyMatch(error -> error.getErrorType() == GraphQLErrorType.TIMEOUT));
             addErrors(last);
+            // the last payload of an operation that is ended says why: it timed out, or it is
+            // shutting down
+            stopped(timedOut ? GraphQLRequestOutcome.TIMEOUT : GraphQLRequestOutcome.CANCELLED);
             completeWith(first);
         }
     }
@@ -145,7 +164,8 @@ final class Observations {
         synchronized (payloadErrors) {
             whole = ExecutionResult.newExecutionResult().from(first).addErrors(payloadErrors).build();
         }
-        complete(GraphQLRequestOutcome.of(whole, null), whole, null);
+        GraphQLRequestOutcome ended = stopped;
+        complete(ended != null ? ended : GraphQLRequestOutcome.of(whole, null), whole, null);
     }
 
     /**
