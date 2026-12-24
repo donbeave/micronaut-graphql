@@ -10,6 +10,10 @@ dependencies {
     compileOnly(mnData.micronaut.data.model)
     compileOnly(mnSerde.micronaut.serde.api)
     testAnnotationProcessor(mnSerde.micronaut.serde.processor)
+    testAnnotationProcessor(mn.micronaut.inject.java)
+    testAnnotationProcessor(mnData.micronaut.data.processor)
     testImplementation(mnData.micronaut.data.model)
+    testImplementation(mnData.micronaut.data.jdbc)
+    testImplementation(libs.h2)
     testImplementation(mnSerde.micronaut.serde.jackson)
 }

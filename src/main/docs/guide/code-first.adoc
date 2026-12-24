@@ -306,6 +306,24 @@ snippet::io.micronaut.graphql.docs.CatalogApi[project-base="docs-examples/code-f
 
 `DataConnections.pageable(first, after)` converts Relay cursor arguments into a `Pageable` starting immediately after `after`, so callers can vary `first` across pages.
 
+An offset gets slower the further a client reads, and rows added or removed before it shift the next page. For a large or busy table, `KeysetPagination` pages by the values of the sort keys instead, forward with `first` and `after` and backward with `last` and `before`, over a repository method that returns a `CursoredPage`:
+
+[source,java]
+----
+private static final KeysetPagination BY_TITLE =
+        KeysetPagination.by(Sort.of(Sort.Order.asc("title")), String.class, Long.class); // title, then the id
+
+@Query
+Connection<Book> books(@Nullable Integer first, @Nullable String after,
+                       @Nullable Integer last, @Nullable String before) {
+    return BY_TITLE.connection(first, after, last, before, bookRepository::findAll); // findAll(CursoredPageable)
+}
+----
+
+State the type of every value of a cursor: one for each sort order, then one for the identifier, which Micronaut Data appends to the sort unless the sort already has it, so that rows with equal sort values are neither skipped nor repeated. The types are `String`, `Short`, `Integer`, `Long`, `BigDecimal`, `UUID`, `Instant`, `LocalDate`, `LocalDateTime` and `OffsetDateTime`. A cursor holds the values as readable text, which the client can change, so do not sort by a secret value, and keep access rules in the query.
+
+Sort only by columns that cannot be null, and do not ignore case: a comparison with a null matches no row, so rows with a null sort value are silently left out. A page that ends at a null value fails.
+
 == Reusable library schemas
 
 A library can generate its schema too: as every module writes its schema at a path of its own, an application packaged as a single jar keeps the schema of every module. An application that compiles against the library reads the library's schema from the class that describes the library's module, extends the library's root types and types, and references its types by name. A resolver of a field that the library's SDL already declares is bound to that declaration, which is not declared again. When the library's schema definition names no root type for an operation the application adds, such as a mutation, the generated schema adds it with `extend schema`. An application that only resolves fields the library declares generates no schema.
