@@ -418,7 +418,7 @@ class GraphQLMojoTest {
 
         MojoFailureException failure = assertThrows(MojoFailureException.class, mojo::execute);
 
-        assertTrue(failure.getMessage().contains("Invalid resolver field"), failure.getMessage());
+        assertTrue(failure.getMessage().contains("Invalid --resolver-field"), failure.getMessage());
     }
 
     private GenerateServerMojo generateServer() {

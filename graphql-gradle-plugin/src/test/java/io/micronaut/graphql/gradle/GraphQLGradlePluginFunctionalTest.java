@@ -846,7 +846,8 @@ class GraphQLGradlePluginFunctionalTest {
 
     private static final String SERVER_SCHEMA = """
         type Query { shelf: Shelf }
-        type Shelf { name: String! }
+        type Shelf { name: String!, since: Date }
+        scalar Date
         """;
 
     private static final String SERVER_TYPES = "build/generated/sources/graphql-server/example/server/model/";
@@ -994,7 +995,7 @@ class GraphQLGradlePluginFunctionalTest {
     @Test
     void wrongServerOptionsFailWithTheirMessage() {
         write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA);
-        Map.of("resolverFields = ['Shelf']", "Invalid resolver field",
+        Map.of("resolverFields = ['Shelf']", "Invalid --resolver-field",
                 "resolverFields = ['Shelf.missing']", "Shelf.missing",
                 "packageName = 'not a package'", "Invalid package name",
                 "outputDirectory = layout.projectDirectory.dir('src/main/java')", "server outputDirectory")
