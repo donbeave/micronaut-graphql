@@ -418,6 +418,19 @@ graphql {
     server {
         async = ["*"]
         batched = ["Author.books"]
+        resolverFields = ["Book.author"]
+    }
+}
+----
+
+[source,kotlin]
+.build.gradle.kts
+----
+graphql {
+    server {
+        async = listOf("*")
+        batched = listOf("Author.books")
+        resolverFields = listOf("Book.author")
     }
 }
 ----
@@ -432,7 +445,41 @@ graphql {
     <batched>
         <batched>Author.books</batched>
     </batched>
+    <resolverFields>
+        <resolverField>Book.author</resolverField>
+    </resolverFields>
 </configuration>
+----
+
+A generated record holds only the fields of the schema, not a key such as `authorId` that a resolver follows to a related object. To keep one, map the type to a class of the application with `typeMappings`, and name the relation in one of the options above:
+
+[source,kotlin]
+.build.gradle.kts
+----
+graphql {
+    server {
+        typeMappings = mapOf("Book" to "example.Book")
+        batched = listOf("Book.author")
+    }
+}
+----
+
+[source,java]
+----
+@Serdeable
+public record Book(String id, String title, String authorId) {
+}
+----
+
+The method of the generated `BookResolver` then takes these objects:
+
+[source,java]
+----
+@Override
+public Map<Book, Author> author(List<Book> books) {
+    return books.stream().distinct()
+        .collect(Collectors.toMap(Function.identity(), book -> authors.get(book.authorId())));
+}
 ----
 
 The annotation processor reads `src/main/resources/graphql`. When `server.schemaFiles` is one other directory, the Gradle plugin passes it to javac. In all other cases, such as KSP, kapt or Maven with another directory, set the <<annotated-resolvers, processor option>> `micronaut.graphql.schema.dir`.
