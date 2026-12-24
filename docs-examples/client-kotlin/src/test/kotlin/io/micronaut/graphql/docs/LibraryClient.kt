@@ -21,6 +21,7 @@ import io.micronaut.graphql.client.annotation.GraphQLClient
 import io.micronaut.graphql.client.annotation.GraphQLOperation
 import io.micronaut.graphql.client.annotation.GraphQLPath
 import io.micronaut.graphql.client.annotation.GraphQLVariable
+import kotlinx.coroutines.flow.Flow
 import org.reactivestreams.Publisher
 // end::imports[]
 
@@ -70,6 +71,12 @@ interface LibraryClient {
     @GraphQLOperation("subscription (\$count: Int!) { ticks(count: \$count) }")
     fun ticks(count: Int): Publisher<Int>
     // end::subscription[]
+
+    @GraphQLOperation("{ books { id title pages } }")
+    fun booksFlow(): Flow<Book>
+
+    @GraphQLOperation("subscription (\$count: Int!) { ticks(count: \$count) }")
+    fun ticksFlow(count: Int): Flow<Int>
 // tag::clazz[]
 }
 // end::clazz[]
