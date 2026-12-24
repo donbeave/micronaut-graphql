@@ -19,6 +19,7 @@ import io.micronaut.core.annotation.Experimental;
 import io.micronaut.graphql.generator.GraphQLSourceException;
 import io.micronaut.graphql.generator.server.ServerGenerator;
 import io.micronaut.graphql.generator.server.ServerGeneratorConfig;
+import io.micronaut.graphql.generator.server.ServerGeneratorConfig.ResolverOption;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.plugins.annotations.LifecyclePhase;
 import org.apache.maven.plugins.annotations.Mojo;
@@ -26,6 +27,7 @@ import org.apache.maven.plugins.annotations.Parameter;
 
 import java.io.File;
 import java.nio.file.Path;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -87,6 +89,41 @@ public class GenerateServerMojo extends AbstractGraphQLMojo {
     Set<String> inputValueFields = Set.of();
 
     /**
+     * The fields whose value is delivered later, as a {@code CompletionStage}: {@code <pattern>[=true|false]}, where a pattern is
+     * {@code Type.field}, {@code Type.*} or {@code *}.
+     */
+    @Parameter
+    Set<String> async = Set.of();
+
+    /**
+     * The fields whose value can come with errors, as a {@code DataFetcherResult}: {@code <pattern>[=true|false]}, where a pattern is
+     * {@code Type.field}, {@code Type.*} or {@code *}.
+     */
+    @Parameter
+    Set<String> partialErrors = Set.of();
+
+    /**
+     * The fields that a {@code @Batched} method resolves: {@code <pattern>[=true|false]}, where a pattern is
+     * {@code Type.field}, {@code Type.*} or {@code *}.
+     */
+    @Parameter
+    Set<String> batched = Set.of();
+
+    /**
+     * The fields whose method takes the {@code DataFetchingEnvironment}: {@code <pattern>[=true|false]}, where a pattern is
+     * {@code Type.field}, {@code Type.*} or {@code *}.
+     */
+    @Parameter
+    Set<String> environment = Set.of();
+
+    /**
+     * The fields whose resolver the application writes, so that no method is generated: {@code <pattern>[=true|false]}, where a pattern is
+     * {@code Type.field}, {@code Type.*} or {@code *}.
+     */
+    @Parameter
+    Set<String> handWritten = Set.of();
+
+    /**
      * The {@code SourceEmitter} style name.
      */
     @Parameter(property = "graphql.server.style", defaultValue = ServerGeneratorConfig.DEFAULT_STYLE)
@@ -124,7 +161,7 @@ public class GenerateServerMojo extends AbstractGraphQLMojo {
                 scalars == null ? Map.of() : scalars, typeMappings == null ? Map.of() : typeMappings,
                 typeSuffix == null ? "" : typeSuffix, resolverFields == null ? Set.of() : resolverFields,
                 resolverDirectives == null ? Set.of() : resolverDirectives,
-                inputValueFields == null ? Set.of() : inputValueFields, style, baseDirectory()));
+                inputValueFields == null ? Set.of() : inputValueFields, resolverOptions(), style, baseDirectory()));
         } catch (GraphQLSourceException | IllegalArgumentException e) {
             throw new MojoFailureException(e.getMessage(), e);
         }
@@ -133,6 +170,16 @@ public class GenerateServerMojo extends AbstractGraphQLMojo {
         result.warnings().forEach(warning -> getLog().warn(warning));
         project.addCompileSourceRoot(outputDirectory.getAbsolutePath());
         getLog().info("Generated " + result.files().size() + " GraphQL server source file(s) in " + outputDirectory);
+    }
+
+    private Map<ResolverOption, Map<String, Boolean>> resolverOptions() {
+        Map<ResolverOption, Set<String>> values = new EnumMap<>(ResolverOption.class);
+        values.put(ResolverOption.ASYNC, async == null ? Set.of() : async);
+        values.put(ResolverOption.PARTIAL_ERRORS, partialErrors == null ? Set.of() : partialErrors);
+        values.put(ResolverOption.BATCHED, batched == null ? Set.of() : batched);
+        values.put(ResolverOption.ENVIRONMENT, environment == null ? Set.of() : environment);
+        values.put(ResolverOption.HAND_WRITTEN, handWritten == null ? Set.of() : handWritten);
+        return ServerGeneratorConfig.parseResolverOptions(values);
     }
 
     /**
@@ -182,6 +229,41 @@ public class GenerateServerMojo extends AbstractGraphQLMojo {
      */
     public Set<String> getInputValueFields() {
         return inputValueFields;
+    }
+
+    /**
+     * @return the fields whose value is delivered later, as a {@code CompletionStage}
+     */
+    public Set<String> getAsync() {
+        return async;
+    }
+
+    /**
+     * @return the fields whose value can come with errors, as a {@code DataFetcherResult}
+     */
+    public Set<String> getPartialErrors() {
+        return partialErrors;
+    }
+
+    /**
+     * @return the fields that a {@code @Batched} method resolves
+     */
+    public Set<String> getBatched() {
+        return batched;
+    }
+
+    /**
+     * @return the fields whose method takes the {@code DataFetchingEnvironment}
+     */
+    public Set<String> getEnvironment() {
+        return environment;
+    }
+
+    /**
+     * @return the fields whose resolver the application writes, so that no method is generated
+     */
+    public Set<String> getHandWritten() {
+        return handWritten;
     }
 
     /**

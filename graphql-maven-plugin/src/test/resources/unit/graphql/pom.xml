@@ -37,6 +37,10 @@
             <resolverField>Book.author</resolverField>
             <resolverField>Author.*</resolverField>
           </resolverFields>
+          <batched>
+            <batched>Book.author</batched>
+            <batched>Book.title=false</batched>
+          </batched>
           <typeMappings>
             <Book>example.Book</Book>
           </typeMappings>

@@ -380,9 +380,60 @@ class BookApi implements BookQueryResolver {
 }
 ----
 
-The settings are `schemaFiles`, `packageName` (`graphql.server`), `scalars`, `typeMappings`, `typeSuffix`, `resolverFields`, `resolverDirectives`, `inputValueFields`, `style` and `outputDirectory`, described with the <<build-plugins-command-line, command line>>. Maven reads the schema from `schemaFiles` or `schemaDirectory`, and its user properties start with `graphql.server.`, such as `graphql.server.packageName`. A server and a client of one project can share a package, as the server writes to its subpackages. In Maven, a `packageName` or `outputDirectory` configured for the plugin applies to both goals, so set them in each execution. Each execution of `generate-server` needs an `outputDirectory` of its own.
+The settings are `schemaFiles`, `packageName` (`graphql.server`), `scalars`, `typeMappings`, `typeSuffix`, `resolverFields`, `resolverDirectives`, `inputValueFields`, `async`, `partialErrors`, `batched`, `environment`, `handWritten`, `style` and `outputDirectory`, described with the <<build-plugins-command-line, command line>>. Maven reads the schema from `schemaFiles` or `schemaDirectory`, and its user properties start with `graphql.server.`, such as `graphql.server.packageName`. A server and a client of one project can share a package, as the server writes to its subpackages. In Maven, a `packageName` or `outputDirectory` configured for the plugin applies to both goals, so set them in each execution. Each execution of `generate-server` needs an `outputDirectory` of its own.
 
 Maven does not compile again for a change to an SDL file that leaves the generated sources as they are, such as a new comment, and the application can then fail at startup because the schema differs from the compiled one: run `mvn clean compile` after such a change.
+
+Five options choose the signatures of the resolver methods. Each takes `<pattern>[=true|false]`, where a pattern without a value turns the option on, and a pattern of an option cannot have both values. A pattern is `Type.field`, `Type.*` or `*`, where `Type` is an object type, not an interface. The most exact pattern of a field wins. `Type.*` and `*` shape only the methods that there are: only an exact `Type.field` that turns an option on also takes the field out of its record, so that a resolver method resolves it. A pattern that matches no field fails the generation.
+
+[cols="1,1,3"]
+|===
+|Command line |Gradle and Maven |Effect
+
+|`--async`
+|`async`
+|The method returns a `CompletionStage`, and runs on the calling thread, so it must not block. Not for subscriptions, which return a `Publisher`
+
+|`--partial-errors`
+|`partialErrors`
+|The method returns a `DataFetcherResult`, for a list one per item. Not for subscriptions
+
+|`--batched`
+|`batched`
+|A `@Batched` method, which takes the objects of many fields at once. Only for a field of an object type that has no arguments, and not together with the environment. A data loader tells the objects apart by `equals`, and records are equal when their components are, so equal records share a result, even if fields that a resolver gives differ. A component of type `ID` avoids surprises. A record without components fails the generation
+
+|`--environment`
+|`environment`
+|The method takes a `DataFetchingEnvironment` last
+
+|`--hand-written`
+|`handWritten`
+|No method is generated: the application writes the resolver
+|===
+
+[source,groovy]
+.build.gradle
+----
+graphql {
+    server {
+        async = ["*"]
+        batched = ["Author.books"]
+    }
+}
+----
+
+[source,xml]
+.pom.xml
+----
+<configuration>
+    <async>
+        <async>*</async>
+    </async>
+    <batched>
+        <batched>Author.books</batched>
+    </batched>
+</configuration>
+----
 
 The annotation processor reads `src/main/resources/graphql`. When `server.schemaFiles` is one other directory, the Gradle plugin passes it to javac. In all other cases, such as KSP, kapt or Maven with another directory, set the <<annotated-resolvers, processor option>> `micronaut.graphql.schema.dir`.
 
@@ -483,6 +534,7 @@ java -cp ... io.micronaut.graphql.generator.GeneratorMain \
 * `--scalar <Scalar|Type.field|Type.field.argument>=<Java type>` maps a scalar to a primitive or a class. The scalars that need no configuration at run time and those of the `META-INF/micronaut/graphql/scalars.properties` descriptors on the classpath have a mapping; another one without mapping fails the generation.
 * The record of a type lacks the fields that have arguments and those named by `--resolver-field <Type.field|Type.*>`, or marked with the schema directive `--resolver-directive <name>`: a resolver method resolves them. Such a directive does nothing at run time, so list it in `graphql.schema.inert-directives`. Records whose non-null fields need each other cannot be created, which fails the generation until one of the fields is such a field.
 * `--input-value-field <Input.field|Input.*>` gives nullable input fields the type `InputValue`, which tells `null` from a value that is not set.
+* `--async`, `--partial-errors`, `--batched`, `--environment` and `--hand-written` choose the signatures of the resolver methods, as <<build-plugins-server, described for the build plugins>>.
 * `--type-mapping <Type>=<class>` uses a class of the application for a type of the schema instead of generating one. A generated interface is sealed, so an interface or union with such a type needs a mapping too. A root type has a Java type, a record without components, only if a field or a union uses it.
 * `--type-suffix <suffix>` ends the names of the generated types with a suffix, such as `Dto`.
 * `--style <name>` selects another `SourceEmitter` whose target is `SERVER`.

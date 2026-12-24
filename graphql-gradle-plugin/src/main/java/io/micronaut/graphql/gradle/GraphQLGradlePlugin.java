@@ -223,6 +223,11 @@ public final class GraphQLGradlePlugin implements Plugin<Project> {
             task.getResolverFields().convention(server.getResolverFields());
             task.getResolverDirectives().convention(server.getResolverDirectives());
             task.getInputValueFields().convention(server.getInputValueFields());
+            task.getAsync().convention(server.getAsync());
+            task.getPartialErrors().convention(server.getPartialErrors());
+            task.getBatched().convention(server.getBatched());
+            task.getEnvironment().convention(server.getEnvironment());
+            task.getHandWritten().convention(server.getHandWritten());
             task.getStyle().convention(server.getStyle());
             task.getOutputDirectory().convention(server.getOutputDirectory());
             task.getBaseDirectory().convention(projectDirectory);

@@ -28,6 +28,7 @@ import io.micronaut.graphql.generator.diff.SchemaDiffer;
 import io.micronaut.graphql.generator.model.NullabilityMode;
 import io.micronaut.graphql.generator.server.ServerGenerator;
 import io.micronaut.graphql.generator.server.ServerGeneratorConfig;
+import io.micronaut.graphql.generator.server.ServerGeneratorConfig.ResolverOption;
 import org.gradle.api.GradleException;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.logging.Logger;
@@ -39,6 +40,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Runs the generator for the work actions, in the worker class loader.
@@ -175,6 +177,12 @@ final class GeneratorRunner {
                 parameters.getResolverFields().get(),
                 parameters.getResolverDirectives().get(),
                 parameters.getInputValueFields().get(),
+                ServerGeneratorConfig.parseResolverOptions(Map.of(
+                    ResolverOption.ASYNC, parameters.getAsync().get(),
+                    ResolverOption.PARTIAL_ERRORS, parameters.getPartialErrors().get(),
+                    ResolverOption.BATCHED, parameters.getBatched().get(),
+                    ResolverOption.ENVIRONMENT, parameters.getEnvironment().get(),
+                    ResolverOption.HAND_WRITTEN, parameters.getHandWritten().get())),
                 parameters.getStyle().get(),
                 baseDirectory(parameters)
             ));

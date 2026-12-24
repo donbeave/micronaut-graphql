@@ -85,6 +85,41 @@ public abstract class GraphQLGenerateServerTask extends AbstractGraphQLTask {
     public abstract SetProperty<String> getInputValueFields();
 
     /**
+     * @return the fields whose value is delivered later, as a {@code CompletionStage}: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    @Input
+    public abstract SetProperty<String> getAsync();
+
+    /**
+     * @return the fields whose value can come with errors, as a {@code DataFetcherResult}: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    @Input
+    public abstract SetProperty<String> getPartialErrors();
+
+    /**
+     * @return the fields that a {@code @Batched} method resolves: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    @Input
+    public abstract SetProperty<String> getBatched();
+
+    /**
+     * @return the fields whose method takes the {@code DataFetchingEnvironment}: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    @Input
+    public abstract SetProperty<String> getEnvironment();
+
+    /**
+     * @return the fields whose resolver the application writes, so that no method is generated: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    @Input
+    public abstract SetProperty<String> getHandWritten();
+
+    /**
      * @return the server emitter style name
      */
     @Input
@@ -126,6 +161,11 @@ public abstract class GraphQLGenerateServerTask extends AbstractGraphQLTask {
             parameters.getResolverFields().set(getResolverFields());
             parameters.getResolverDirectives().set(getResolverDirectives());
             parameters.getInputValueFields().set(getInputValueFields());
+            parameters.getAsync().set(getAsync());
+            parameters.getPartialErrors().set(getPartialErrors());
+            parameters.getBatched().set(getBatched());
+            parameters.getEnvironment().set(getEnvironment());
+            parameters.getHandWritten().set(getHandWritten());
             parameters.getStyle().set(getStyle());
             parameters.getBaseDirectory().set(getBaseDirectory());
         });

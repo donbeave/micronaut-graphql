@@ -868,6 +868,18 @@ class GraphQLGradlePluginFunctionalTest {
     }
 
     @Test
+    void theServerSettingsShapeTheResolverMethods() {
+        write("build.gradle", SERVER_BUILD + "\ngraphql { server { async = ['*', 'Query.other=false'] } }\n");
+        write("src/main/resources/graphql/schema.graphqls", "type Query { shelf: String! other: String! }\nscalar Date\n");
+        String resolvers = "build/generated/sources/graphql-server/example/server/resolver/";
+
+        run("graphqlGenerateServer");
+
+        assertTrue(read(resolvers + "ShelfQueryResolver.java").contains("CompletionStage<String> shelf()"));
+        assertFalse(read(resolvers + "OtherQueryResolver.java").contains("CompletionStage"));
+    }
+
+    @Test
     void theServerTypesFollowTheSchema() {
         // jspecify and micronaut-core are what the records need to compile
         write("build.gradle", SERVER_BUILD + documentedDependencies());

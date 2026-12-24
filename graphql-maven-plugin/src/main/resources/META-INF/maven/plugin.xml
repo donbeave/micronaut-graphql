@@ -554,6 +554,41 @@
           <description>The input fields of the type InputValue.</description>
         </parameter>
         <parameter>
+          <name>async</name>
+          <type>java.util.Set</type>
+          <required>false</required>
+          <editable>true</editable>
+          <description>The fields whose value is delivered later.</description>
+        </parameter>
+        <parameter>
+          <name>partialErrors</name>
+          <type>java.util.Set</type>
+          <required>false</required>
+          <editable>true</editable>
+          <description>The fields whose value can come with errors.</description>
+        </parameter>
+        <parameter>
+          <name>batched</name>
+          <type>java.util.Set</type>
+          <required>false</required>
+          <editable>true</editable>
+          <description>The fields that a Batched method resolves.</description>
+        </parameter>
+        <parameter>
+          <name>environment</name>
+          <type>java.util.Set</type>
+          <required>false</required>
+          <editable>true</editable>
+          <description>The fields whose method takes the environment.</description>
+        </parameter>
+        <parameter>
+          <name>handWritten</name>
+          <type>java.util.Set</type>
+          <required>false</required>
+          <editable>true</editable>
+          <description>The fields whose resolver the application writes.</description>
+        </parameter>
+        <parameter>
           <name>style</name>
           <type>java.lang.String</type>
           <required>false</required>

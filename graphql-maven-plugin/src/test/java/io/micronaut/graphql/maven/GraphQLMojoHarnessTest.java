@@ -65,6 +65,7 @@ class GraphQLMojoHarnessTest {
         assertEquals("example.client", mojo.getPackageName());
         assertEquals("Dto", mojo.getTypeSuffix());
         assertEquals(Set.of("Book.author", "Author.*"), mojo.getResolverFields());
+        assertEquals(Set.of("Book.author", "Book.title=false"), mojo.getBatched());
         assertEquals(Map.of("Book", "example.Book"), mojo.getTypeMappings());
     }
 

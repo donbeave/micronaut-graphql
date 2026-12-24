@@ -421,6 +421,19 @@ class GraphQLMojoTest {
         assertTrue(failure.getMessage().contains("Invalid --resolver-field"), failure.getMessage());
     }
 
+    @Test
+    void generateServerShapesTheResolverMethods() throws Exception {
+        write("src/main/resources/graphql/schema.graphqls", "type Query { shelf: String! other: String! }\n");
+        GenerateServerMojo mojo = generateServer();
+        mojo.async = Set.of("*", "Query.other=false");
+
+        mojo.execute();
+
+        Path resolvers = dir.resolve("target/generated-sources/graphql-server/graphql/server/resolver");
+        assertTrue(Files.readString(resolvers.resolve("ShelfQueryResolver.java")).contains("CompletionStage<String> shelf()"));
+        assertFalse(Files.readString(resolvers.resolve("OtherQueryResolver.java")).contains("CompletionStage"));
+    }
+
     private GenerateServerMojo generateServer() {
         GenerateServerMojo mojo = new GenerateServerMojo();
         configure(mojo);

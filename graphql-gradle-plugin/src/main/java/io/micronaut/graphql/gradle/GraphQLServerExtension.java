@@ -83,6 +83,36 @@ public abstract class GraphQLServerExtension {
     public abstract SetProperty<String> getInputValueFields();
 
     /**
+     * @return the fields whose value is delivered later, as a {@code CompletionStage}: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    public abstract SetProperty<String> getAsync();
+
+    /**
+     * @return the fields whose value can come with errors, as a {@code DataFetcherResult}: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    public abstract SetProperty<String> getPartialErrors();
+
+    /**
+     * @return the fields that a {@code @Batched} method resolves: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    public abstract SetProperty<String> getBatched();
+
+    /**
+     * @return the fields whose method takes the {@code DataFetchingEnvironment}: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    public abstract SetProperty<String> getEnvironment();
+
+    /**
+     * @return the fields whose resolver the application writes, so that no method is generated: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    public abstract SetProperty<String> getHandWritten();
+
+    /**
      * @return the {@code SourceEmitter} style name, by default {@code records}
      */
     public abstract Property<String> getStyle();
