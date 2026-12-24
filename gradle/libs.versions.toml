@@ -32,10 +32,12 @@ micronaut-serde = "3.2.6"
 micronaut-reactor = "4.3.0"
 micronaut-validation = "5.2.1"
 micronaut-data = "5.2.5"
+h2 = "2.4.240"
 micronaut-micrometer = "6.1.0"
 micronaut-tracing = "8.3.0"
 
 [libraries]
+h2 = { module = "com.h2database:h2", version.ref = "h2" }
 # Managed
 managed-graphql-java = { module = 'com.graphql-java:graphql-java', version.ref = 'managed-graphql-java' }
 managed-graphql-java-extended-scalars = { module = 'com.graphql-java:graphql-java-extended-scalars', version.ref = 'managed-graphql-java-extended-scalars' }
