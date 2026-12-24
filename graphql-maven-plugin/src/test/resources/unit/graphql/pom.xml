@@ -32,6 +32,14 @@
             <JSON>java.util.Map</JSON>
           </scalars>
           <outputDirectory>target/generated-sources/client</outputDirectory>
+          <typeSuffix>Dto</typeSuffix>
+          <resolverFields>
+            <resolverField>Book.author</resolverField>
+            <resolverField>Author.*</resolverField>
+          </resolverFields>
+          <typeMappings>
+            <Book>example.Book</Book>
+          </typeMappings>
           <skip>true</skip>
         </configuration>
       </plugin>

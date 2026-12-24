@@ -1,8 +1,9 @@
-Micronaut GraphQL ships a Gradle plugin and a Maven plugin that check your GraphQL schema and client operations at build time and generate Java records for the operations your application sends to other GraphQL APIs. Both plugins run the same generator (`micronaut-graphql-generator`), which needs neither a running application nor the Micronaut runtime:
+Micronaut GraphQL ships a Gradle plugin and a Maven plugin that check your GraphQL schema and client operations at build time, generate Java records for the operations your application sends to other GraphQL APIs, and generate the types of a server from its schema. Both plugins run the same generator (`micronaut-graphql-generator`), which needs neither a running application nor the Micronaut runtime:
 
 * *validation*: parses the SDL files of the schema and the client operation documents, validates the operations against the schema with the rules of the GraphQL specification, and reports every problem as `file:line:column: message`
 * *schema diff*: compares the schema with a checked-in baseline and classifies each change as breaking, dangerous or safe, failing the build on breaking changes
 * *client generation*: generates a Java record per operation, with nested records for its selections, plus the enums and input objects the operations use
+* <<build-plugins-server, *server generation*>>: generates the Java types of a server from its schema, and the interfaces of its resolvers
 
 == Gradle
 
@@ -53,6 +54,9 @@ The plugin adds these tasks:
 
 |`graphqlGenerateClient`
 |Generates Java records for the client operations into `build/generated/sources/graphql-client`, a source directory of the `main` source set, so `compileJava` runs it first. When the operations or the client schema files are removed, it deletes the sources it generated before and keeps the other files of the directory; operations without client schema files are reported with a warning. A file or directory that `client.schemaFiles` names but that has no SDL file, such as a mistyped path, fails this task and `graphqlValidate`.
+
+|`graphqlGenerateServer`
+|Generates the server types into `build/generated/sources/graphql-server`. Skipped unless <<build-plugins-server, `server { }`>> is used.
 |===
 
 All the tasks are lazily configured, declare their inputs and outputs (so they are up to date when nothing changed), support the configuration cache, and are cacheable except `graphqlUpdateBaseline`, which writes into the source tree. `graphqlGenerateClient` owns its `outputDirectory` and refuses to run if it overlaps the project root, `src`, schema inputs, or operation inputs. It follows symbolic links for these and for the directories of the source sets, such as `src/main/java`, but does not look for links deeper in `src`: when a package directory is a link to shared sources, do not set `outputDirectory` to the directory it leads to. The tasks run the generator in an isolated worker: see <<build-plugins-generator-classpath, the generator class path>>.
@@ -310,6 +314,80 @@ The parameters mirror the Gradle extension, with Maven paths:
 |all
 |===
 
+See <<build-plugins-server, server generation>> for the parameters of `generate-server`.
+
+[[build-plugins-server]]
+== Generating the server from the schema
+
+For a server that starts from the schema, the plugins write a record for each object type and input object, a sealed interface for each interface and union, and an enum for each enum, in the subpackage `model` of the package. The subpackage `resolver` has an interface for each root field, such as `BookQueryResolver`, and one for each object type with fields that its record lacks, such as `BookResolver`. The methods have the annotations of <<annotated-resolvers, annotated resolvers>>, which their implementations inherit, and the annotation processor reports the fields that nothing resolves. A `@GraphQLApi` bean implements any number of the interfaces. A query and a mutation field of the same name and arguments need two beans. The server generation is experimental.
+
+With Gradle, add the `server` block to a Micronaut project that has `micronaut-graphql` and the `micronaut-graphql-processor` annotation processor. It is off without the block:
+
+[source,groovy]
+.build.gradle
+----
+graphql {
+    server {
+        packageName = "example.shop"
+    }
+}
+----
+
+`graphqlGenerateServer` then runs before `compileJava`, or before the Kotlin compilation and kapt or KSP, and a change to an SDL file compiles the sources again. With KSP, javac must not process the generated records a second time: add `-proc:none` to the options of `compileJava`, unless `compileJava` needs annotation processors of its own.
+
+With Maven, add the goal `generate-server`, which is bound to `generate-sources`:
+
+[source,xml]
+.pom.xml
+----
+<execution>
+    <id>server</id>
+    <goals>
+        <goal>generate-server</goal>
+    </goals>
+    <configuration>
+        <packageName>example.shop</packageName>
+    </configuration>
+</execution>
+----
+
+From this schema:
+
+[source,graphql]
+.src/main/resources/graphql/schema.graphqls
+----
+type Query {
+    book(id: ID!): Book
+}
+
+type Book {
+    id: ID!
+    title: String!
+}
+----
+
+the generation writes the record `example.shop.model.Book` and the interface `example.shop.resolver.BookQueryResolver`, which the application implements:
+
+[source,java]
+----
+@GraphQLApi
+class BookApi implements BookQueryResolver {
+
+    @Override
+    public @Nullable Book book(String id) {
+        return new Book(id, "Dune");
+    }
+}
+----
+
+The settings are `schemaFiles`, `packageName` (`graphql.server`), `scalars`, `typeMappings`, `typeSuffix`, `resolverFields`, `resolverDirectives`, `inputValueFields`, `style` and `outputDirectory`, described with the <<build-plugins-command-line, command line>>. Maven reads the schema from `schemaFiles` or `schemaDirectory`, and its user properties start with `graphql.server.`, such as `graphql.server.packageName`. A server and a client of one project can share a package, as the server writes to its subpackages. In Maven, a `packageName` or `outputDirectory` configured for the plugin applies to both goals, so set them in each execution. Each execution of `generate-server` needs an `outputDirectory` of its own.
+
+Maven does not compile again for a change to an SDL file that leaves the generated sources as they are, such as a new comment, and the application can then fail at startup because the schema differs from the compiled one: run `mvn clean compile` after such a change.
+
+The annotation processor reads `src/main/resources/graphql`. When `server.schemaFiles` is one other directory, the Gradle plugin passes it to javac. In all other cases, such as KSP, kapt or Maven with another directory, set the <<annotated-resolvers, processor option>> `micronaut.graphql.schema.dir`.
+
+In a continuous build, such as `./gradlew run --continuous`, a changed SDL file runs the generator again, as it is an input of the task. A tool that compiles the sources without Gradle does not run it: run `graphqlGenerateServer` for the generated types to follow the schema.
+
 == Generated client records
 
 Given this operation in `src/main/graphql/book.graphql`:
@@ -380,6 +458,7 @@ public record GetBookQuery(
 * The output is deterministic: the same schema and operations always generate the same files, and a file whose content does not change is not written again, so nothing is compiled again because of it. Files the generator wrote before and does not generate any more are deleted from the generated package, whatever their extension, and the plugins delete those of a package generated before, so removed operations leave no stale sources.
 * The generator never replaces a file it did not write (a file whose first line is not its `// Generated by the Micronaut GraphQL client generator. Do not edit.` marker), such as a hand-written class of the package with the name of a generated type: it fails instead, without changing any file.
 
+[[build-plugins-command-line]]
 == Command line
 
 The generator also runs on its own, which helps in other build tools or CI scripts:
@@ -392,7 +471,7 @@ java -cp micronaut-graphql-generator.jar:graphql-java.jar:... io.micronaut.graph
 
 The commands are `validate`, `diff`, `update-baseline` and `generate-client`, with the options `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars` and `--style <name>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
 
-The experimental command `generate-server` writes the Java types of a server from its schema, for a server that starts from the schema: a record for each object type and input object, a sealed interface for each interface and union, and an enum for each enum, in the subpackage `model` of `--package`. The subpackage `resolver` has an interface for each root field, such as `BookQueryResolver`, and one for each object type with fields that its record lacks, such as `BookResolver`. The methods have the annotations of <<annotated-resolvers, annotated resolvers>>, which their implementations inherit: a `@GraphQLApi` bean implements any number of the interfaces, and the annotation processor reports the fields that nothing resolves. A query and a mutation field of the same name and arguments need two beans. The build plugins have no task or goal for it yet.
+The experimental command `generate-server` writes the types and resolver interfaces of <<build-plugins-server, server generation>>, which the build plugins run.
 
 [source,bash]
 ----

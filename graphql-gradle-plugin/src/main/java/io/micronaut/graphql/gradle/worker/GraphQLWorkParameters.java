@@ -20,6 +20,7 @@ import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.MapProperty;
 import org.gradle.api.provider.Property;
+import org.gradle.api.provider.SetProperty;
 import org.gradle.workers.WorkParameters;
 
 /**
@@ -103,4 +104,29 @@ public interface GraphQLWorkParameters extends WorkParameters {
      * @return the client emitter style name
      */
     Property<String> getStyle();
+
+    /**
+     * @return the classes to use for types of the schema
+     */
+    MapProperty<String, String> getTypeMappings();
+
+    /**
+     * @return the suffix of the names of the generated server types
+     */
+    Property<String> getTypeSuffix();
+
+    /**
+     * @return the fields that a resolver method resolves
+     */
+    SetProperty<String> getResolverFields();
+
+    /**
+     * @return the schema directives that mark such fields
+     */
+    SetProperty<String> getResolverDirectives();
+
+    /**
+     * @return the input fields of the type {@code InputValue}
+     */
+    SetProperty<String> getInputValueFields();
 }
