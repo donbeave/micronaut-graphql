@@ -16,10 +16,10 @@ public record ConditionsQuery(
         java.lang.String title,
         java.lang.@org.jspecify.annotations.Nullable Long words,
         example.client.ConditionsQuery.Book.Author author,
-        AlwaysPages asAlwaysPages,
-        SometimesTitle asSometimesTitle,
-        @org.jspecify.annotations.Nullable Words asWords,
-        AlwaysAuthor asAlwaysAuthor
+        example.client.AlwaysPages asAlwaysPages,
+        example.client.SometimesTitle asSometimesTitle,
+        example.client.@org.jspecify.annotations.Nullable Words asWords,
+        example.client.AlwaysAuthor asAlwaysAuthor
     ) {
         @SuppressWarnings("unchecked")
         public static Book from(java.util.Map<String, Object> json) {
@@ -29,10 +29,10 @@ public record ConditionsQuery(
                 (java.lang.String) json.get("title"),
                 (java.lang.Long) json.get("words"),
                 example.client.ConditionsQuery.Book.Author.from((java.util.Map<String, Object>) json.get("author")),
-                AlwaysPages.from(json),
-                SometimesTitle.from(json),
-                !Words.isIn(json) ? null : Words.from(json),
-                AlwaysAuthor.from(json));
+                example.client.AlwaysPages.from(json),
+                example.client.SometimesTitle.from(json),
+                !example.client.Words.isIn(json) ? null : example.client.Words.from(json),
+                example.client.AlwaysAuthor.from(json));
         }
     
         public record Author(

@@ -19,12 +19,12 @@ public record BookParts(
     }
 
     public record Author(
-        AuthorParts asAuthorParts
+        example.client.AuthorParts asAuthorParts
     ) {
         @SuppressWarnings("unchecked")
         public static Author from(java.util.Map<String, Object> json) {
             return new Author(
-                AuthorParts.from(json));
+                example.client.AuthorParts.from(json));
         }
     }
 }

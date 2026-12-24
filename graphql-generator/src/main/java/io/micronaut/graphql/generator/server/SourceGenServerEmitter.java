@@ -28,6 +28,7 @@ import io.micronaut.graphql.generator.model.ServerModel.AbstractModel;
 import io.micronaut.graphql.generator.model.ServerModel.ObjectModel;
 import io.micronaut.graphql.generator.model.SourceEmitter;
 import io.micronaut.graphql.generator.model.SourceFile;
+import io.micronaut.graphql.generator.model.SourceTarget;
 import io.micronaut.graphql.generator.model.TypeRef;
 import io.micronaut.sourcegen.JavaPoetSourceGenerator;
 import io.micronaut.sourcegen.model.AnnotationDef;
@@ -63,6 +64,11 @@ final class SourceGenServerEmitter implements SourceEmitter {
     @Override
     public String name() {
         return "records";
+    }
+
+    @Override
+    public SourceTarget target() {
+        return SourceTarget.SERVER;
     }
 
     @Override

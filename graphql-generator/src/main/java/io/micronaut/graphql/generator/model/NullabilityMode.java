@@ -15,6 +15,7 @@
  */
 package io.micronaut.graphql.generator.model;
 
+import io.micronaut.core.annotation.Experimental;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Locale;
@@ -24,6 +25,7 @@ import java.util.Locale;
  *
  * @since 6.0.0
  */
+@Experimental
 public enum NullabilityMode {
 
     /**
@@ -54,7 +56,7 @@ public enum NullabilityMode {
             case "JSPECIFY" -> JSPECIFY;
             case "NONE" -> NONE;
             default -> throw new IllegalArgumentException(
-                "Invalid GraphQL client nullability mode '" + value + "'. Expected one of: JSPECIFY, NONE");
+                "Invalid GraphQL nullability mode '" + value + "'. Expected one of: JSPECIFY, NONE");
         };
     }
 }

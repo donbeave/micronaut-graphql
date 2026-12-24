@@ -23,6 +23,9 @@ import java.util.List;
  * A named fragment, as it is wherever it is spread: a field that an operation always selects is still nullable here
  * when the fragment selects it conditionally.
  *
+ * <p>The references to the types nested in the one of the fragment name the package of the model, whatever package
+ * a style writes the fragments to.</p>
+ *
  * @param graphQLName   the name of the fragment
  * @param possibleTypes the names of the object types that the fragment applies to, sorted
  * @param data          the selection of the fragment, whose Java name is the one of the type of the fragment

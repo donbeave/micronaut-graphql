@@ -58,3 +58,38 @@ fragment Words on Book {
 fragment AlwaysAuthor on Book {
   author { id }
 }
+
+query NestedSpread($id: ID!, $b: Boolean!) {
+  book(id: $id) {
+    ...Words @include(if: $b)
+    ...WordsAndTitle
+  }
+}
+
+query NullableFragment($id: ID!, $b: Boolean!) {
+  book(id: $id) {
+    id
+    ...Details @include(if: $b)
+  }
+}
+
+query SameName($id: ID!) {
+  book(id: $id) {
+    id
+    ...Book
+  }
+}
+
+fragment WordsAndTitle on Book {
+  title
+  ...Words
+}
+
+fragment Details on Book {
+  words
+  kind: class
+}
+
+fragment Book on Book {
+  title
+}

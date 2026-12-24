@@ -4,13 +4,17 @@ import io.micronaut.graphql.generator.Fixtures;
 import io.micronaut.graphql.generator.GoldenFiles;
 import io.micronaut.graphql.generator.model.NullabilityMode;
 import io.micronaut.graphql.generator.model.SourceEmitter;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.lang.reflect.RecordComponent;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -88,6 +92,41 @@ class FragmentClassesTest {
                 "author", Map.of("id", "2", "name", "Frank")))));
         // a primitive: never null, although the operation selects the pages under @include
         assertEquals(long.class, component("ConditionsQuery$Book", "pages"));
+    }
+
+    @Test
+    void aConditionalSpreadIsThereIfAnotherFragmentAlwaysSpreadsIt() throws Exception {
+        assertEquals("NestedSpreadQuery[book=Book[asWords=Words[count=412, words=9], "
+                + "asWordsAndTitle=WordsAndTitle[title=Dune, asWords=Words[count=412, words=9]]]]",
+            read("NestedSpreadQuery", Map.of("book", Map.of("title", "Dune", "count", 412L, "words", 9L))));
+        assertEquals(List.of(), nullableComponents("NestedSpreadQuery$Book"));
+        assertEquals(List.of("asDetails"), nullableComponents("NullableFragmentQuery$Book"));
+    }
+
+    @Test
+    void aFragmentOfNullableFieldsIsNullIfTheObjectHasNoneOfThem() throws Exception {
+        assertEquals("NullableFragmentQuery[book=Book[id=1, asDetails=null]]",
+            read("NullableFragmentQuery", Map.of("book", Map.of("id", "1"))));
+        Map<String, Object> book = new HashMap<>(Map.of("id", "1"));
+        book.put("words", null);
+        book.put("kind", null);
+        assertEquals("NullableFragmentQuery[book=Book[id=1, asDetails=Details[words=null, kind=null]]]",
+            read("NullableFragmentQuery", Map.of("book", book)));
+    }
+
+    @Test
+    void aFragmentCanHaveTheNameOfANestedType() throws Exception {
+        assertEquals("SameNameQuery[book=Book[id=1, asBook=Book[title=Dune]]]",
+            read("SameNameQuery", Map.of("book", Map.of("id", "1", "title", "Dune"))));
+        assertEquals("example.client.Book", component("SameNameQuery$Book", "asBook").getName());
+    }
+
+    private List<String> nullableComponents(String type) throws Exception {
+        try (URLClassLoader loader = loader()) {
+            return Arrays.stream(loader.loadClass("example.client." + type).getRecordComponents())
+                .filter(component -> component.getAnnotatedType().isAnnotationPresent(Nullable.class))
+                .map(RecordComponent::getName).toList();
+        }
     }
 
     private String read(String type, Map<String, Object> data) throws Exception {

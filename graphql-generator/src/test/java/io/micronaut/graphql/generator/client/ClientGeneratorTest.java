@@ -6,6 +6,7 @@ import io.micronaut.graphql.generator.model.GeneratorModel;
 import io.micronaut.graphql.generator.model.NullabilityMode;
 import io.micronaut.graphql.generator.model.SourceEmitter;
 import io.micronaut.graphql.generator.model.SourceFile;
+import io.micronaut.graphql.generator.model.SourceTarget;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -1066,6 +1067,66 @@ class ClientGeneratorTest {
     }
 
     @Test
+    void aStyleWithATypePerFragmentReportsTheProblemsOfTheFragmentsOnce() throws Exception {
+        Fixtures.write(dir, "schema.graphqls", """
+            type Query { book: Book }
+            interface Dated { published: Date, updated: Date }
+            type Book implements Dated { published: Date, updated: Date }
+            scalar Date
+            """);
+        Fixtures.write(dir, "ops/ops.graphql", """
+            query GetBook { book { published updated ...Published ...Updated } }
+            fragment Published on Dated { published }
+            fragment Updated on Dated { updated }
+            """);
+        Map<String, String> scalars = Map.of("Book.published", "java.time.Instant", "Book.updated", "java.time.Instant");
+
+        ClientGenerator.Result result = generateWith(StubEmitter.class, stubConfig(scalars, false));
+
+        assertEquals(List.of("The scalar Date has no Java type mapping and is generated as Object"), result.warnings());
+
+        GraphQLSourceException e = assertThrows(GraphQLSourceException.class,
+            () -> generateWith(StubEmitter.class, stubConfig(scalars, true)));
+        assertEquals(1, e.getProblems().size(), e.getMessage());
+        assertTrue(e.getMessage().contains("The scalar Date has no Java type mapping"), e.getMessage());
+    }
+
+    @Test
+    void oneKeyForFieldsOfDifferentTypesIsNamedAfterTheFirst() throws Exception {
+        Fixtures.write(dir, "schema.graphqls", """
+            type Query { item: Item }
+            union Item = Book | Magazine
+            type Book { author: Author! }
+            type Magazine { publisher: Publisher! }
+            type Author { name: String! }
+            type Publisher { name: String!, city: String! }
+            """);
+        Fixtures.write(dir, "ops/ops.graphql", """
+            query GetItem { item { ... on Book { by: author { name } } ... on Magazine { by: publisher { name city } } } }
+            """);
+
+        ClientGenerator.generate(config(false, Map.of()));
+
+        String source = Fixtures.read(dir.resolve("out/example/client/GetItemQuery.java"));
+        assertTrue(source.contains("The selection of {@code Author}."), source);
+        // the name is there for both, the city only for a publisher
+        assertTrue(Pattern.compile("record By\\(\\s*String name,\\s*@Nullable String city\\s*\\)").matcher(source).find(), source);
+        assertEquals(List.of(), Fixtures.compile(dir.resolve("out"), dir.resolve("classes")));
+    }
+
+    @Test
+    void twoEmittersOfOneNameFail() {
+        Fixtures.write(dir, "schema.graphqls", "type Query { ping: String! }");
+        Fixtures.write(dir, "ops/ops.graphql", "query Ping { ping }");
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+            () -> generateWith(OtherRecordsEmitter.class, config(false, Map.of())));
+
+        assertTrue(e.getMessage().contains("Two emitters write the GraphQL client style 'records': "
+            + SourceGenClientEmitter.class.getName() + " and " + OtherRecordsEmitter.class.getName()), e.getMessage());
+    }
+
+    @Test
     void unknownStyleThrowsAndCustomEmitterSpiIsInvoked() throws Exception {
         Fixtures.write(dir, "schema.graphqls", "type Query { ping: String! }");
         Fixtures.write(dir, "ops/ops.graphql", "query Ping { ping }");
@@ -1249,6 +1310,17 @@ class ClientGeneratorTest {
     }
 
     @Test
+    void packagesThatDifferOnlyInCaseFail() {
+        GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> generateWithStub(List.of(
+            new SourceFile("example.client.fragment", "Same.java", "class Same {}\n"),
+            new SourceFile("example.client.Fragment", "Same.java", "class Same {}\n"))));
+
+        assertTrue(e.getMessage().contains("The packages example.client.Fragment and example.client.fragment of the client style stub"
+            + " differ only in case"), e.getMessage());
+        assertFalse(Files.exists(dir.resolve("out")));
+    }
+
+    @Test
     void anEmitterThatWritesAFileTwiceFails() {
         SourceFile file = new SourceFile("example.client", "Same.java", "class Same {}\n");
 
@@ -1291,12 +1363,34 @@ class ClientGeneratorTest {
         }
 
         @Override
+        public SourceTarget target() {
+            return SourceTarget.CLIENT;
+        }
+
+        @Override
         public List<SourceFile> emit(GeneratorModel model) {
             if (!files.isEmpty()) {
                 return files;
             }
             return List.of(new SourceFile(model.packageName(), "Stub.java",
                 "package " + model.packageName() + ";\n// stub for " + model.packageName() + "\npublic final class Stub {}\n"));
+        }
+    }
+
+    public static final class OtherRecordsEmitter implements SourceEmitter {
+        @Override
+        public String name() {
+            return ClientGeneratorConfig.DEFAULT_STYLE;
+        }
+
+        @Override
+        public SourceTarget target() {
+            return SourceTarget.CLIENT;
+        }
+
+        @Override
+        public List<SourceFile> emit(GeneratorModel model) {
+            return List.of();
         }
     }
 
@@ -1309,19 +1403,27 @@ class ClientGeneratorTest {
     private void generateWithStub(List<SourceFile> files) throws Exception {
         Fixtures.write(dir, "schema.graphqls", "type Query { ping: String! }");
         Fixtures.write(dir, "ops/ops.graphql", "query Ping { ping }");
-        Path spiDir = dir.resolve("spi");
-        Fixtures.write(spiDir, "META-INF/services/" + SourceEmitter.class.getName(), StubEmitter.class.getName() + "\n");
-        ClassLoader previous = Thread.currentThread().getContextClassLoader();
         StubEmitter.files = files;
-        try (URLClassLoader loader = new URLClassLoader(new URL[] {spiDir.toUri().toURL()}, previous)) {
-            Thread.currentThread().setContextClassLoader(loader);
-            ClientGenerator.generate(new ClientGeneratorConfig(
-                List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
-                dir.resolve("out"), "example.client", false, Map.of(), dir,
-                NullabilityMode.JSPECIFY, false, "stub"
-            ));
+        try {
+            generateWith(StubEmitter.class, stubConfig(Map.of(), false));
         } finally {
             StubEmitter.files = List.of();
+        }
+    }
+
+    private ClientGeneratorConfig stubConfig(Map<String, String> scalars, boolean failOnUnmappedScalars) {
+        return new ClientGeneratorConfig(List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
+            dir.resolve("out"), "example.client", false, scalars, dir, NullabilityMode.JSPECIFY, failOnUnmappedScalars, "stub");
+    }
+
+    private ClientGenerator.Result generateWith(Class<? extends SourceEmitter> emitter, ClientGeneratorConfig config) throws Exception {
+        Path spiDir = dir.resolve("spi");
+        Fixtures.write(spiDir, "META-INF/services/" + SourceEmitter.class.getName(), emitter.getName() + "\n");
+        ClassLoader previous = Thread.currentThread().getContextClassLoader();
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {spiDir.toUri().toURL()}, previous)) {
+            Thread.currentThread().setContextClassLoader(loader);
+            return ClientGenerator.generate(config);
+        } finally {
             Thread.currentThread().setContextClassLoader(previous);
         }
     }

@@ -34,7 +34,8 @@ public sealed interface TypeRef {
     }
 
     /**
-     * A class or interface.
+     * A class or interface. A type of the generated sources is in {@link GeneratorModel#packageName()}, also when it is
+     * nested in the type of a fragment: a style that writes that type to a subpackage has to adapt the name.
      *
      * @param qualifiedName the qualified name, with {@code $} before the name of a nested type of the generated sources
      * @param nested        whether the type is a nested type of the generated sources

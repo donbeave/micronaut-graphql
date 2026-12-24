@@ -52,6 +52,9 @@ public record GeneratedSources(String marker, String generator, String advice) {
     /**
      * Writes the files that an emitter returned, deleting those that an earlier generation wrote to their packages.
      *
+     * <p>The files of a subpackage that has no file any more stay, as another generation may own it. A caller that knows
+     * the files of the earlier generation deletes them with {@link #clean(Collection, Collection)}.</p>
+     *
      * @param outputDirectory the output directory
      * @param packageName     the package of the generation. The files are in it or in its subpackages
      * @param style           the name of the emitter
@@ -74,6 +77,15 @@ public record GeneratedSources(String marker, String generator, String advice) {
                     .put(source.fileName(), source.content()) != null) {
                 problems.add(new Problem(null, 0, 0, "The " + generator + " style " + style + " generates " + source.fileName()
                     + " of the package " + source.packageName() + " twice"));
+            }
+        }
+        // two such packages are one directory on a case-insensitive file system
+        Map<String, String> byFoldedName = new HashMap<>();
+        for (String name : packages.keySet()) {
+            String other = byFoldedName.putIfAbsent(name.toLowerCase(Locale.ROOT), name);
+            if (other != null) {
+                problems.add(new Problem(null, 0, 0, "The packages " + other + " and " + name + " of the " + generator + " style "
+                    + style + " differ only in case, which a case-insensitive file system does not tell apart"));
             }
         }
         failOnProblems(problems);

@@ -17,6 +17,10 @@
  * The model that the generators build from a schema and operations, and the {@link
  * io.micronaut.graphql.generator.model.SourceEmitter} that writes sources from it.
  *
+ * <p>The generators build the model and emitters read it. Later versions may add components to the records, constants to
+ * the enums and subtypes to the sealed interfaces. So an emitter should not construct or deconstruct the records, and
+ * needs a default branch where it switches over an enum or a sealed interface.</p>
+ *
  * @since 6.0.0
  */
 @NullMarked
