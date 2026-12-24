@@ -168,7 +168,8 @@ public class GraphQLSchemaConfiguration {
 
     /**
      * Sets whether startup verifies that resolver {@code DataLoader} parameters have a matching
-     * {@link io.micronaut.graphql.DataLoaderRegistrar} (or custom {@code DataLoaderRegistry}).
+     * {@link io.micronaut.graphql.DataLoaderRegistrar}, a batch loader bean whose types fit (or a
+     * custom {@code DataLoaderRegistry}).
      * Default {@value #DEFAULT_CHECK_DATA_LOADERS}.
      *
      * @param checkDataLoaders whether resolver {@code DataLoader} parameters are verified at startup

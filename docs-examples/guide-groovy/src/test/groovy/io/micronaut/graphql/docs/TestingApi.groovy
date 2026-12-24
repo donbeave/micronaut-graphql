@@ -22,8 +22,11 @@ import groovy.transform.CompileStatic
 import io.micronaut.graphql.annotation.GraphQLApi
 import io.micronaut.graphql.annotation.Query
 import io.micronaut.graphql.annotation.Subscription
+import org.dataloader.DataLoader
 import org.jspecify.annotations.Nullable
 import reactor.core.publisher.Flux
+
+import java.util.concurrent.CompletionStage
 
 /**
  * The fields the examples of the testing and errors pages use.
@@ -45,6 +48,11 @@ class TestingApi {
     @Query
     @Nullable Book invalidBook() {
         throw new InvalidBookException(["The title is blank", "The pages are negative"])
+    }
+
+    @Query
+    CompletionStage<Author> writer(String id, DataLoader<String, Author> authorById) {
+        authorById.load(id)
     }
 
     @Subscription

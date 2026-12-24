@@ -18,6 +18,7 @@ package io.micronaut.graphql;
 import graphql.GraphQLContext;
 import io.micronaut.core.annotation.Internal;
 import org.dataloader.BatchLoaderContextProvider;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Gives a batch loader the GraphQL context of the operation its data loader belongs to, which can
@@ -27,10 +28,10 @@ import org.dataloader.BatchLoaderContextProvider;
  * @since 6.0.0
  */
 @Internal
-public record OperationContextProvider(GraphQLContext graphQLContext) implements BatchLoaderContextProvider {
+public record OperationContextProvider(@Nullable GraphQLContext graphQLContext) implements BatchLoaderContextProvider {
 
     @Override
-    public Object getContext() {
+    public @Nullable Object getContext() {
         return graphQLContext;
     }
 }

@@ -21,7 +21,9 @@ import graphql.execution.DataFetcherResult
 import io.micronaut.graphql.annotation.GraphQLApi
 import io.micronaut.graphql.annotation.Query
 import io.micronaut.graphql.annotation.Subscription
+import org.dataloader.DataLoader
 import reactor.core.publisher.Flux
+import java.util.concurrent.CompletionStage
 
 /**
  * The fields the examples of the testing and errors pages use.
@@ -40,6 +42,9 @@ class TestingApi {
 
     @Query
     fun invalidBook(): Book? = throw InvalidBookException(listOf("The title is blank", "The pages are negative"))
+
+    @Query
+    fun writer(id: String, authorById: DataLoader<String, Author>): CompletionStage<Author> = authorById.load(id)
 
     @Subscription
     fun ticks(): Flux<Int> = Flux.range(1, 5)
