@@ -281,6 +281,10 @@ public final class GraphQLApiVisitor implements TypeElementVisitor<GraphQLApi, O
     private static List<Resolver> resolvers(List<ClassElement> classes, VisitorContext context) {
         List<Resolver> resolvers = new ArrayList<>();
         for (ClassElement api : classes) {
+            if (api.isAbstract() && !api.hasStereotype("io.micronaut.aop.Introduction")) {
+                // not a bean: its concrete subclasses and implementations bind its methods
+                continue;
+            }
             for (MethodElement method : api.getEnclosedElements(ElementQuery.ALL_METHODS)) {
                 if (method.getOwningType().hasStereotype(GraphQLApi.class)) {
                     // the errors were reported when the method was visited
