@@ -75,7 +75,7 @@ class KotlinContractSpec extends AbstractSampleSpec {
                 override fun find(id: String): String = "\$id"
                 override suspend fun one(id: String): String = "\$id"
 
-                fun find(id: String, other: Int): String = find(id + other)
+                fun find(id: String, other: Int, more: Int): String = find(id + other + more)
                 fun one(): String = ""
             }
 
@@ -101,10 +101,57 @@ class KotlinContractSpec extends AbstractSampleSpec {
         def result = fail("compileKotlin")
 
         then:
-        result.output.contains("app.Api does not implement the resolver method String find(")
+        result.output.contains("No method of app.Api takes the annotations of String find(")
         result.output.contains("has other parameters")
+        !result.output.contains("does not implement the resolver method")
 
         where:
         tool << ["ksp", "kapt"]
+    }
+
+    void "with #tool, a class that implements its contract is not said not to: #why"() {
+        given:
+        sample(tool)
+        file("src/main/resources/graphql/schema.graphqls", """
+            type Query { find(id: ${type}!): String! }
+            """)
+        file("src/main/kotlin/app/Api.kt", """
+            package app
+
+            import io.micronaut.graphql.annotation.*
+
+            ${source}
+            """)
+
+        when:
+        def result = fail("compileKotlin")
+
+        then:
+        result.output.contains(message)
+        !result.output.contains("does not implement")
+        result.output.contains("takes the annotations of") == (tool == "ksp")
+
+        where:
+        tool   | why                            | type  | source | message
+        "kapt" | "a primitive type argument"    | "Int" | """
+            interface Contract<T> { @Query fun find(id: T): String }
+
+            @GraphQLApi
+            open class Api : Contract<Int> {
+                override fun find(id: Int): String = ""
+            }
+            """ | "kapt hides whether app.Api implements find of app.Contract"
+        "ksp"  | "by delegation, with overloads" | "ID" | """
+            interface Contract { @Query fun find(id: String): String }
+
+            class Delegate : Contract {
+                override fun find(id: String): String = id
+            }
+
+            @GraphQLApi
+            open class Api : Contract by Delegate() {
+                fun find(id: Int): String = ""
+            }
+            """ | "With KSP, override a method that the class implements by delegation"
     }
 }

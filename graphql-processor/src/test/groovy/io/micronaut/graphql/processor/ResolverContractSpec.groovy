@@ -94,7 +94,7 @@ class ResolverContractSpec extends AbstractTypeElementSpec {
                 alias: 'default', own: 'own', inherited: 'inherited']
     }
 
-    // the cases for which Kotlin writes a wildcard into the interface only: see ContractApi of the Kotlin suites
+    // javac sees what these implement in Java, and not in the stubs of kapt: see KotlinHiddenContractSpec
     void "a contract with a type variable in a type argument binds, and an overload takes nothing"() {
         expect:
         execute('''
@@ -407,9 +407,9 @@ class ResolverContractSpec extends AbstractTypeElementSpec {
         String message = failure("type Query { search($arguments): String }", source)
 
         then: "what is wrong comes before the field that is left without a resolver"
-        message.contains("test.Api does not implement the resolver method String search($signature) of test.Contract."
-                + " Its search(String text) has other parameters")
-        message.indexOf('does not implement') < message.indexOf('No resolver method resolves the field Query.search')
+        message.contains("No method of test.Api takes the annotations of String search($signature) of test.Contract:"
+                + " its search(String text) has other parameters")
+        message.indexOf('takes the annotations') < message.indexOf('No resolver method resolves the field Query.search')
 
         where:
         change                  | declared                             | arguments                     | signature
@@ -423,7 +423,7 @@ class ResolverContractSpec extends AbstractTypeElementSpec {
             interface Contract<T> { @Query String search(T text); }
             interface Numbers extends Contract<Integer> {}
             @GraphQLApi class Api implements Numbers { public String search(String text) { return text; } }
-            """).contains("test.Api does not implement the resolver method String search(Integer text) of test.Contract.")
+            """).contains("No method of test.Api takes the annotations of String search(Integer text) of test.Contract:")
     }
 
     void "the compiler says what is not implemented when the processor finds nothing"() {
@@ -438,7 +438,7 @@ class ResolverContractSpec extends AbstractTypeElementSpec {
 
         then:
         message.contains('does not override abstract method list(')
-        !message.contains('does not implement the resolver method')
+        !message.contains('takes the annotations')
     }
 
     void "a contract method that is implemented is not reported: #why"() {
@@ -447,7 +447,7 @@ class ResolverContractSpec extends AbstractTypeElementSpec {
 
         then:
         message.contains('No resolver method resolves the field Query.other')
-        !message.contains('does not implement')
+        !message.contains('takes the annotations')
 
         where:
         why                                   | source

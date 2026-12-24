@@ -76,9 +76,8 @@ final class ResolverContracts {
         if (isAnnotated(method)) {
             return;
         }
-        List<MethodElement> overridden = overridden(method, context);
-        List<MethodElement> contracts = contracts(overridden);
-        if (contracts.isEmpty() || isInherited(method, overridden)) {
+        List<MethodElement> contracts = contracts(method);
+        if (contracts.isEmpty() || isInherited(method)) {
             return;
         }
         if (contracts.size() > 1) {
@@ -96,8 +95,8 @@ final class ResolverContracts {
     }
 
     /**
-     * Says which resolver methods of its contracts a class does not implement, though it has a
-     * method of the name, as when a field got another argument. The compiler says so too, but it
+     * Says which resolver methods of its contracts no method of a class takes the annotations of,
+     * though one has the name, as when a field got another argument. The compiler complains too, but it
      * does not get to when the processor reports an error, such as that no method resolves the
      * field.
      *
@@ -119,21 +118,24 @@ final class ResolverContracts {
     }
 
     /**
-     * @return the message for a contract method that none of the methods of the class with its name
-     * implements, if there is one. Without a method of the name, what implements it may be what the
-     * processor does not see, as a Kotlin delegate is in KSP, so that is left to the compiler
+     * @return the message for a contract method that no method of the class with its name is seen to
+     * implement, if there is one and {@link #checkHidden} does not explain it. Without a method of
+     * the name it is left to the compiler. What implements it may still be what the processor does
+     * not see, as a Kotlin delegate is in KSP
      */
     private static Stream<String> mismatch(ClassElement type, MethodElement contract, VisitorContext context) {
         List<MethodElement> namesakes = type.getEnclosedElements(ElementQuery.ALL_METHODS.onlyConcrete().named(contract.getName()));
         // a method with annotations of its own takes none of the contract, and with the same parameters
         // something else is wrong
         if (namesakes.isEmpty() || namesakes.stream().anyMatch(method -> method.overrides(contract) || isAnnotated(method)
-                || parameterTypes(method).equals(parameterTypes(contract)))) {
+                || parameterTypes(method).equals(parameterTypes(contract)))
+                || isKaptStub(type, context) && isHidden(type, contract)) {
             return Stream.empty();
         }
-        return Stream.of(type.getName() + " does not implement the resolver method " + contract.getGenericReturnType().getSimpleName() + " "
-                + signature(contract) + " of " + contract.getDeclaringType().getName() + ". Its " + signature(namesakes.get(0))
-                + " has other parameters, so it takes no annotations from the interface");
+        return Stream.of("No method of " + type.getName() + " takes the annotations of " + contract.getGenericReturnType().getSimpleName() + " "
+                + signature(contract) + " of " + contract.getDeclaringType().getName() + ": its " + signature(namesakes.get(0))
+                + " has other parameters" + (context.getLanguage() == VisitorContext.Language.KOTLIN
+                ? ". With KSP, override a method that the class implements by delegation" : ""));
     }
 
     private static List<String> parameterTypes(MethodElement method) {
@@ -151,6 +153,44 @@ final class ResolverContracts {
     }
 
     /**
+     * Fails a Kotlin class of kapt for which javac matches no method to an abstract resolver method
+     * of a contract, as for a {@code List<T>} parameter, a primitive type argument or a value class:
+     * the class would not take the annotations, nor inherit access rules.
+     *
+     * @param type    a {@link GraphQLApi} class
+     * @param context the visitor context
+     */
+    static void checkHidden(ClassElement type, VisitorContext context) {
+        if (!isKaptStub(type, context) || type.isAbstract() || type.isInterface()) {
+            return;
+        }
+        JavaTypes.hierarchy(type).stream()
+                .filter(ClassElement::isInterface)
+                .flatMap(contract -> contract.getEnclosedElements(ElementQuery.ALL_METHODS.onlyDeclared().onlyAbstract()).stream())
+                .filter(contract -> isContract(contract) && isHidden(type, contract))
+                .forEach(contract -> context.fail("kapt hides whether " + type.getName() + " implements " + contract.getName() + " of "
+                        + contract.getDeclaringType().getName() + ": use KSP or repeat its annotations", type));
+    }
+
+    private static boolean isKaptStub(ClassElement type, VisitorContext context) {
+        return context.getLanguage() == VisitorContext.Language.JAVA && KaptStubs.isKotlin(type.getNativeType());
+    }
+
+    /**
+     * @return whether no method of the class is matched to the contract method, though one with its
+     * name and number of parameters, and no annotations of its own, may implement it, or there is
+     * none of the name, as kapt leaves out a method that has a mangled name
+     */
+    private static boolean isHidden(ClassElement type, MethodElement contract) {
+        List<MethodElement> namesakes = type.getEnclosedElements(ElementQuery.ALL_METHODS.onlyConcrete().named(contract.getName()));
+        List<MethodElement> candidates = namesakes.stream()
+                .filter(method -> method.getParameters().length == contract.getParameters().length)
+                .toList();
+        return namesakes.stream().noneMatch(method -> method.overrides(contract))
+                && (namesakes.isEmpty() || !candidates.isEmpty() && candidates.stream().noneMatch(ResolverContracts::isAnnotated));
+    }
+
+    /**
      * Warns of a method with annotations of this library, none of which makes it a resolver, where
      * a contract declares one: the method of the class, or one of an interface that overrides the
      * contract.
@@ -159,14 +199,13 @@ final class ResolverContracts {
      * @param context the visitor context
      */
     static void warn(MethodElement method, VisitorContext context) {
-        List<MethodElement> overridden = overridden(method, context);
-        List<MethodElement> contracts = contracts(overridden);
-        if (contracts.isEmpty() || isInherited(method, overridden)) {
+        List<MethodElement> contracts = contracts(method);
+        if (contracts.isEmpty() || isInherited(method)) {
             return;
         }
         MethodElement contract = contracts.get(0);
         String type = contract.getDeclaringType().getName();
-        Stream.concat(Stream.of(method), overridden.stream()
+        Stream.concat(Stream.of(method), method.getOverriddenMethods().stream()
                         .filter(other -> other.getDeclaringType().isInterface() && other.getDeclaringType().isAssignable(type)))
                 .filter(other -> isAnnotated(other) && KINDS.stream().noneMatch(other::hasStereotype))
                 .findFirst()
@@ -212,22 +251,11 @@ final class ResolverContracts {
     }
 
     /**
-     * @return the methods that the method overrides, with those that javac does not tell of in a
-     * stub of kapt
-     */
-    static List<MethodElement> overridden(MethodElement method, VisitorContext context) {
-        Stream<MethodElement> overridden = method.getOverriddenMethods().stream();
-        return context.getLanguage() == VisitorContext.Language.JAVA
-                ? Stream.concat(overridden, KaptStubs.implemented(method, context)).toList()
-                : overridden.toList();
-    }
-
-    /**
-     * @return the methods of interfaces, of those that a method overrides, that declare a resolver
+     * @return the methods of interfaces that the method implements and that declare a resolver
      * method, without those that another one of them overrides
      */
-    private static List<MethodElement> contracts(List<MethodElement> overridden) {
-        List<MethodElement> declaring = overridden.stream().filter(ResolverContracts::isContract).toList();
+    private static List<MethodElement> contracts(MethodElement method) {
+        List<MethodElement> declaring = method.getOverriddenMethods().stream().filter(ResolverContracts::isContract).toList();
         return declaring.stream().filter(contract -> declaring.stream().noneMatch(other -> {
             String type = contract.getDeclaringType().getName();
             return !other.getDeclaringType().getName().equals(type) && other.getDeclaringType().isAssignable(type);
@@ -244,8 +272,8 @@ final class ResolverContracts {
     /**
      * @return whether a superclass of the bean that is a {@link GraphQLApi} class has the method
      */
-    private static boolean isInherited(MethodElement method, List<MethodElement> overridden) {
-        List<String> declaring = Stream.concat(Stream.of(method), overridden.stream())
+    private static boolean isInherited(MethodElement method) {
+        List<String> declaring = Stream.concat(Stream.of(method), method.getOverriddenMethods().stream())
                 .map(declared -> declared.getDeclaringType().getName()).toList();
         for (ClassElement type = method.getOwningType().getSuperType().orElse(null); type != null; type = type.getSuperType().orElse(null)) {
             if (type.hasStereotype(GraphQLApi.class) && declaring.stream().anyMatch(type::isAssignable)) {
