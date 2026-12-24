@@ -37,13 +37,17 @@ def generateServer = tasks.register("generateGraphQLServer", JavaExec) {
 
 sourceSets.main.java.srcDir(files(generated).builtBy(generateServer))
 
+def mainClasspath = files(sourceSets.main.compileClasspath)
+def processorPath = files(configurations.annotationProcessor)
 tasks.named("test") {
     // compiles the module again without a resolver
     inputs.files(sourceSets.main.java).withPropertyName("mainSources").withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.files(configurations.annotationProcessor).withPropertyName("processorPath").withNormalizer(ClasspathNormalizer)
+    inputs.files(mainClasspath).withPropertyName("mainClasspath").withNormalizer(ClasspathNormalizer)
+    inputs.files(processorPath).withPropertyName("processorPath").withNormalizer(ClasspathNormalizer)
     systemProperty("generated.sources", generated.get().asFile.absolutePath)
     doFirst {
-        systemProperty("processor.path", configurations.annotationProcessor.asPath)
+        systemProperty("main.classpath", mainClasspath.asPath)
+        systemProperty("processor.path", processorPath.asPath)
     }
 }
 

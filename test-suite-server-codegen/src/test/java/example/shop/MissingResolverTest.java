@@ -18,18 +18,11 @@ package example.shop;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import javax.tools.Diagnostic;
-import javax.tools.DiagnosticCollector;
-import javax.tools.JavaCompiler;
-import javax.tools.JavaFileObject;
-import javax.tools.StandardJavaFileManager;
-import javax.tools.ToolProvider;
-import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -44,12 +37,12 @@ class MissingResolverTest {
     Path classes;
 
     @Test
-    void allResolvers() throws IOException {
+    void allResolvers() throws Exception {
         assertEquals(List.of(), errors("none"));
     }
 
     @Test
-    void anInterfaceThatNothingImplementsFailsTheBuild() throws IOException {
+    void anInterfaceThatNothingImplementsFailsTheBuild() throws Exception {
         List<String> errors = errors("TypeApi.java");
 
         assertEquals(3, errors.size(), errors.toString());
@@ -58,24 +51,23 @@ class MissingResolverTest {
         }
     }
 
-    private List<String> errors(String without) throws IOException {
+    private List<String> errors(String without) throws Exception {
         List<Path> sources = new ArrayList<>();
         for (String directory : List.of("src/main/java", System.getProperty("generated.sources"))) {
             try (Stream<Path> files = Files.walk(Path.of(directory))) {
                 files.filter(file -> file.toString().endsWith(".java") && !file.endsWith(without)).forEach(sources::add);
             }
         }
-        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-        DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
-        try (StandardJavaFileManager files = compiler.getStandardFileManager(diagnostics, null, null)) {
-            compiler.getTask(null, files, diagnostics, List.of("-d", classes.toString(),
-                "-classpath", System.getProperty("java.class.path"), "-processorpath", System.getProperty("processor.path"),
-                "-Amicronaut.graphql.schema.dir=" + Path.of("src/main/resources/graphql").toAbsolutePath()),
-                null, files.getJavaFileObjectsFromPaths(sources)).call();
-        }
-        return diagnostics.getDiagnostics().stream()
-            .filter(diagnostic -> diagnostic.getKind() == Diagnostic.Kind.ERROR)
-            .map(diagnostic -> diagnostic.getMessage(Locale.ROOT))
-            .toList();
+        // a process of its own: the processor must see neither the Micronaut classes nor the resolvers of the test
+        List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "javac").toString(),
+            "-d", classes.toString(), "-classpath", System.getProperty("main.classpath"),
+            "-processorpath", System.getProperty("processor.path"),
+            "-Amicronaut.graphql.schema.dir=" + Path.of("src/main/resources/graphql").toAbsolutePath()));
+        sources.forEach(source -> command.add(source.toString()));
+        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        List<String> errors = output.lines().filter(line -> line.contains("error: ")).toList();
+        assertEquals(errors.isEmpty(), process.waitFor() == 0, output);
+        return errors;
     }
 }
