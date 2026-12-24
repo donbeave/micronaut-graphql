@@ -15,6 +15,7 @@
  */
 package io.micronaut.graphql.generator.client;
 
+import io.micronaut.graphql.generator.JavaText;
 import io.micronaut.graphql.generator.client.ClientModel.ComponentModel;
 import io.micronaut.graphql.generator.client.ClientModel.ConstantModel;
 import io.micronaut.graphql.generator.client.ClientModel.EnumModel;
@@ -36,7 +37,6 @@ import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -54,7 +54,6 @@ public final class SourceGenClientEmitter implements ClientEmitter {
     private static final String JSON_PROPERTY_ANNOTATION = "com.fasterxml.jackson.annotation.JsonProperty";
     private static final String JSON_INCLUDE_ANNOTATION = "com.fasterxml.jackson.annotation.JsonInclude";
     private static final String NULLABLE_ANNOTATION = "org.jspecify.annotations.Nullable";
-    private static final String NULL_MARKED_ANNOTATION = "org.jspecify.annotations.NullMarked";
     private static final String STRING = "String";
     private static final Set<String> LANG_TYPES = Set.of(
         STRING, "Object", "Boolean", "Byte", "Short", "Character", "Integer", "Long", "Float", "Double"
@@ -92,7 +91,7 @@ public final class SourceGenClientEmitter implements ClientEmitter {
         Map<String, String> files = new TreeMap<>();
         boolean stringShadowed = model.packageTypeNames().contains(STRING);
         if (model.nullability() == NullabilityMode.JSPECIFY) {
-            files.put("package-info.java", packageInfo(model.packageName()));
+            files.put("package-info.java", JavaText.nullMarkedPackage(model.packageName()));
         }
         for (RecordModel operation : model.operations()) {
             String fqn = model.packageName() + "." + operation.name();
@@ -156,11 +155,11 @@ public final class SourceGenClientEmitter implements ClientEmitter {
         if (model.serdeable()) {
             builder.addAnnotation(SERDEABLE_DEF);
         }
-        builder.addJavadoc(formatJavadoc(enumModel.javadoc()));
+        builder.addJavadoc(JavaText.javadoc(enumModel.javadoc()));
         for (EnumValueModel value : enumModel.values()) {
             EnumDef.EnumConstantDefBuilder constantBuilder = EnumDef.EnumConstantDef.builder(value.javaName());
             if (value.description() != null) {
-                constantBuilder.addJavadoc(formatJavadoc(value.description()));
+                constantBuilder.addJavadoc(JavaText.javadoc(value.description()));
             }
             builder.addEnumConstant(constantBuilder.build());
         }
@@ -208,10 +207,6 @@ public final class SourceGenClientEmitter implements ClientEmitter {
             throw new UncheckedIOException("Failed to emit source for " + objectDef.getSimpleName(), e);
         }
         return writer.toString();
-    }
-
-    private static String packageInfo(String packageName) {
-        return "@NullMarked\npackage " + packageName + ";\n\nimport " + NULL_MARKED_ANNOTATION + ";\n";
     }
 
     /**
@@ -302,13 +297,8 @@ public final class SourceGenClientEmitter implements ClientEmitter {
         }
         String result = rendered;
         for (EnumValueModel value : escaped) {
-            Pattern pattern = Pattern.compile("(?m)^(\\s+)" + Pattern.quote(value.javaName()) + "(?=[,;/\\s]*$)");
-            Matcher matcher = pattern.matcher(result);
-            if (matcher.find()) {
-                String indent = matcher.group(1);
-                String annotation = indent + "@" + JSON_PROPERTY_ANNOTATION + "(" + literal(value.graphQLName()) + ")\n";
-                result = result.substring(0, matcher.start()) + annotation + result.substring(matcher.start());
-            }
+            result = JavaText.annotateEnumConstant(result, value.javaName(),
+                "@" + JSON_PROPERTY_ANNOTATION + "(" + JavaText.literal(value.graphQLName()) + ")");
         }
         return result;
     }
@@ -525,7 +515,7 @@ public final class SourceGenClientEmitter implements ClientEmitter {
     }
 
     private static String formatRecordJavadoc(RecordModel record) {
-        StringBuilder sb = new StringBuilder(escapeForJavaPoet(escapeJavadoc(record.javadoc())));
+        StringBuilder sb = new StringBuilder(JavaText.javadoc(record.javadoc()));
         if (!record.components().isEmpty()) {
             sb.append("\n\n");
             for (int i = 0; i < record.components().size(); i++) {
@@ -533,10 +523,10 @@ public final class SourceGenClientEmitter implements ClientEmitter {
                 String desc = component.description() == null
                     ? "The {@code " + component.graphQLName() + "} field."
                     : component.description();
-                String[] lines = escapeJavadoc(desc).split("\\R", -1);
-                sb.append("@param ").append(component.javaName()).append(' ').append(escapeForJavaPoet(lines[0]));
+                String[] lines = JavaText.escapeJavadoc(desc).split("\\R", -1);
+                sb.append("@param ").append(component.javaName()).append(' ').append(JavaText.escapeForJavaPoet(lines[0]));
                 for (int j = 1; j < lines.length; j++) {
-                    sb.append("\n       ").append(escapeForJavaPoet(lines[j]));
+                    sb.append("\n       ").append(JavaText.escapeForJavaPoet(lines[j]));
                 }
                 if (i < record.components().size() - 1) {
                     sb.append('\n');
@@ -546,50 +536,12 @@ public final class SourceGenClientEmitter implements ClientEmitter {
         return sb.toString();
     }
 
-    private static String formatJavadoc(String text) {
-        return escapeForJavaPoet(escapeJavadoc(text));
-    }
-
     private static void appendJavadoc(StringBuilder sb, String indent, String text) {
         sb.append(indent).append("/**\n");
-        for (String line : escapeJavadoc(text).split("\\R", -1)) {
+        for (String line : JavaText.escapeJavadoc(text).split("\\R", -1)) {
             sb.append((indent + " * " + line).stripTrailing()).append('\n');
         }
         sb.append(indent).append(" */\n");
-    }
-
-    private static String escapeForJavaPoet(String text) {
-        // JavaPoet treats '$' as a format specifier in addJavadoc(String, Object...)
-        return text.replace("$", "$$");
-    }
-
-    private static String escapeJavadoc(String text) {
-        // keep the {@code ...} tags the generator writes, escape everything that comes from the schema
-        StringBuilder sb = new StringBuilder();
-        int i = 0;
-        while (i < text.length()) {
-            if (text.startsWith("{@code ", i)) {
-                int end = text.indexOf('}', i);
-                if (end > 0) {
-                    sb.append("{@code ").append(escapeHtml(text.substring(i + 7, end))).append('}');
-                    i = end + 1;
-                    continue;
-                }
-            }
-            sb.append(escapeHtml(String.valueOf(text.charAt(i))));
-            i++;
-        }
-        return sb.toString().replace("*/", "*&#47;");
-    }
-
-    private static String escapeHtml(String text) {
-        return text.replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("@", "&#64;")
-            .replace("\\", "&#92;")
-            .replace("{", "&#123;")
-            .replace("}", "&#125;");
     }
 
     /**
@@ -599,7 +551,7 @@ public final class SourceGenClientEmitter implements ClientEmitter {
     private static String constantValue(String value) {
         List<String> chunks = new ArrayList<>();
         for (int start = 0; start < value.length() || start == 0; start += MAX_LITERAL_CHARS) {
-            chunks.add(literal(value.substring(start, Math.min(value.length(), start + MAX_LITERAL_CHARS))));
+            chunks.add(JavaText.literal(value.substring(start, Math.min(value.length(), start + MAX_LITERAL_CHARS))));
         }
         return joined(chunks);
     }
@@ -610,27 +562,5 @@ public final class SourceGenClientEmitter implements ClientEmitter {
         }
         int middle = (chunks.size() + 1) / 2;
         return joined(chunks.subList(0, middle)) + ".concat(" + joined(chunks.subList(middle, chunks.size())) + ")";
-    }
-
-    private static String literal(String value) {
-        StringBuilder sb = new StringBuilder(value.length() + 2).append('"');
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            switch (c) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
-                default -> {
-                    if (c < 0x20 || c > 0x7e) {
-                        sb.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
-                    } else {
-                        sb.append(c);
-                    }
-                }
-            }
-        }
-        return sb.append('"').toString();
     }
 }
