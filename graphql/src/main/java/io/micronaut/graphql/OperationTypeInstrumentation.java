@@ -127,6 +127,7 @@ final class OperationTypeInstrumentation extends SimplePerformantInstrumentation
         RegistrarDataLoaders loaders = context.get(RegistrarDataLoaders.KEY);
         if (loaders != null) {
             loaders.start(context.get(PropagatedContext.class));
+            loaders.graphQLContext(context);
         }
         return environments == null && fetches == null ? null : new FetchState(environments, fetches);
     }

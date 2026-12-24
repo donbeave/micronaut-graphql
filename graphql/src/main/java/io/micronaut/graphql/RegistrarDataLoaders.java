@@ -15,6 +15,7 @@
  */
 package io.micronaut.graphql;
 
+import graphql.GraphQLContext;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.propagation.PropagatedContext;
 import org.dataloader.BatchLoader;
@@ -29,13 +30,13 @@ import org.dataloader.MappedBatchPublisher;
 import org.dataloader.MappedBatchPublisherWithContext;
 import org.jspecify.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 
 /**
  * What an operation knows of the data loaders that the {@link DataLoaderRegistrar} beans
- * registered for it, kept in its {@link graphql.GraphQLContext}.
+ * registered for it and those of the batch loader beans, kept in its {@link graphql.GraphQLContext}.
  *
  * @since 6.0.0
  */
@@ -44,7 +45,9 @@ final class RegistrarDataLoaders {
 
     static final String KEY = RegistrarDataLoaders.class.getName();
 
-    private final List<CacheMap<Object, ?>> caches = new ArrayList<>();
+    // a loader of a bean is added when it is first asked for, on any thread
+    private final List<CacheMap<Object, ?>> caches = new CopyOnWriteArrayList<>();
+    private volatile @Nullable GraphQLContext graphQLContext;
     private volatile @Nullable PropagatedContext context;
 
     /**
@@ -76,12 +79,37 @@ final class RegistrarDataLoaders {
     }
 
     /**
+     * @param graphQLContext the GraphQL context of the operation, once it starts
+     */
+    void graphQLContext(GraphQLContext graphQLContext) {
+        this.graphQLContext = graphQLContext;
+    }
+
+    /**
+     * @return the GraphQL context of the operation, or {@code null} before it starts
+     */
+    @Nullable GraphQLContext graphQLContext() {
+        return graphQLContext;
+    }
+
+    /**
+     * @param loader a data loader of a batch loader bean, whose cache {@link #clearCaches()}
+     *               empties unless the application chose it
+     */
+    @SuppressWarnings("unchecked")
+    void track(DataLoader<?, ?> loader) {
+        if (loader.getOptions().cacheMap().isEmpty()) {
+            caches.add((CacheMap<Object, ?>) loader.getCacheMap());
+        }
+    }
+
+    /**
      * @param function a batch function, of any of the kinds that {@link org.dataloader.DataLoaderFactory}
      *                 takes
      * @return a function of the same kind, which calls it in the context of the operation
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private Object inOperationContext(Object function) {
+    Object inOperationContext(Object function) {
         // in the order in which a data loader picks the kind of a function that is of more than one
         return switch (function) {
             case MappedBatchLoaderWithContext loader -> (MappedBatchLoaderWithContext) (keys, environment) ->

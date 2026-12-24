@@ -8,6 +8,22 @@ snippet::io.micronaut.graphql.docs.CatalogApi[project-base="docs-examples/code-f
 
 See <<annotated-resolvers, Batched fields>> for full return type and ordering rules.
 
+== Batch loaders as beans
+
+A bean that implements one of the batch loader interfaces of java-dataloader, such as `BatchLoader` or `MappedBatchLoader`, and has a `@Named` name is a data loader of that name, without a registrar:
+
+snippet::io.micronaut.graphql.docs.AuthorByIdLoader[project-base="docs-examples/guide", tags="imports,clazz"]
+
+A resolver method takes it as a parameter `DataLoader<String, Author> authorById`, and `DataFetchingEnvironment#getDataLoader("authorById")` returns it. A batch loader bean without a name is not registered.
+
+* Each operation gets a data loader of its own, created when the operation first asks for it, so a cached value is never shared between requests. Each event of a subscription starts with empty caches.
+* The batch function runs in the propagated context of the operation. The context of its `BatchLoaderEnvironment` is the `GraphQLContext`.
+* The bean can be a singleton, a prototype, of which each operation that asks for the loader gets a new one that is not destroyed when the operation ends, or request scoped.
+* To set the maximum batch size, the caching or other options, declare a `org.dataloader.DataLoaderOptions` bean with the same name. A `CacheMap` or a `ValueCache` that it holds is shared by all operations, and is not emptied between the events of a subscription.
+* A `DataLoaderRegistry` bean that registers a loader of the same name wins over the bean. A registry bean that does not register all of them is copied into a plain registry for each operation, as it is when there is a registrar.
+
+The application does not start when two loader beans have one name, when a `DataLoaderRegistrar` declares the name of one, when a `DataLoader` parameter of a resolver method names no loader, or when its key or value type does not fit the one the bean states. A registrar that registers the name of a bean without declaring it fails the operation.
+
 == Request-scoped loaders with `DataLoaderRegistrar`
 
 To register custom `org.dataloader.DataLoader` instances that can be looked up by name via `DataFetchingEnvironment#getDataLoader(String)` or injected as a `DataLoader<K, V>` parameter in resolver methods, declare one or more api:graphql.DataLoaderRegistrar[] beans:

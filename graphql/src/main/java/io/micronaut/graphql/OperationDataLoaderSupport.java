@@ -50,6 +50,7 @@ final class OperationDataLoaderSupport {
     private final BeanContext beanContext;
     private final @Nullable BeanProvider<DataLoaderRegistry> dataLoaderRegistry;
     private final List<DataLoaderRegistrar> dataLoaderRegistrars;
+    private final BatchLoaderBeans loaderBeans;
     private volatile @Nullable List<DataLoaderInstrumentation> dataLoaderInstrumentations;
     /**
      * The bean definition of the registry provider, or {@link #CALLER_PROVIDER} for a provider that has none.
@@ -62,6 +63,7 @@ final class OperationDataLoaderSupport {
         this.beanContext = beanContext;
         this.dataLoaderRegistry = dataLoaderRegistry;
         this.dataLoaderRegistrars = List.copyOf(dataLoaderRegistrars);
+        this.loaderBeans = BatchLoaderBeans.of(beanContext, dataLoaderRegistrars);
     }
 
     /**
@@ -122,25 +124,26 @@ final class OperationDataLoaderSupport {
 
     /**
      * The request's data loader registry: the application's registry bean, with the loaders of
-     * the registrars added to a registry of their own, so that a registry bean that is not
+     * the registrars and of the batch loader beans in a registry of their own, so that a registry bean that is not
      * request scoped is never changed.
      */
     private @Nullable DataLoaderRegistry dataLoaderRegistry(ExecutionInput.Builder builder, GraphQLRequest request,
                                                             @Nullable DataLoaderRegistry registry) {
-        if (dataLoaderRegistrars.isEmpty()) {
+        // a registry bean that registers the loader beans itself is used as it is
+        if (dataLoaderRegistrars.isEmpty()
+                && (registry == null ? loaderBeans.names().isEmpty() : registry.getKeys().containsAll(loaderBeans.names()))) {
             // Avoid allocating a registry when no loaders or registrars exist, and preserve any
             // user-supplied registry bean (e.g. ScheduledDataLoaderRegistry) as configured.
             return registry;
         }
         DataLoaderInstrumentation instrumentation = dataLoaderInstrumentation();
-        DataLoaderRegistry registered = instrumentation == null
-                ? new DataLoaderRegistry()
-                // The loaders of the request, including those registered on first use, are instrumented.
-                : DataLoaderRegistry.newRegistry().instrumentation(instrumentation).build();
+        RegistrarDataLoaders loaders = new RegistrarDataLoaders();
+        // The loaders of the request, including those registered on first use, are instrumented.
+        DataLoaderRegistry registered = loaderBeans.registry(instrumentation, loaders);
         for (DataLoaderRegistrar registrar : dataLoaderRegistrars) {
             registrar.registerDataLoaders(registered, request);
         }
-        RegistrarDataLoaders loaders = new RegistrarDataLoaders();
+        loaderBeans.checkRegistered(registered.getKeys());
         registered.getDataLoadersMap().forEach((name, loader) -> {
             // a data loader that a registrar built with the instrumentations already calls each once
             DataLoader<?, ?> once = instrumentation == null

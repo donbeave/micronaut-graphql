@@ -45,6 +45,7 @@ import io.micronaut.core.io.ResourceResolver;
 import io.micronaut.core.order.OrderUtil;
 import io.micronaut.core.type.Argument;
 import io.micronaut.core.util.SupplierUtil;
+import io.micronaut.graphql.BatchLoaderBeans;
 import io.micronaut.graphql.DataLoaderRegistrar;
 import io.micronaut.graphql.GraphQLRequest;
 import io.micronaut.graphql.MicronautBeanPropertyDataFetcher;
@@ -170,8 +171,14 @@ final class GraphQLApiFactory {
         if (configuration.isCheckUnwiredDirectives() && schemaFactory == null) {
             SchemaDirectiveCheck.check(registry, runtimeWiring, configuration.getInertDirectives());
         }
+        BatchLoaderBeans loaderBeans = BatchLoaderBeans.of(beanContext, beanContext.getBeansOfType(DataLoaderRegistrar.class));
         if (configuration.isCheckDataLoaders()) {
-            checkDataLoaders(beanContext, resolverBinder.requiredDataLoaders());
+            checkDataLoaders(beanContext, loaderBeans, resolverBinder.requiredDataLoaders());
+            // a registry bean may replace the loader of a bean with one of its own types
+            if (!beanContext.containsBean(DataLoaderRegistry.class)) {
+                resolverBinder.dataLoaderParameters().forEach(parameter ->
+                        loaderBeans.checkTypes(parameter.loaderName(), parameter.argument(), parameter.coordinate()));
+            }
         }
         GraphQLSchema schema = schemaFactory != null
                 ? schemaFactory.build(registry, runtimeWiring)
@@ -303,42 +310,29 @@ final class GraphQLApiFactory {
      * Checks at startup that resolver {@code DataLoader} parameters correspond to registered
      * loaders when no custom {@link DataLoaderRegistry} bean is present.
      */
-    static void checkDataLoaders(BeanContext beanContext, Map<String, Set<String>> requiredDataLoaders) {
+    static void checkDataLoaders(BeanContext beanContext, BatchLoaderBeans loaderBeans, Map<String, Set<String>> requiredDataLoaders) {
         if (requiredDataLoaders.isEmpty() || beanContext.containsBean(DataLoaderRegistry.class)) {
             return;
         }
-        List<DataLoaderRegistrar> registrars = beanContext.getBeansOfType(DataLoaderRegistrar.class).stream()
-                .filter(registrar -> !(registrar instanceof BatchedFieldsRegistrar))
-                .toList();
-        if (registrars.isEmpty()) {
-            throw new ConfigurationException("GraphQL resolver methods declare DataLoader parameters that have no DataLoaderRegistrar"
-                    + " or DataLoaderRegistry bean registered: " + formatRequiredDataLoaders(requiredDataLoaders)
-                    + ". Register a DataLoaderRegistrar or DataLoaderRegistry bean, or disable this check with "
-                    + GraphQLSchemaConfiguration.PREFIX + ".check-data-loaders=false");
-        }
-        Set<String> available = new TreeSet<>();
-        boolean allDeclared = true;
-        for (DataLoaderRegistrar registrar : registrars) {
+        Set<String> available = new TreeSet<>(loaderBeans.names());
+        for (DataLoaderRegistrar registrar : beanContext.getBeansOfType(DataLoaderRegistrar.class)) {
+            if (registrar instanceof BatchedFieldsRegistrar) {
+                continue;
+            }
             Set<String> names = registrar.getDataLoaderNames();
             if (names == null || names.isEmpty()) {
-                allDeclared = false;
-                break;
+                return;
             }
             available.addAll(names);
         }
-        if (!allDeclared) {
-            return;
-        }
-        Map<String, Set<String>> missing = new TreeMap<>();
-        requiredDataLoaders.forEach((name, coordinates) -> {
-            if (!available.contains(name)) {
-                missing.put(name, coordinates);
-            }
-        });
+        Map<String, Set<String>> missing = new TreeMap<>(requiredDataLoaders);
+        missing.keySet().removeAll(available);
         if (!missing.isEmpty()) {
             throw new ConfigurationException("GraphQL resolver methods declare DataLoader parameters that are not registered: "
-                    + formatRequiredDataLoaders(missing) + ". Registered DataLoaders are: " + String.join(", ", available)
-                    + ". Register the missing loaders in a DataLoaderRegistrar bean (and include them in getDataLoaderNames()),"
+                    + formatRequiredDataLoaders(missing) + ". Registered DataLoaders are: "
+                    + (available.isEmpty() ? "none" : String.join(", ", available))
+                    + ". Add a batch loader bean with that @Named name, register the loader in a DataLoaderRegistrar bean"
+                    + " (and include it in getDataLoaderNames()) or in a DataLoaderRegistry bean,"
                     + " or disable this check with " + GraphQLSchemaConfiguration.PREFIX + ".check-data-loaders=false");
         }
     }
@@ -514,6 +508,7 @@ final class GraphQLApiFactory {
         private final @Nullable BatchPartialResults batchPartialResults;
         private final Map<String, BoundMethod> bound = new HashMap<>();
         private final Map<String, Set<String>> requiredDataLoaders = new TreeMap<>();
+        private final List<DataLoaderParameter> dataLoaderParameters = new ArrayList<>();
 
         /**
          * @param beanContext   the bean context
@@ -570,6 +565,10 @@ final class GraphQLApiFactory {
 
         Map<String, Set<String>> requiredDataLoaders() {
             return requiredDataLoaders;
+        }
+
+        List<DataLoaderParameter> dataLoaderParameters() {
+            return dataLoaderParameters;
         }
 
         /**
@@ -731,6 +730,7 @@ final class GraphQLApiFactory {
                             .or(() -> arg.getAnnotationMetadata().stringValue(GraphQLName.class).filter(s -> !s.isEmpty()))
                             .orElse(arg.getName());
                     requiredDataLoaders.computeIfAbsent(loaderName, ignored -> new TreeSet<>()).add(coordinate);
+                    dataLoaderParameters.add(new DataLoaderParameter(loaderName, arg, coordinate));
                 }
             }
             @SuppressWarnings("unchecked")
@@ -838,6 +838,14 @@ final class GraphQLApiFactory {
             }
             return beanContext.getBean(ExecutorService.class, Qualifiers.byName(name));
         }
+    }
+
+    /**
+     * @param loaderName the name of the data loader
+     * @param argument   the {@code DataLoader} parameter
+     * @param coordinate the field whose resolver method has the parameter
+     */
+    record DataLoaderParameter(String loaderName, Argument<?> argument, String coordinate) {
     }
 
     /**
