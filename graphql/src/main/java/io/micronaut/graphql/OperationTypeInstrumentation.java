@@ -30,10 +30,12 @@ import graphql.execution.instrumentation.SimplePerformantInstrumentation;
 import graphql.execution.instrumentation.parameters.InstrumentationCreateStateParameters;
 import graphql.execution.instrumentation.parameters.InstrumentationExecuteOperationParameters;
 import graphql.execution.instrumentation.parameters.InstrumentationFieldFetchParameters;
+import graphql.execution.instrumentation.parameters.InstrumentationFieldParameters;
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
 import graphql.language.OperationDefinition;
 import io.micronaut.core.annotation.Internal;
+import io.micronaut.core.propagation.PropagatedContext;
 import org.jspecify.annotations.Nullable;
 import org.reactivestreams.Publisher;
 
@@ -51,7 +53,9 @@ import java.util.concurrent.CompletionStage;
  * <p>It also records the environments of the fields whose data fetchers fail, for the
  * {@link GraphQLError} methods that take them, when the execution's context holds
  * {@link FetchEnvironments}, and registers the pending values of the data fetchers with the
- * execution's {@link InFlightFetches}, which cancelling the execution cancels.</p>
+ * execution's {@link InFlightFetches}, which cancelling the execution cancels. Each event of a
+ * subscription starts with empty caches in the data loaders of the {@link DataLoaderRegistrar}
+ * beans, whose batch functions run in the propagated context of the operation.</p>
  *
  * @author Graeme Rocher
  * @since 6.0.0
@@ -116,11 +120,28 @@ final class OperationTypeInstrumentation extends SimplePerformantInstrumentation
     }
 
     @Override
+    public @Nullable InstrumentationContext<ExecutionResult> beginSubscribedFieldEvent(
+            InstrumentationFieldParameters parameters,
+            @Nullable InstrumentationState state) {
+        // the events of a subscription are executed with the same data loaders, whose caches
+        // would give a later event the values that an earlier one loaded
+        RegistrarDataLoaders loaders = parameters.getExecutionContext().getGraphQLContext().get(RegistrarDataLoaders.KEY);
+        if (loaders != null) {
+            loaders.clearCaches();
+        }
+        return super.beginSubscribedFieldEvent(parameters, state);
+    }
+
+    @Override
     public @Nullable InstrumentationState createState(InstrumentationCreateStateParameters parameters) {
         // looked up once for the execution, not for each field
         GraphQLContext context = parameters.getExecutionInput().getGraphQLContext();
         FetchEnvironments environments = context.get(FetchEnvironments.KEY);
         InFlightFetches fetches = context.get(InFlightFetches.KEY);
+        RegistrarDataLoaders loaders = context.get(RegistrarDataLoaders.KEY);
+        if (loaders != null) {
+            loaders.start(context.get(PropagatedContext.class));
+        }
         return environments == null && fetches == null ? null : new FetchState(environments, fetches);
     }
 
