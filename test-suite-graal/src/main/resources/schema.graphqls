@@ -1,5 +1,6 @@
 type Query {
     bookById(id: ID): Book
+    bookPage(first: Int, after: String): BookConnection!
     findBook(by: BookBy!): Book
 }
 
@@ -13,10 +14,32 @@ type Book {
     name: String
     pageCount: Int
     author: Author
+    imprint: Imprint
 }
 
 type Author {
     id: ID
     firstName: String
     lastName: String
+}
+
+type BookConnection {
+    edges: [BookEdge!]!
+    pageInfo: PageInfo!
+}
+
+type BookEdge {
+    node: Book!
+    cursor: String!
+}
+
+type PageInfo {
+    hasNextPage: Boolean!
+    hasPreviousPage: Boolean!
+    startCursor: String
+    endCursor: String
+}
+
+type Imprint {
+    name: String
 }

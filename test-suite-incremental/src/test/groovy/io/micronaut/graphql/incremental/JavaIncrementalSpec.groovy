@@ -80,6 +80,7 @@ class JavaIncrementalSpec extends AbstractSampleSpec {
         result.output.contains(message)
         !result.output.contains("resolves the field Query.books")
         expectFailure || moduleClass().contains("@query.books")
+        expectFailure || schemaClass().contains("app.BookApi") && schemaClass().contains("app.CountApi")
 
         where:
         description                               | incremental | expectFailure | outcome                         | message                                                                                    | edit
@@ -91,6 +92,26 @@ class JavaIncrementalSpec extends AbstractSampleSpec {
         "an SDL field renamed"                    | false       | true          | "the build fails"                 | "The schema has no field Query.count"                                                      | { AbstractSampleSpec spec -> spec.file("src/main/resources/graphql/schema.graphqls", "type Query { books: [Book!]! total: Int! }\ntype Book { title: String! }") }
     }
 
+    void "an access annotation of a record component that the accessor does not have fails the build"() {
+        given:
+        file("src/main/java/app/Book.java", """
+            package app;
+
+            import jakarta.annotation.security.*;
+
+            @io.micronaut.core.annotation.Introspected
+            public record Book(@RolesAllowed("ADMIN") String title) {
+                public String title() { return title.trim(); }
+            }
+            """)
+
+        when:
+        def result = fail("compileJava")
+
+        then: "the processor reads the source of the record from the compiler that Gradle runs"
+        result.output.contains("The component title of app.Book has an access annotation that the accessor does not have")
+    }
+
     void "a new SDL field and its resolver are bound"() {
         given:
         build("compileJava")
@@ -99,16 +120,52 @@ class JavaIncrementalSpec extends AbstractSampleSpec {
         addTotal()
         build("compileJava")
 
-        then:
+        then: "the module binds them, and its generated class builds the new field and lists the new resolver method"
         moduleClass().contains("@query.total")
+        schemaClass().contains("total")
+        schemaClass().contains("app.CountApi")
+    }
+
+    void "an SDL file and its resolver removed leave no output of the module as it was"() {
+        given:
+        addExtra("java")
+        build("compileJava")
+        String before = moduleId()
+
+        expect:
+        schemaClass().contains("graphql/extra.graphqls")
+        schemaClass().contains("app.ExtraApi")
+
+        when:
+        delete("src/main/resources/graphql/extra.graphqls")
+        delete("src/main/java/app/ExtraApi.java")
+        build("compileJava")
+
+        then:
+        assertExtraRemoved(before)
+        !schemaClass().contains("extra")
+        !schemaClass().contains("ExtraApi")
+        !moduleClass().contains("extra")
     }
 
     /**
      * @return the constants of the class that the processor generated for the module
      */
     String moduleClass() {
+        return generatedClass("GraphQLModule_")
+    }
+
+    /**
+     * @return the constants of the class that the processor generated for the definitions and
+     * the resolver methods of the module
+     */
+    String schemaClass() {
+        return generatedClass("GraphQLSchema_")
+    }
+
+    private String generatedClass(String prefix) {
         File dir = projectDir.resolve("build/classes/java/main/io/micronaut/graphql/generated").toFile()
-        File[] classes = dir.listFiles()
+        File[] classes = dir.listFiles({ File file -> file.name.startsWith(prefix) } as FileFilter)
         assert classes != null && classes.length == 1
         return new String(classes[0].bytes, "ISO-8859-1")
     }

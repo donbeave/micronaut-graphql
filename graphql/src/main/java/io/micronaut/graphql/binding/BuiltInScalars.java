@@ -37,8 +37,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.OffsetTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.TemporalAccessor;
 import java.util.Locale;
@@ -65,7 +67,8 @@ final class BuiltInScalars {
             "BigInteger", number("BigInteger", "An integer of any size", BuiltInScalars::toBigInteger, false),
             "BigDecimal", number("BigDecimal", "A decimal number of any precision", BuiltInScalars::toBigDecimal, true),
             "Date", temporal("Date", "An ISO-8601 date, such as 2026-12-11", LocalDate::parse, LocalDate.class),
-            "Time", temporal("Time", "An ISO-8601 local time, such as 10:15:30", LocalTime::parse, LocalTime.class),
+            "Time", temporal("Time", "An ISO-8601 time, with an offset, such as 10:15:30Z, or without one, such as 10:15:30",
+                    text -> DateTimeFormatter.ISO_TIME.parseBest(text, OffsetTime::from, LocalTime::from), LocalTime.class, OffsetTime.class),
             "LocalDateTime", temporal("LocalDateTime", "An ISO-8601 date and time without an offset, such as 2026-12-11T10:15:30",
                     LocalDateTime::parse, LocalDateTime.class),
             "DateTime", temporal("DateTime", "An ISO-8601 date and time with an offset, such as 2026-12-11T10:15:30Z",
@@ -77,6 +80,11 @@ final class BuiltInScalars {
      * not take time or memory out of proportion to the request.
      */
     static final int MAX_DIGITS = 1000;
+
+    /**
+     * The most characters the text of a number may have: its digits, sign, decimal point and exponent.
+     */
+    static final int MAX_LENGTH = MAX_DIGITS + 16;
 
     private static final int MAX_DESCRIBED = 64;
 
@@ -141,8 +149,13 @@ final class BuiltInScalars {
         return (long) decimal.precision() - decimal.scale();
     }
 
-    private static @Nullable BigDecimal toBigDecimal(Object value) {
-        if (value instanceof String string && string.length() > MAX_DIGITS + 16) {
+    /**
+     * @param value a number, or its text
+     * @return the decimal number that it is, or null if it is not one, or has more digits or a
+     * larger scale than {@link #MAX_DIGITS}
+     */
+    static @Nullable BigDecimal toBigDecimal(Object value) {
+        if (value instanceof String string && string.length() > MAX_LENGTH) {
             return null;
         }
         BigDecimal decimal = decimal(value);

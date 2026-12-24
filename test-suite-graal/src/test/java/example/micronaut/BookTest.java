@@ -43,11 +43,29 @@ public class BookTest {
     @Test
     void testGraphQL() {
         MutableHttpRequest<Object> get = HttpRequest.GET("graphql");
-        get.getParameters().add("query", "{ bookById(id:\"book-1\") { name, pageCount, author { firstName, lastName} }  }");
+        get.getParameters().add("query", "{ bookById(id:\"book-1\") { name, pageCount, author { firstName, lastName}, imprint { name } }  }");
 
         Map result = client.toBlocking().retrieve(get, Map.class);
 
         verifyGraphQLResult(result);
+    }
+
+    @Test
+    void cursorsAndSizesThatNoPageHasAreRefused() {
+        BookPageQueries.refusesInvalidArguments(client);
+    }
+
+    @Test
+    void theSchemaFirstFactoryPagesTheBooks() {
+        Map<String, Object> first = BookPageQueries.page(client, "bookPage(first: 2)");
+        assertEquals(List.of(
+            Map.of("node", Map.of("name", "Harry Potter and the Philosopher's Stone"), "cursor", "0"),
+            Map.of("node", Map.of("name", "Moby Dick"), "cursor", "1")), first.get("edges"));
+        assertEquals(Map.of("hasNextPage", true, "endCursor", "1"), first.get("pageInfo"));
+
+        Map<String, Object> rest = BookPageQueries.page(client, "bookPage(after: \"1\")");
+        assertEquals(List.of(Map.of("node", Map.of("name", "Interview with the vampire"), "cursor", "2")), rest.get("edges"));
+        assertEquals(Map.of("hasNextPage", false, "endCursor", "2"), rest.get("pageInfo"));
     }
 
     @Test
@@ -85,7 +103,7 @@ public class BookTest {
 
         Map bookByIdMap = (Map)dataMap.get("bookById");
         assertNotNull(bookByIdMap);
-        assertEquals(3, bookByIdMap.size());
+        assertEquals(4, bookByIdMap.size());
         assertEquals("Harry Potter and the Philosopher's Stone", bookByIdMap.get("name"));
         assertEquals(223, bookByIdMap.get("pageCount"));
 
@@ -94,5 +112,11 @@ public class BookTest {
         assertEquals(2, authorMap.size());
         assertEquals("Joanne", authorMap.get("firstName"));
         assertEquals("Rowling", authorMap.get("lastName"));
+
+        // read from the introspection of a type that is not registered for reflection, which the
+        // annotation processor checked, so that its access annotations need no reflection either
+        Map imprintMap = (Map)bookByIdMap.get("imprint");
+        assertNotNull(imprintMap);
+        assertEquals("Bloomsbury", imprintMap.get("name"));
     }
 }

@@ -2,8 +2,9 @@
   "resources":{
   "includes":[
     {"pattern":"\\Qgraphiql/index.html\\E"},
-    {"pattern":"\\QMETA-INF/micronaut/graphql/modules/\\E.*"},
-    {"pattern":"graphql/.*\\.(graphqls|gqls|graphql)"}
+    {"pattern":"graphql/.*\\.(graphqls|gqls|graphql)"},
+    {"pattern":"graphql/.*\\.json"},
+    {"pattern":"META-INF/graphql/.*\\.json"}
   ]},
   "bundles":[
     {"name":"i18n.Execution"}
