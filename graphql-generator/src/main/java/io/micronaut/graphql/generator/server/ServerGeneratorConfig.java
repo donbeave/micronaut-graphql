@@ -33,6 +33,10 @@ import java.util.TreeMap;
  * @param packageName        the package of the generation: the types are in its subpackage {@code model}
  * @param scalars            the Java types of scalars, by scalar name or {@code Type.field}, in addition to
  *                           {@link #DEFAULT_SCALARS}: a primitive, or the qualified name of a class
+ * @param typeMappings       the classes of the application to use for types of the schema, by GraphQL name, instead of
+ *                           generating them: the qualified name of a class. An interface or union needs one when a
+ *                           type that implements it has one
+ * @param typeSuffix         the suffix of the names of the generated types, such as {@code Dto}, or an empty string
  * @param resolverFields     the fields of object types that a resolver method resolves, so that the record of the type
  *                           lacks them: {@code Type.field}, or {@code Type.*}. Fields with arguments always are
  * @param resolverDirectives the names of the schema directives that mark such fields as well
@@ -47,6 +51,8 @@ public record ServerGeneratorConfig(
     Path outputDirectory,
     String packageName,
     Map<String, String> scalars,
+    Map<String, String> typeMappings,
+    String typeSuffix,
     Set<String> resolverFields,
     Set<String> resolverDirectives,
     Set<String> inputValueFields,
@@ -84,15 +90,23 @@ public record ServerGeneratorConfig(
         if (!SourceVersion.isName(packageName)) {
             throw new IllegalArgumentException("Invalid package name for the generated GraphQL server: " + packageName);
         }
-        Map<String, String> javaTypes = new TreeMap<>();
-        scalars.forEach((scalar, javaType) -> {
+        if (!SourceVersion.isIdentifier("Type" + typeSuffix)) {
+            throw new IllegalArgumentException("Invalid suffix for the generated GraphQL types: " + typeSuffix);
+        }
+        new TreeMap<>(scalars).forEach((scalar, javaType) -> {
             if (!JavaNames.isPrimitive(javaType) && !JavaNames.isQualified(javaType)) {
                 throw new IllegalArgumentException("Invalid Java type of the scalar " + scalar + ": " + javaType
                     + ". Expected a primitive, or the qualified name of a class without type arguments");
             }
-            javaTypes.put(scalar, javaType);
         });
-        scalars = Map.copyOf(javaTypes);
+        new TreeMap<>(typeMappings).forEach((type, javaType) -> {
+            if (!JavaNames.isQualified(javaType)) {
+                throw new IllegalArgumentException("Invalid class of the type " + type + ": " + javaType
+                    + ". Expected the qualified name of a class without type arguments");
+            }
+        });
+        scalars = Map.copyOf(scalars);
+        typeMappings = Map.copyOf(typeMappings);
         resolverFields = selectors("resolver field", resolverFields);
         resolverDirectives = Set.copyOf(resolverDirectives);
         inputValueFields = selectors("InputValue field", inputValueFields);

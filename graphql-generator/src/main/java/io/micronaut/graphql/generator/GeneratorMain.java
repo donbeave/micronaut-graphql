@@ -51,6 +51,7 @@ import java.util.Set;
  *                 [--nullability &lt;JSPECIFY|NONE&gt;] [--fail-on-unmapped-scalars] [--style &lt;name&gt;]
  * generate-server --schema &lt;path&gt;... --output-dir &lt;dir&gt; [--package &lt;name&gt;]
  *                 [--scalar &lt;Scalar|Type.field&gt;=&lt;Java type&gt;...]
+ *                 [--type-mapping &lt;Type&gt;=&lt;class&gt;...] [--type-suffix &lt;suffix&gt;]
  *                 [--resolver-field &lt;Type.field|Type.*&gt;...] [--resolver-directive &lt;name&gt;...]
  *                 [--input-value-field &lt;Input.field|Input.*&gt;...]
  * </pre>
@@ -99,6 +100,7 @@ public final class GeneratorMain {
                           [--nullability <JSPECIFY|NONE>] [--fail-on-unmapped-scalars] [--style <name>]
           generate-server --schema <path>... --output-dir <dir> [--package <name>]
                           [--scalar <Scalar|Type.field>=<Java type>...]
+                          [--type-mapping <Type>=<class>...] [--type-suffix <suffix>]
                           [--resolver-field <Type.field|Type.*>...] [--resolver-directive <name>...]
                           [--input-value-field <Input.field|Input.*>...]
         """;
@@ -251,11 +253,14 @@ public final class GeneratorMain {
 
     private static int generateServer(Options options, PrintStream out, PrintStream err) {
         List<String> packages = options.values("--package");
+        List<String> suffixes = options.values("--type-suffix");
         ServerGenerator.Result result = ServerGenerator.generate(new ServerGeneratorConfig(
             options.required(SCHEMA),
             options.requiredSingle("--output-dir"),
             packages.isEmpty() ? ServerGeneratorConfig.DEFAULT_PACKAGE : packages.get(packages.size() - 1),
             options.mappings("--scalar", "scalar mapping, expected <Scalar>=<Java type>"),
+            options.mappings("--type-mapping", "type mapping, expected <Type>=<class>"),
+            suffixes.isEmpty() ? "" : suffixes.get(suffixes.size() - 1),
             Set.copyOf(options.values("--resolver-field")),
             Set.copyOf(options.values("--resolver-directive")),
             Set.copyOf(options.values("--input-value-field")),
@@ -272,7 +277,7 @@ public final class GeneratorMain {
             "--fail-on-unmapped-scalars");
         private static final List<String> VALUED = List.of(SCHEMA, OPERATIONS, "--base-dir", BASELINE,
             "--report-dir", "--output-dir", "--package", "--scalar", "--nullability", "--style",
-            "--resolver-field", "--resolver-directive", "--input-value-field");
+            "--type-mapping", "--type-suffix", "--resolver-field", "--resolver-directive", "--input-value-field");
 
         static Options parse(String[] args) {
             Map<String, List<String>> values = new LinkedHashMap<>();

@@ -64,12 +64,13 @@ final class SchemaLowering {
 
     // the parameter slots of a method are at most 255 (JVMS 4.3.3), one of them this for a constructor
     private static final int MAX_CONSTRUCTOR_SLOTS = 254;
+    private static final String OBJECT = "java.lang.Object";
 
     private final ServerGeneratorConfig config;
     private final GraphQLSchema schema;
     private final String modelPackage;
     private final JavaNames names;
-    // the types to generate, sorted by name
+    // sorted by name, without the scalars and the root types
     private final List<GraphQLNamedType> types;
     private final Set<String> unmappedScalars = new HashSet<>();
     private final Set<String> warnings = new TreeSet<>();
@@ -80,7 +81,8 @@ final class SchemaLowering {
         this.schema = schema;
         this.modelPackage = config.packageName() + ".model";
         this.names = new JavaNames(config.packageName(),
-            Stream.concat(ServerGeneratorConfig.DEFAULT_SCALARS.values().stream(), config.scalars().values().stream()).toList());
+            Stream.of(ServerGeneratorConfig.DEFAULT_SCALARS, config.scalars(), config.typeMappings())
+                .flatMap(javaTypes -> javaTypes.values().stream()).toList());
         List<GraphQLObjectType> roots = Arrays.asList(schema.getQueryType(), schema.getMutationType(), schema.getSubscriptionType());
         this.types = schema.getAllTypesAsList().stream()
             .filter(type -> !type.getName().startsWith("__") && !(type instanceof GraphQLScalarType) && !roots.contains(type))
@@ -93,10 +95,10 @@ final class SchemaLowering {
      * @throws GraphQLSourceException if the schema or the configuration has problems
      */
     GeneratorModel lower() {
-        List<EnumModel> enums = types(GraphQLEnumType.class).map(this::lowerEnum).toList();
-        List<InputModel> inputs = types(GraphQLInputObjectType.class).map(this::lowerInput).toList();
-        List<ObjectModel> objects = types(GraphQLObjectType.class).map(this::lowerObject).toList();
-        List<AbstractModel> abstracts = types.stream()
+        List<EnumModel> enums = generated(GraphQLEnumType.class).map(this::lowerEnum).toList();
+        List<InputModel> inputs = generated(GraphQLInputObjectType.class).map(this::lowerInput).toList();
+        List<ObjectModel> objects = generated(GraphQLObjectType.class).map(this::lowerObject).toList();
+        List<AbstractModel> abstracts = generated(GraphQLNamedType.class)
             .map(type -> switch (type) {
                 case GraphQLInterfaceType anInterface -> lowerInterface(anInterface);
                 case GraphQLUnionType union -> lowerUnion(union);
@@ -120,7 +122,17 @@ final class SchemaLowering {
         return types.stream().filter(kind::isInstance).map(kind::cast);
     }
 
+    /**
+     * @return the types that the application has no class of its own for
+     */
+    private <T extends GraphQLNamedType> Stream<T> generated(Class<T> kind) {
+        return types(kind).filter(type -> !config.typeMappings().containsKey(type.getName()));
+    }
+
     private void checkOptions() {
+        config.typeMappings().keySet().stream().sorted().filter(name -> types.stream().noneMatch(type -> type.getName().equals(name)))
+            .forEach(name -> problem(null, "The type mapping of " + name + " matches no type of the schema that has a Java type."
+                + " A root type has none, and that of a scalar belongs in the scalars"));
         config.resolverFields().stream().sorted().filter(selector -> types(GraphQLObjectType.class)
                 .noneMatch(type -> type.getFieldDefinitions().stream().anyMatch(field -> matches(selector, type, field.getName()))))
             .forEach(selector -> problem(null, "The resolver field " + selector + " matches no field of an object type"));
@@ -158,7 +170,7 @@ final class SchemaLowering {
         checkConstructorSize(type, fields, "Name some of its fields in the resolver fields");
         Stream<GraphQLUnionType> unions = types(GraphQLUnionType.class).filter(union -> union.getTypes().contains(type));
         return new ObjectModel(javaName(type), type.getName(), type.getDescription(), fields,
-            Stream.concat(type.getInterfaces().stream(), unions).map(this::qualifiedName).toList());
+            supertypes(Stream.concat(type.getInterfaces().stream(), unions)));
     }
 
     private AbstractModel lowerInterface(GraphQLInterfaceType type) {
@@ -170,13 +182,31 @@ final class SchemaLowering {
                     && subtypes.stream().allMatch(subtype -> canImplement(subtype, type, field)))
                 .map(field -> lowerField(type, field))
                 .toList(),
-            type.getInterfaces().stream().map(this::qualifiedName).toList(),
-            subtypes.stream().map(this::javaName).sorted().toList());
+            supertypes(type.getInterfaces().stream()),
+            subtypes(type, subtypes));
     }
 
     private AbstractModel lowerUnion(GraphQLUnionType type) {
         return new AbstractModel(javaName(type), type.getName(), type.getDescription(), true, List.of(), List.of(),
-            type.getTypes().stream().map(this::javaName).sorted().toList());
+            subtypes(type, type.getTypes()));
+    }
+
+    private List<String> supertypes(Stream<? extends GraphQLNamedType> types) {
+        // every class has the supertype Object, which no class can name as an interface
+        return types.map(this::qualifiedName).filter(name -> !name.equals(OBJECT)).distinct().toList();
+    }
+
+    private List<String> subtypes(GraphQLNamedType type, List<? extends GraphQLNamedType> subtypes) {
+        List<String> javaNames = new ArrayList<>();
+        subtypes.forEach(subtype -> {
+            String mapped = config.typeMappings().get(subtype.getName());
+            if (mapped != null) {
+                problem(type.getDefinition(), "The generated interface of " + type.getName() + " is sealed, so " + mapped
+                    + ", the class of " + subtype.getName() + ", cannot implement it. Add a type mapping of " + type.getName() + " as well");
+            }
+            javaNames.add(javaName(subtype));
+        });
+        return javaNames.stream().sorted().toList();
     }
 
     private FieldModel lowerField(GraphQLNamedType type, GraphQLFieldDefinition field) {
@@ -231,11 +261,12 @@ final class SchemaLowering {
     }
 
     private String javaName(GraphQLNamedType type) {
-        return names.type(type.getName());
+        return names.type(type.getName() + config.typeSuffix());
     }
 
     private String qualifiedName(GraphQLNamedType type) {
-        return modelPackage + "." + javaName(type);
+        String mapped = config.typeMappings().get(type.getName());
+        return mapped == null ? modelPackage + "." + javaName(type) : mapped;
     }
 
     private TypeRef typeRef(GraphQLNamedType type, GraphQLFieldDefinition field) {
@@ -273,7 +304,7 @@ final class SchemaLowering {
             problem(position.definition(), "The scalar " + scalar.getName() + " of " + position.coordinates()
                 + " has no Java type. Configure one for " + scalar.getName() + " in the scalars");
         }
-        return "java.lang.Object";
+        return OBJECT;
     }
 
     private void checkConstructorSize(GraphQLNamedType type, List<FieldModel> components, String advice) {

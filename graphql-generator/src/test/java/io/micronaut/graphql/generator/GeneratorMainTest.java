@@ -85,11 +85,11 @@ class GeneratorMainTest {
 
         assertEquals(GeneratorMain.OK, run("generate-server", "--schema", schema, "--output-dir", dir.resolve("out").toString(),
             "--package", "com.example", "--scalar", "Date=java.time.Instant", "--resolver-field", "Book.author",
-            "--input-value-field", "BookInput.genre"), err());
-        String book = Fixtures.read(dir.resolve("out/com/example/model/Book.java"));
+            "--input-value-field", "BookInput.genre", "--type-mapping", "Genre=com.example.Genre", "--type-suffix", "Dto"), err());
+        String book = Fixtures.read(dir.resolve("out/com/example/model/BookDto.java"));
         assertTrue(book.contains("@Nullable Instant published"), book);
         assertFalse(book.contains("author"), book);
-        String input = Fixtures.read(dir.resolve("out/com/example/model/BookInput.java"));
+        String input = Fixtures.read(dir.resolve("out/com/example/model/BookInputDto.java"));
         assertTrue(input.contains("InputValue<Genre> genre"), input);
 
         assertEquals(GeneratorMain.FAILURE, run("generate-server", "--schema", schema, "--output-dir", dir.resolve("out").toString(),

@@ -6,6 +6,8 @@ import io.micronaut.graphql.generator.GraphQLSourceException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -13,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -29,7 +32,7 @@ class ServerGeneratorTest {
     void shop() {
         ServerGenerator.Result result = ServerGenerator.generate(new ServerGeneratorConfig(
             List.of(SOURCES.resolve("shop.graphqls")), dir.resolve("out"), "example.shop.gql", Map.of("Url", "java.net.URI"),
-            Set.of("Book.author", "Author.books"), Set.of(), Set.of("BookPatch.*"), null));
+            Map.of(), "", Set.of("Book.author", "Author.books"), Set.of(), Set.of("BookPatch.*"), null));
 
         assertEquals(List.of(), result.warnings());
         GoldenFiles.assertMatches("server/shop", dir.resolve("out"));
@@ -41,7 +44,7 @@ class ServerGeneratorTest {
         ServerGenerator.Result result = ServerGenerator.generate(new ServerGeneratorConfig(
             List.of(SOURCES.resolve("names.graphqls")), dir.resolve("out"), "example.names",
             Map.of("Money", "java.math.BigDecimal", "Price.display", "java.lang.String"),
-            Set.of(), Set.of("resolved"), Set.of("Defaults.price", "Defaults.names"), null));
+            Map.of(), "", Set.of(), Set.of("resolved"), Set.of("Defaults.price", "Defaults.names"), null));
 
         assertEquals(List.of(
             "The Java type of the interface Ranked lacks the field rank, which the Java type of AlwaysRanked.rank cannot implement",
@@ -49,6 +52,67 @@ class ServerGeneratorTest {
             result.warnings());
         GoldenFiles.assertMatches("server/names", dir.resolve("out"));
         assertCompiles();
+    }
+
+    @Test
+    void ownClassesAndSuffix() {
+        // a class of the application implements the interface of the schema, as does the generated record of Author
+        Path own = dir.resolve("out/example/own");
+        Fixtures.write(own, "Node.java", "package example.own;\npublic interface Node { }\n");
+        Fixtures.write(own, "Types.java", "package example.own;\npublic final class Types {\n    private Types() { }\n"
+            + "    public static class Book implements Node { }\n    public enum Genre { A }\n}\n");
+        generateMapped(Map.of("Node", "example.own.Node", "Book", "example.own.Types.Book", "Genre", "example.own.Types.Genre",
+            "Hit", "java.lang.Object"), "Dto");
+
+        assertEquals(Set.of("AuthorDto.java", "NewBookDto.java", "ShelfDto.java", "ThingDto.java", "package-info.java"), modelFiles());
+        String author = Fixtures.read(dir.resolve("out/example/model/AuthorDto.java"));
+        assertTrue(author.contains("@GraphQLName(\"Author\")"), author);
+        assertTrue(author.contains(") implements Node, ThingDto {"), author);
+        assertTrue(author.contains("List<Types.Book> books"), author);
+        String input = Fixtures.read(dir.resolve("out/example/model/NewBookDto.java"));
+        assertTrue(input.contains("Types.Genre genre"), input);
+        assertCompiles();
+    }
+
+    @Test
+    void ownClassOfASealedInterface() {
+        GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () ->
+            generateMapped(Map.of("Book", "example.own.Book", "Nope", "example.own.Nope", "Query", "example.own.Query"), ""));
+
+        assertEquals(List.of(
+            "schema.graphqls:5:1: The generated interface of Hit is sealed, so example.own.Book, the class of Book, cannot implement it."
+                + " Add a type mapping of Hit as well",
+            "schema.graphqls:2:1: The generated interface of Node is sealed, so example.own.Book, the class of Book, cannot implement it."
+                + " Add a type mapping of Node as well",
+            "The type mapping of Nope matches no type of the schema that has a Java type. A root type has none, and that of a scalar"
+                + " belongs in the scalars",
+            "The type mapping of Query matches no type of the schema that has a Java type. A root type has none, and that of a scalar"
+                + " belongs in the scalars"),
+            e.getProblems().stream().map(Object::toString).toList());
+    }
+
+    private void generateMapped(Map<String, String> typeMappings, String suffix) {
+        Path schema = Fixtures.write(dir, "schema.graphqls", """
+            type Query { node: Node hit: Hit thing: Thing add(book: NewBook!): Book }
+            interface Node { id: ID! }
+            type Book implements Node { id: ID! genre: Genre! }
+            type Author implements Node { id: ID! books: [Book!]! }
+            union Hit = Book | Author
+            union Thing = Author | Shelf
+            type Shelf { hit: Hit! node: Node }
+            input NewBook { genre: Genre! }
+            enum Genre { A }
+            """);
+        ServerGenerator.generate(new ServerGeneratorConfig(List.of(schema), dir.resolve("out"), "example", Map.of(), typeMappings,
+            suffix, Set.of(), Set.of(), Set.of(), dir));
+    }
+
+    private Set<String> modelFiles() {
+        try (Stream<Path> files = Files.list(dir.resolve("out/example/model"))) {
+            return files.map(file -> file.getFileName().toString()).collect(Collectors.toSet());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     @Test
@@ -134,7 +198,7 @@ class ServerGeneratorTest {
     private void generate(String schema, Map<String, String> scalars, Set<String> resolverFields,
                           Set<String> resolverDirectives, Set<String> inputValueFields) {
         ServerGenerator.generate(new ServerGeneratorConfig(List.of(Fixtures.write(dir, "schema.graphqls", schema)),
-            dir.resolve("out"), "example", scalars, resolverFields, resolverDirectives, inputValueFields, dir));
+            dir.resolve("out"), "example", scalars, Map.of(), "", resolverFields, resolverDirectives, inputValueFields, dir));
     }
 
     private void assertCompiles() {
