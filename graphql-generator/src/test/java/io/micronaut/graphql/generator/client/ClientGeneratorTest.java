@@ -9,6 +9,8 @@ import io.micronaut.graphql.generator.model.SourceFile;
 import io.micronaut.graphql.generator.model.SourceTarget;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.ParameterizedTest;
 
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -965,7 +967,7 @@ class ClientGeneratorTest {
         Fixtures.write(dir, "ops/ops.graphql", "query getA { a } query GetA_ { a } query toString { a } query ToString_ { a }");
 
         GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(
-            interfaceConfig(true, ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null))));
+            interfaceConfig(true, ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null, null, null))));
 
         assertTrue(e.getMessage().contains("The client interface Client has the name of a type"), e.getMessage());
         assertTrue(e.getMessage().contains("would both be the method toString_ of Client"), e.getMessage());
@@ -974,26 +976,55 @@ class ClientGeneratorTest {
 
     @Test
     void theClientInterfaceNeedsItsNameItsClientIdAndSerdeable() {
-        assertNull(ClientGeneratorConfig.ClientInterface.of(null, " ", "schema.graphqls", "Publisher"));
+        assertNull(ClientGeneratorConfig.ClientInterface.of(null, " ", "schema.graphqls", "Publisher", null, null));
         for (String[] options : new String[][] {{"Client", null, null}, {null, "service", null}, {"a.Client", "service", null},
-            {"Client", "service", "Mono"}}) {
+            {"Client", "service", "Mono"}, {"record", "service", null}, {"var", "service", null},
+            {"yield", "service", null}, {"sealed", "service", null}, {"permits", "service", null}}) {
             assertThrows(IllegalArgumentException.class,
-                () -> ClientGeneratorConfig.ClientInterface.of(options[0], options[1], null, options[2]));
+                () -> ClientGeneratorConfig.ClientInterface.of(options[0], options[1], null, options[2], null, null));
         }
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-            () -> interfaceConfig(false, ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null)));
+            () -> interfaceConfig(false, ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null, null, null)));
         assertTrue(e.getMessage().contains("needs serdeable"), e.getMessage());
     }
 
-    @Test
-    void aDocumentThatNoAnnotationCanHoldFailsTheClientInterface() {
+    // javac refuses a constant of 65,535 characters, or of more than 65,535 bytes of modified UTF-8
+    @ParameterizedTest
+    @CsvSource({"x, 65534, true", "x, 65535, false", "\u00e9, 65535, true", "\u00e9, 65536, false"})
+    void theClientInterfaceTakesTheDocumentsThatAreConstants(String pad, int size, boolean constant) throws Exception {
         Fixtures.write(dir, "schema.graphqls", "type Query { a(text: String): String }");
-        Fixtures.write(dir, "ops/ops.graphql", "query Long { a(text: \"" + "x".repeat(65_536) + "\") }");
+        // the size is in characters for ASCII, and in bytes for the padding of two bytes, of which there are
+        // as many as fill what the rest of the document, of one byte each, leaves
+        int rest = "query Long{a(text:\"\")}".length();
+        int width = "x".equals(pad) ? 1 : 2;
+        String text = pad.repeat((size - rest) / width) + "x".repeat((size - rest) % width);
+        Fixtures.write(dir, "ops/ops.graphql", "query Long { a(text: \"" + text + "\") }");
+        ClientGeneratorConfig config = interfaceConfig(true,
+            ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null, null, null));
 
-        GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(
-            interfaceConfig(true, ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null))));
+        if (constant) {
+            ClientGenerator.generate(config);
+            String source = Files.readString(dir.resolve("out/example/client/LongQuery.java"));
+            assertFalse(source.contains(".concat("), "one literal");
+            assertEquals(List.of(), Fixtures.compile(dir.resolve("out"), dir.resolve("classes")));
+        } else {
+            GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(config));
+            assertTrue(e.getMessage().contains("cannot hold"), e.getMessage());
+        }
+    }
 
-        assertTrue(e.getMessage().contains("longer than the 65,535 bytes"), e.getMessage());
+    @Test
+    void anOperationNamedEqualsWithOneObjectParameterGetsAnotherMethodName() throws Exception {
+        Fixtures.write(dir, "schema.graphqls", "scalar Any\ntype Query { a(value: Any!): String }");
+        Fixtures.write(dir, "ops/ops.graphql", "query Equals($value: Any!) { a(value: $value) }");
+
+        ClientGenerator.generate(interfaceConfig(true,
+            ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null, "/api", "/api-ws")));
+
+        String client = Fixtures.read(dir.resolve("out/example/client/Client.java"));
+        assertTrue(client.contains(" equals_("), client);
+        assertTrue(client.contains("path = \"/api\""), client);
+        assertTrue(client.contains("webSocketPath = \"/api-ws\""), client);
     }
 
     private ClientGeneratorConfig interfaceConfig(boolean serdeable, ClientGeneratorConfig.ClientInterface clientInterface) {

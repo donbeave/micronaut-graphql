@@ -21,6 +21,7 @@ import example.client.generated.EditBookMutation;
 import example.client.generated.FindBookQuery;
 import example.client.generated.GeneratedStoreClient;
 import example.client.generated.ShelfQuery;
+import example.client.publisher.PublisherStoreClient;
 import io.micronaut.core.reflect.ClassUtils;
 import io.micronaut.graphql.InputValue;
 import io.micronaut.graphql.client.GraphQLClientException;
@@ -60,6 +61,9 @@ class ClientOnlyTest {
 
     @Inject
     AsyncStoreClient async;
+
+    @Inject
+    PublisherStoreClient publisher;
 
     @Inject
     JsonMapper jsonMapper;
@@ -137,6 +141,13 @@ class ClientOnlyTest {
     void theGeneratedInterfaceWithStagesRunsItsOperations() {
         assertEquals("Excession", async.findBook("1").toCompletableFuture().join().title());
         assertNull(async.findBook("42").toCompletableFuture().join());
+    }
+
+    @Test
+    void theGeneratedInterfaceWithPublishersRunsItsOperations() {
+        assertEquals("Excession", Flux.from(publisher.findBook("1")).blockFirst(Duration.ofSeconds(10)).title());
+        assertNull(Flux.from(publisher.findBook("42")).blockFirst(Duration.ofSeconds(10)));
+        assertEquals(List.of(1, 2, 3), Flux.from(publisher.ticks(3)).collectList().block(Duration.ofSeconds(10)));
     }
 
     @Test

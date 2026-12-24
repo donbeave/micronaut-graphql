@@ -48,7 +48,7 @@ class ClientGoldenFilesTest {
             List.of(SOURCES.resolve("schema.graphqls")), List.of(SOURCES.resolve("interface.graphql")),
             dir.resolve("out"), "example.client", true, Map.of("Date", "java.time.LocalDate", "Long", "long"), null,
             NullabilityMode.JSPECIFY, false, ClientGeneratorConfig.DEFAULT_STYLE, true,
-            ClientGeneratorConfig.ClientInterface.of("LibraryClient", "library", null, results)));
+            ClientGeneratorConfig.ClientInterface.of("LibraryClient", "library", null, results, null, null)));
 
         assertEquals(List.of(), Fixtures.compile(dir.resolve("out"), dir.resolve("classes")));
         Path only = dir.resolve("interface");

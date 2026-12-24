@@ -16,6 +16,7 @@
 package io.micronaut.graphql.generator.model;
 
 import io.micronaut.core.annotation.Experimental;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 
@@ -26,11 +27,14 @@ import java.util.List;
  * @param clientId the URL or the id of the service
  * @param schema   the schema file that the build of the client checks the operations against again, or an empty
  *                 string for none
+ * @param path          the path of the endpoint, or {@code null} for the default
+ * @param webSocketPath the path of the WebSocket endpoint, or {@code null} for the default
  * @param methods  the methods, in the order of {@link ClientModel#operations()}
  * @since 6.0.0
  */
 @Experimental
-public record ClientInterfaceModel(String javaName, String clientId, String schema, List<MethodModel> methods) {
+public record ClientInterfaceModel(String javaName, String clientId, String schema, @Nullable String path,
+                                   @Nullable String webSocketPath, List<MethodModel> methods) {
 
     /**
      * Copies the list.

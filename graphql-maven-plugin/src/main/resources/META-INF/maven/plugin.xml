@@ -443,6 +443,20 @@
           <description>plain, CompletionStage or Publisher.</description>
         </parameter>
         <parameter>
+          <name>interfacePath</name>
+          <type>java.lang.String</type>
+          <required>false</required>
+          <editable>true</editable>
+          <description>The path of the endpoint of the interface.</description>
+        </parameter>
+        <parameter>
+          <name>interfaceWebSocketPath</name>
+          <type>java.lang.String</type>
+          <required>false</required>
+          <editable>true</editable>
+          <description>The path of the WebSocket endpoint of the interface.</description>
+        </parameter>
+        <parameter>
           <name>outputDirectory</name>
           <type>java.io.File</type>
           <required>false</required>
@@ -481,6 +495,8 @@
         <clientId implementation="java.lang.String">${graphql.clientId}</clientId>
         <interfaceSchema implementation="java.lang.String">${graphql.interfaceSchema}</interfaceSchema>
         <interfaceResults implementation="java.lang.String" default-value="plain">${graphql.interfaceResults}</interfaceResults>
+        <interfacePath implementation="java.lang.String">${graphql.interfacePath}</interfacePath>
+        <interfaceWebSocketPath implementation="java.lang.String">${graphql.interfaceWebSocketPath}</interfaceWebSocketPath>
         <outputDirectory implementation="java.io.File" default-value="${project.build.directory}/generated-sources/graphql">${graphql.outputDirectory}</outputDirectory>
         <mojoExecution implementation="org.apache.maven.plugin.MojoExecution" default-value="${mojoExecution}" />
         <project implementation="org.apache.maven.project.MavenProject" default-value="${project}" />

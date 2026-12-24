@@ -290,19 +290,26 @@ public record ClientGeneratorConfig(
      * @param schema   the schema file that the annotation processor checks the operations against, in its client
      *                 directory, or an empty string for none, as the generator checks them already
      * @param results  how queries and mutations give their result
+     * @param path          the path of the endpoint, below the URL of the service, or {@code null} for the default of
+     *                      {@code @GraphQLClient}
+     * @param webSocketPath the path of the WebSocket endpoint of subscriptions, or {@code null} for the default
      */
-    public record ClientInterface(String name, String clientId, String schema, ResultKind results) {
+    public record ClientInterface(String name, String clientId, String schema, ResultKind results,
+                                  @Nullable String path, @Nullable String webSocketPath) {
 
         /**
          * Canonical compact constructor.
          */
         public ClientInterface {
-            if (!SourceVersion.isIdentifier(name) || SourceVersion.isKeyword(name)) {
+            if (!SourceVersion.isIdentifier(name) || SourceVersion.isKeyword(name)
+                || ClientGenerator.RESTRICTED_TYPE_NAMES.contains(name)) {
                 throw new IllegalArgumentException("Invalid name of the GraphQL client interface: " + name);
             }
             if (clientId.isBlank()) {
                 throw new IllegalArgumentException("The client interface " + name + " needs the id of its client");
             }
+            path = path == null || path.isBlank() ? null : path.strip();
+            webSocketPath = webSocketPath == null || webSocketPath.isBlank() ? null : webSocketPath.strip();
         }
 
         /**
@@ -312,11 +319,14 @@ public record ClientGeneratorConfig(
          * @param clientId the URL or the id of the service, or {@code null}
          * @param schema   the schema file, or {@code null} for none
          * @param results  {@code plain}, {@code CompletionStage} or {@code Publisher}, or {@code null} for {@code plain}
+         * @param path          the path of the endpoint, or {@code null} for the default
+         * @param webSocketPath the path of the WebSocket endpoint, or {@code null} for the default
          * @return the interface, or {@code null} without a name and a client id
          * @throws IllegalArgumentException if only one of the two is given, or a value is invalid
          */
         public static @Nullable ClientInterface of(@Nullable String name, @Nullable String clientId,
-                                                   @Nullable String schema, @Nullable String results) {
+                                                   @Nullable String schema, @Nullable String results,
+                                                   @Nullable String path, @Nullable String webSocketPath) {
             String interfaceName = name == null ? "" : name.strip();
             String id = clientId == null ? "" : clientId.strip();
             if (interfaceName.isEmpty() && id.isEmpty()) {
@@ -325,7 +335,8 @@ public record ClientGeneratorConfig(
             if (interfaceName.isEmpty()) {
                 throw new IllegalArgumentException("The GraphQL client " + id + " needs the name of its interface");
             }
-            return new ClientInterface(interfaceName, id, schema == null ? "" : schema.strip(), ResultKind.parse(results));
+            return new ClientInterface(interfaceName, id, schema == null ? "" : schema.strip(), ResultKind.parse(results),
+                path, webSocketPath);
         }
     }
 }

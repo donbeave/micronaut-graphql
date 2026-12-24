@@ -119,7 +119,7 @@ class GraphQLGradlePluginFunctionalTest {
 
     @Test
     void generatesTheClientInterfaceByOption() {
-        String options = "graphql { client { interfaceName = 'BooksClient'; clientId = 'books'; interfaceResults = 'CompletionStage'";
+        String options = "graphql { client { interfaceName = 'BooksClient'; clientId = 'books'; interfaceResults = 'CompletionStage'; interfacePath = '/api'";
         write("build.gradle", BUILD + "\n" + options + " } }\n");
         write("src/main/resources/graphql/schema.graphqls", SCHEMA);
         write("src/main/graphql/books.graphql", "query Books($genre: Genre) { books(genre: $genre) { id } }");
@@ -132,6 +132,42 @@ class GraphQLGradlePluginFunctionalTest {
 
         String client = read("build/generated/sources/graphql-client/graphql/client/BooksClient.java");
         assertTrue(client.contains("CompletionStage<List<BooksQuery.Books>> books("), client);
+        assertTrue(client.contains("path = \"/api\""), client);
+    }
+
+    // the registration of the guide
+    @Test
+    void aSecondGenerationTaskRegisteredByHandGeneratesItsClient() {
+        write("build.gradle", BUILD + """
+
+            def generateAdminClient = tasks.register("generateAdminClient", io.micronaut.graphql.gradle.GraphQLGenerateClientTask) {
+                schemaFiles.from("src/admin/schema.graphqls")
+                operationFiles.from(fileTree("src/admin/graphql"))
+                baseDirectory = layout.projectDirectory
+                outputDirectory = layout.buildDirectory.dir("generated/sources/graphql-admin-client")
+                packageName = "example.admin"
+                serdeable = true
+                nullability = "JSPECIFY"
+                failOnUnmappedScalars = false
+                style = "records"
+                inputValues = false
+                interfaceName = "AdminClient"
+                clientId = "admin"
+                interfaceSchema = ""
+                interfaceResults = "plain"
+            }
+            sourceSets.main.java.srcDir(generateAdminClient.flatMap { it.outputDirectory })
+            """);
+        write("src/admin/schema.graphqls", SCHEMA);
+        write("src/admin/graphql/books.graphql", "query Books { books { id } }");
+
+        BuildResult result = run("generateAdminClient");
+
+        assertEquals(TaskOutcome.SUCCESS, result.task(":generateAdminClient").getOutcome());
+        String client = read("build/generated/sources/graphql-admin-client/example/admin/AdminClient.java");
+        assertTrue(client.contains("List<BooksQuery.Books> books()"), client);
+        String compile = run("compileJava", "--dry-run").getOutput();
+        assertTrue(compile.contains(":generateAdminClient SKIPPED"), compile);
     }
 
     @Test

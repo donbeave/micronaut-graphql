@@ -142,6 +142,18 @@ public class GenerateClientMojo extends AbstractGraphQLMojo {
     String interfaceResults = "plain";
 
     /**
+     * The path of the endpoint of the interface, by default {@code /graphql}.
+     */
+    @Parameter(property = "graphql.interfacePath")
+    String interfacePath;
+
+    /**
+     * The path of the WebSocket endpoint of the interface, by default {@code /graphql-ws}.
+     */
+    @Parameter(property = "graphql.interfaceWebSocketPath")
+    String interfaceWebSocketPath;
+
+    /**
      * The directory of the generated sources.
      */
     @Parameter(property = "graphql.outputDirectory", defaultValue = "${project.build.directory}/generated-sources/graphql")
@@ -185,7 +197,8 @@ public class GenerateClientMojo extends AbstractGraphQLMojo {
             result = ClientGenerator.generate(new ClientGeneratorConfig(schema, List.of(operationsDirectory.toPath()),
                 outputDirectory.toPath(), packageName, serdeable, scalars == null ? Map.of() : scalars, baseDirectory(),
                 NullabilityMode.parse(nullability), failOnUnmappedScalars, style, inputValues,
-                ClientGeneratorConfig.ClientInterface.of(interfaceName, clientId, interfaceSchema, interfaceResults)));
+                ClientGeneratorConfig.ClientInterface.of(interfaceName, clientId, interfaceSchema, interfaceResults,
+                    interfacePath, interfaceWebSocketPath)));
         } catch (GraphQLSourceException e) {
             throw new MojoFailureException(e.getMessage(), e);
         }

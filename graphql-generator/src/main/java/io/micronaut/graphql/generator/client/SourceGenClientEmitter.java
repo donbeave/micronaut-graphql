@@ -77,8 +77,6 @@ public final class SourceGenClientEmitter implements SourceEmitter {
     private static final Set<String> LANG_TYPES = Set.of(
         STRING, "Object", "Boolean", "Byte", "Short", "Character", "Integer", "Long", "Float", "Double"
     );
-    // the bytes of a string constant in a class file
-    private static final int MAX_CONSTANT_LENGTH = 65_535;
     // the characters of a string literal, of up to 3 bytes each in the modified UTF-8 of a class file
     private static final int MAX_LITERAL_CHARS = 65_535 / 3;
     private static final String INDENT = "  ";
@@ -165,12 +163,18 @@ public final class SourceGenClientEmitter implements SourceEmitter {
         String packageName = model.packageName();
         Map<String, OperationModel> byName = new HashMap<>();
         operations.forEach(operation -> byName.put(operation.graphQLName(), operation));
+        AnnotationDef.AnnotationDefBuilder annotation = AnnotationDef.builder(ClassTypeDef.of(CLIENT_ANNOTATIONS + "GraphQLClient"))
+            .addMember("value", client.clientId())
+            .addMember("schema", client.schema());
+        if (client.path() != null) {
+            annotation.addMember("path", client.path());
+        }
+        if (client.webSocketPath() != null) {
+            annotation.addMember("webSocketPath", client.webSocketPath());
+        }
         InterfaceDef.InterfaceDefBuilder builder = InterfaceDef.builder(packageName + "." + client.javaName())
             .addModifiers(Modifier.PUBLIC)
-            .addAnnotation(AnnotationDef.builder(ClassTypeDef.of(CLIENT_ANNOTATIONS + "GraphQLClient"))
-                .addMember("value", client.clientId())
-                .addMember("schema", client.schema())
-                .build())
+            .addAnnotation(annotation.build())
             .addJavadoc(JavaText.javadoc("The operations of the GraphQL client {@code " + client.clientId() + "}."));
         Set<String> refs = new HashSet<>();
         for (ClientInterfaceModel.MethodModel method : client.methods()) {
@@ -731,7 +735,7 @@ public final class SourceGenClientEmitter implements SourceEmitter {
      */
     private static String constantValue(String value) {
         // a constant expression, which the value of an annotation has to be, where the class file can hold it
-        if (JavaText.constantLength(value) <= MAX_CONSTANT_LENGTH) {
+        if (JavaText.isConstant(value)) {
             return JavaText.literal(value);
         }
         List<String> chunks = new ArrayList<>();
