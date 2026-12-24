@@ -2,6 +2,10 @@ package io.micronaut.graphql.generator.client;
 
 import io.micronaut.graphql.generator.Fixtures;
 import io.micronaut.graphql.generator.GraphQLSourceException;
+import io.micronaut.graphql.generator.model.GeneratorModel;
+import io.micronaut.graphql.generator.model.NullabilityMode;
+import io.micronaut.graphql.generator.model.SourceEmitter;
+import io.micronaut.graphql.generator.model.SourceFile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -1053,7 +1057,7 @@ class ClientGeneratorTest {
         assertTrue(iae.getMessage().contains("records"), iae.getMessage());
 
         Path spiDir = dir.resolve("spi");
-        Fixtures.write(spiDir, "META-INF/services/" + ClientEmitter.class.getName(), StubEmitter.class.getName() + "\n");
+        Fixtures.write(spiDir, "META-INF/services/" + SourceEmitter.class.getName(), StubEmitter.class.getName() + "\n");
         ClassLoader previous = Thread.currentThread().getContextClassLoader();
         try (URLClassLoader loader = new URLClassLoader(new URL[] {spiDir.toUri().toURL()}, previous)) {
             Thread.currentThread().setContextClassLoader(loader);
@@ -1192,11 +1196,43 @@ class ClientGeneratorTest {
     void anEmitterWritesOnlyToThePackageDirectory() throws Exception {
         for (String name : List.of("../Escaped.java", dir.resolve("Absolute.java").toString(), "nested/Inner.java", "")) {
             GraphQLSourceException e = assertThrows(GraphQLSourceException.class,
-                () -> generateWithStub(Map.of(name, "class Escaped {}\n")), name);
+                () -> generateWithStub(List.of(new SourceFile("example.client", name, "class Escaped {}\n"))), name);
             assertTrue(e.getMessage().contains("is not the name of a file of the package"), e.getMessage());
+        }
+        for (String name : List.of("example", "example.clients", "example.client..other", "example.client/other", "")) {
+            GraphQLSourceException e = assertThrows(GraphQLSourceException.class,
+                () -> generateWithStub(List.of(new SourceFile(name, "Escaped.java", "class Escaped {}\n"))), name);
+            assertTrue(e.getMessage().contains("in the package '" + name + "'"), e.getMessage());
         }
         assertFalse(Files.exists(dir.resolve("out")));
         assertFalse(Files.exists(dir.resolve("Absolute.java")));
+    }
+
+    @Test
+    void anEmitterWritesToSubpackages() throws Exception {
+        Path stale = Fixtures.write(dir, "out/example/client/fragment/Old.java", ClientGenerator.GENERATED_MARKER + "\nclass Old {}\n");
+        Path other = Fixtures.write(dir, "out/example/client/other/Other.java", ClientGenerator.GENERATED_MARKER + "\nclass Other {}\n");
+
+        generateWithStub(List.of(
+            new SourceFile("example.client.fragment", "Same.java", "package example.client.fragment;\nclass Same {}\n"),
+            new SourceFile("example.client", "Same.java", "package example.client;\nclass Same {}\n")));
+
+        assertEquals(List.of("Same.java"), fileNames(dir.resolve("out/example/client/fragment")));
+        assertTrue(Files.exists(dir.resolve("out/example/client/Same.java")));
+        assertFalse(Files.exists(stale));
+        // the package of another generation, for all that this one knows
+        assertTrue(Files.exists(other));
+        assertEquals(List.of(), Fixtures.compile(dir.resolve("out/example/client/fragment"), dir.resolve("classes")));
+    }
+
+    @Test
+    void anEmitterThatWritesAFileTwiceFails() {
+        SourceFile file = new SourceFile("example.client", "Same.java", "class Same {}\n");
+
+        GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> generateWithStub(List.of(file, file)));
+
+        assertTrue(e.getMessage().contains("The client style stub generates Same.java of the package example.client twice"), e.getMessage());
+        assertFalse(Files.exists(dir.resolve("out")));
     }
 
     @Test
@@ -1223,8 +1259,8 @@ class ClientGeneratorTest {
         assertFalse(Fixtures.read(pkg.resolve("BookBy.java")).contains("JsonInclude"));
     }
 
-    public static final class StubEmitter implements ClientEmitter {
-        private static Map<String, String> files = Map.of();
+    public static final class StubEmitter implements SourceEmitter {
+        private static List<SourceFile> files = List.of();
 
         @Override
         public String name() {
@@ -1232,11 +1268,12 @@ class ClientGeneratorTest {
         }
 
         @Override
-        public Map<String, String> emit(ClientModel model) {
+        public List<SourceFile> emit(GeneratorModel model) {
             if (!files.isEmpty()) {
                 return files;
             }
-            return Map.of("Stub.java", "package " + model.packageName() + ";\n// stub for " + model.packageName() + "\npublic final class Stub {}\n");
+            return List.of(new SourceFile(model.packageName(), "Stub.java",
+                "package " + model.packageName() + ";\n// stub for " + model.packageName() + "\npublic final class Stub {}\n"));
         }
     }
 
@@ -1246,11 +1283,11 @@ class ClientGeneratorTest {
         }
     }
 
-    private void generateWithStub(Map<String, String> files) throws Exception {
+    private void generateWithStub(List<SourceFile> files) throws Exception {
         Fixtures.write(dir, "schema.graphqls", "type Query { ping: String! }");
         Fixtures.write(dir, "ops/ops.graphql", "query Ping { ping }");
         Path spiDir = dir.resolve("spi");
-        Fixtures.write(spiDir, "META-INF/services/" + ClientEmitter.class.getName(), StubEmitter.class.getName() + "\n");
+        Fixtures.write(spiDir, "META-INF/services/" + SourceEmitter.class.getName(), StubEmitter.class.getName() + "\n");
         ClassLoader previous = Thread.currentThread().getContextClassLoader();
         StubEmitter.files = files;
         try (URLClassLoader loader = new URLClassLoader(new URL[] {spiDir.toUri().toURL()}, previous)) {
@@ -1261,7 +1298,7 @@ class ClientGeneratorTest {
                 NullabilityMode.JSPECIFY, false, "stub"
             ));
         } finally {
-            StubEmitter.files = Map.of();
+            StubEmitter.files = List.of();
             Thread.currentThread().setContextClassLoader(previous);
         }
     }

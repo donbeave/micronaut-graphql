@@ -13,14 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.micronaut.graphql.generator.client;
+package io.micronaut.graphql.generator.model;
 
 import org.jspecify.annotations.Nullable;
 
 import java.util.Locale;
 
 /**
- * Controls which nullability annotations the client generator emits on generated Java sources.
+ * Controls which nullability annotations a generator emits on generated Java sources.
  *
  * @since 6.0.0
  */

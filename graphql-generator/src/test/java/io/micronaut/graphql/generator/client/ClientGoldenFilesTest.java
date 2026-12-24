@@ -2,6 +2,7 @@ package io.micronaut.graphql.generator.client;
 
 import io.micronaut.graphql.generator.Fixtures;
 import io.micronaut.graphql.generator.GoldenFiles;
+import io.micronaut.graphql.generator.model.NullabilityMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

@@ -16,8 +16,10 @@
 package io.micronaut.graphql.generator;
 
 import io.micronaut.core.annotation.Internal;
+import io.micronaut.graphql.generator.model.SourceFile;
 import org.jspecify.annotations.Nullable;
 
+import javax.lang.model.SourceVersion;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -48,38 +50,80 @@ import java.util.stream.Stream;
 public record GeneratedSources(String marker, String generator, String advice) {
 
     /**
-     * Writes the files of one package, deleting those that an earlier generation wrote there.
+     * Writes the files that an emitter returned, deleting those that an earlier generation wrote to their packages.
      *
-     * @param packageDirectory the directory of the package
-     * @param sources          the sources by file name, without the marker
-     * @param baseDir          the directory to show paths relative to, or {@code null}
-     * @return the files, sorted by name
+     * @param outputDirectory the output directory
+     * @param packageName     the package of the generation. The files are in it or in its subpackages
+     * @param style           the name of the emitter
+     * @param sources         the files
+     * @param baseDir         the directory to show paths relative to, or {@code null}
+     * @return the files, sorted by package and name
      */
-    public List<Path> write(Path packageDirectory, Map<String, String> sources, @Nullable Path baseDir) {
-        Map<String, String> contents = new TreeMap<>(sources);
-        checkConflicts(contents.keySet(), packageDirectory, baseDir);
-        try {
-            // only this package: another generation may share the output directory. Before the files are
-            // written, as on a case-insensitive file system one may have the name of a stale file
-            delete(generatedFiles(packageDirectory, false).stream()
-                .filter(file -> !contents.containsKey(file.getFileName().toString()))
-                .toList());
-            if (contents.isEmpty()) {
-                return List.of();
+    public List<Path> write(Path outputDirectory, String packageName, String style, List<SourceFile> sources,
+                            @Nullable Path baseDir) {
+        Map<String, Map<String, String>> packages = new TreeMap<>();
+        // also when it has no file any more
+        packages.put(packageName, new TreeMap<>());
+        List<Problem> problems = new ArrayList<>();
+        for (SourceFile source : sources) {
+            if (!isPackage(source.packageName(), packageName) || !isFileName(source.fileName())) {
+                problems.add(new Problem(null, 0, 0, "The " + generator + " style " + style + " generates '" + source.fileName()
+                    + "' in the package '" + source.packageName() + "', which is not the name of a file of the package "
+                    + packageName + " or a subpackage"));
+            } else if (packages.computeIfAbsent(source.packageName(), name -> new TreeMap<>())
+                    .put(source.fileName(), source.content()) != null) {
+                problems.add(new Problem(null, 0, 0, "The " + generator + " style " + style + " generates " + source.fileName()
+                    + " of the package " + source.packageName() + " twice"));
             }
-            Files.createDirectories(packageDirectory);
+        }
+        failOnProblems(problems);
+        packages.forEach((name, contents) ->
+            problems.addAll(conflicts(contents.keySet(), directory(outputDirectory, name), baseDir)));
+        failOnProblems(problems);
+        try {
             List<Path> files = new ArrayList<>();
-            for (Map.Entry<String, String> entry : contents.entrySet()) {
-                Path file = packageDirectory.resolve(entry.getKey());
-                String content = entry.getValue().startsWith(marker) ? entry.getValue() : marker + "\n" + entry.getValue();
-                writeIfChanged(file, content.getBytes(StandardCharsets.UTF_8));
-                files.add(file);
+            for (Map.Entry<String, Map<String, String>> entry : packages.entrySet()) {
+                files.addAll(write(directory(outputDirectory, entry.getKey()), entry.getValue()));
             }
             return files;
         } catch (IOException e) {
-            throw new UncheckedIOException("Unable to write the GraphQL " + generator + " sources to " + packageDirectory
+            throw new UncheckedIOException("Unable to write the GraphQL " + generator + " sources to " + outputDirectory
                 + ": " + e.getMessage(), e);
         }
+    }
+
+    private static boolean isPackage(String name, String parent) {
+        return SourceVersion.isName(name) && (name.equals(parent) || name.startsWith(parent + "."));
+    }
+
+    private static boolean isFileName(String name) {
+        Path directory = Path.of("package");
+        Path file = directory.resolve(name).normalize();
+        return directory.equals(file.getParent()) && file.getFileName().toString().equals(name);
+    }
+
+    private static Path directory(Path outputDirectory, String packageName) {
+        return outputDirectory.resolve(packageName.replace('.', '/'));
+    }
+
+    private List<Path> write(Path packageDirectory, Map<String, String> contents) throws IOException {
+        // only this package: another generation may share the output directory. Before the files are
+        // written, as on a case-insensitive file system one may have the name of a stale file
+        delete(generatedFiles(packageDirectory, false).stream()
+            .filter(file -> !contents.containsKey(file.getFileName().toString()))
+            .toList());
+        if (contents.isEmpty()) {
+            return List.of();
+        }
+        Files.createDirectories(packageDirectory);
+        List<Path> files = new ArrayList<>();
+        for (Map.Entry<String, String> entry : contents.entrySet()) {
+            Path file = packageDirectory.resolve(entry.getKey());
+            String content = entry.getValue().startsWith(marker) ? entry.getValue() : marker + "\n" + entry.getValue();
+            writeIfChanged(file, content.getBytes(StandardCharsets.UTF_8));
+            files.add(file);
+        }
+        return files;
     }
 
     /**
@@ -116,7 +160,7 @@ public record GeneratedSources(String marker, String generator, String advice) {
         }
     }
 
-    private void checkConflicts(Set<String> fileNames, Path packageDirectory, @Nullable Path baseDir) {
+    private List<Problem> conflicts(Set<String> fileNames, Path packageDirectory, @Nullable Path baseDir) {
         List<Problem> conflicts = new ArrayList<>();
         // types whose names differ only in case would be written to one file on a case-insensitive file system
         Map<String, String> byFoldedName = new HashMap<>();
@@ -138,8 +182,12 @@ public record GeneratedSources(String marker, String generator, String advice) {
                         + " generator did not write: " + advice));
             }
         }
-        if (!conflicts.isEmpty()) {
-            throw new GraphQLSourceException("Unable to generate the GraphQL " + generator + ":", conflicts);
+        return conflicts;
+    }
+
+    private void failOnProblems(List<Problem> problems) {
+        if (!problems.isEmpty()) {
+            throw new GraphQLSourceException("Unable to generate the GraphQL " + generator + ":", problems);
         }
     }
 

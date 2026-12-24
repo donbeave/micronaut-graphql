@@ -59,12 +59,22 @@ import io.micronaut.graphql.generator.GraphQLSourceException;
 import io.micronaut.graphql.generator.OperationLoader;
 import io.micronaut.graphql.generator.Problem;
 import io.micronaut.graphql.generator.SchemaLoader;
-import io.micronaut.graphql.generator.client.ClientModel.ComponentModel;
-import io.micronaut.graphql.generator.client.ClientModel.ConstantModel;
-import io.micronaut.graphql.generator.client.ClientModel.EnumModel;
-import io.micronaut.graphql.generator.client.ClientModel.EnumValueModel;
-import io.micronaut.graphql.generator.client.ClientModel.RecordModel;
-import io.micronaut.graphql.generator.client.ClientModel.TypeRef;
+import io.micronaut.graphql.generator.model.ClientModel;
+import io.micronaut.graphql.generator.model.EnumModel;
+import io.micronaut.graphql.generator.model.EnumModel.EnumValueModel;
+import io.micronaut.graphql.generator.model.FieldModel;
+import io.micronaut.graphql.generator.model.GeneratorModel;
+import io.micronaut.graphql.generator.model.InputFieldModel;
+import io.micronaut.graphql.generator.model.InputFieldModel.Presence;
+import io.micronaut.graphql.generator.model.InputModel;
+import io.micronaut.graphql.generator.model.NullabilityMode;
+import io.micronaut.graphql.generator.model.OperationKind;
+import io.micronaut.graphql.generator.model.OperationModel;
+import io.micronaut.graphql.generator.model.SelectionModel;
+import io.micronaut.graphql.generator.model.SelectionModel.SelectedField;
+import io.micronaut.graphql.generator.model.SourceEmitter;
+import io.micronaut.graphql.generator.model.SourceFile;
+import io.micronaut.graphql.generator.model.TypeRef;
 import org.jspecify.annotations.Nullable;
 
 import javax.lang.model.SourceVersion;
@@ -77,7 +87,6 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.ServiceLoader;
 import java.util.Set;
@@ -91,9 +100,9 @@ import java.util.stream.Stream;
 /**
  * Generates Java sources for GraphQL client operations.
  *
- * <p>Each named operation is lowered into an immutable {@link ClientModel} and rendered via the selected
- * {@link ClientEmitter} SPI implementation (defaulting to {@link SourceGenClientEmitter}, backed by
- * Micronaut SourceGen):</p>
+ * <p>The operations are lowered into an immutable {@link GeneratorModel} and rendered via the selected
+ * {@link SourceEmitter} SPI implementation. The default one, {@link SourceGenClientEmitter}, backed by
+ * Micronaut SourceGen, writes:</p>
  * <ul>
  *     <li>a record per operation named after the operation and its type ({@code query GetBook} becomes
  *     {@code GetBookQuery}) whose components are the root fields it selects</li>
@@ -242,7 +251,7 @@ public final class ClientGenerator {
      * @throws GraphQLSourceException if the schema or the operations are invalid
      */
     public static Result generate(ClientGeneratorConfig config) {
-        ClientEmitter emitter = resolveEmitter(config.style());
+        SourceEmitter emitter = resolveEmitter(config.style());
         GraphQLSchema schema = SchemaLoader.loadOrFail(config.schemaSources(), config.baseDir());
         OperationLoader.Result loaded = OperationLoader.load(config.operationSources(), config.baseDir());
         if (loaded.document() == null) {
@@ -277,18 +286,18 @@ public final class ClientGenerator {
         return merged.isEmpty() ? Map.of() : Map.copyOf(merged);
     }
 
-    private static ClientEmitter resolveEmitter(String style) {
-        Map<String, ClientEmitter> available = new TreeMap<>();
+    private static SourceEmitter resolveEmitter(String style) {
+        Map<String, SourceEmitter> available = new TreeMap<>();
         available.put(ClientGeneratorConfig.DEFAULT_STYLE, new SourceGenClientEmitter());
         ClassLoader ownLoader = ClientGenerator.class.getClassLoader();
-        ServiceLoader.load(ClientEmitter.class, ownLoader)
+        ServiceLoader.load(SourceEmitter.class, ownLoader)
             .forEach(emitter -> available.put(emitter.name(), emitter));
         ClassLoader tccl = Thread.currentThread().getContextClassLoader();
         if (tccl != null && tccl != ownLoader) {
-            ServiceLoader.load(ClientEmitter.class, tccl)
+            ServiceLoader.load(SourceEmitter.class, tccl)
                 .forEach(emitter -> available.put(emitter.name(), emitter));
         }
-        ClientEmitter selected = available.get(style);
+        SourceEmitter selected = available.get(style);
         if (selected == null) {
             throw new IllegalArgumentException("Unknown GraphQL client style '" + style
                 + "'. Available styles: " + String.join(", ", available.keySet()));
@@ -296,8 +305,8 @@ public final class ClientGenerator {
         return selected;
     }
 
-    private Result generate(List<OperationDefinition> operations, ClientEmitter emitter) {
-        Map<String, RecordModel> operationModels = new TreeMap<>();
+    private Result generate(List<OperationDefinition> operations, SourceEmitter emitter) {
+        Map<String, OperationModel> operationModels = new TreeMap<>();
         List<Problem> problems = new ArrayList<>();
         operations.stream()
             .sorted(Comparator.comparing(OperationDefinition::getName))
@@ -312,13 +321,13 @@ public final class ClientGenerator {
             });
         failOnProblems(problems);
         // inputs reach other inputs and enums: lower them until no new type is found
-        Map<String, RecordModel> inputModels = new TreeMap<>();
+        Map<String, InputModel> inputModels = new TreeMap<>();
         Set<String> loweredInputs = new HashSet<>();
         while (!loweredInputs.containsAll(inputs)) {
             for (String input : new ArrayList<>(inputs)) {
                 if (loweredInputs.add(input)) {
-                    RecordModel inputModel = lowerInput((GraphQLInputObjectType) schema.getType(input));
-                    inputModels.put(inputModel.name(), inputModel);
+                    InputModel inputModel = lowerInput((GraphQLInputObjectType) schema.getType(input));
+                    inputModels.put(inputModel.javaName(), inputModel);
                 }
             }
         }
@@ -331,37 +340,16 @@ public final class ClientGenerator {
         failOnProblems(unmappedScalars);
         failOnProblems(oversized);
 
-        Set<String> packageTypeNames = new TreeSet<>();
-        packageTypeNames.addAll(operationModels.keySet());
-        packageTypeNames.addAll(inputModels.keySet());
-        packageTypeNames.addAll(enumModels.keySet());
-
-        ClientModel model = new ClientModel(
+        List<SourceFile> sources = emitter.emit(new GeneratorModel(
             config.packageName(),
             config.serdeable(),
             config.nullability(),
-            packageTypeNames,
-            new ArrayList<>(operationModels.values()),
-            new ArrayList<>(inputModels.values()),
-            new ArrayList<>(enumModels.values())
-        );
-
-        Map<String, String> emitted = emitter.emit(model);
-        Path packageDirectory = config.outputDirectory().resolve(config.packageName().replace('.', '/'));
-        checkFileNames(emitted.keySet(), packageDirectory);
-        return new Result(SOURCES.write(packageDirectory, emitted, config.baseDir()), List.copyOf(warnings));
-    }
-
-    private void checkFileNames(Set<String> fileNames, Path packageDirectory) {
-        List<Problem> problems = new ArrayList<>();
-        for (String fileName : fileNames) {
-            Path file = packageDirectory.resolve(fileName).normalize();
-            if (!packageDirectory.normalize().equals(file.getParent()) || !file.getFileName().toString().equals(fileName)) {
-                problems.add(new Problem(null, 0, 0, "The client style " + config.style() + " generates '" + fileName
-                    + "', which is not the name of a file of the package"));
-            }
-        }
-        failOnProblems(problems);
+            List.copyOf(enumModels.values()),
+            List.copyOf(inputModels.values()),
+            new ClientModel(List.copyOf(operationModels.values()))
+        ));
+        return new Result(SOURCES.write(config.outputDirectory(), config.packageName(), config.style(), sources, config.baseDir()),
+            List.copyOf(warnings));
     }
 
     private static void failOnProblems(List<Problem> problems) {
@@ -416,40 +404,36 @@ public final class ClientGenerator {
         return typeName(name.endsWith(suffix) ? name : name + suffix);
     }
 
-    private RecordModel lowerOperation(OperationDefinition operation, String className) {
-        GraphQLObjectType rootType = switch (operation.getOperation()) {
+    private OperationModel lowerOperation(OperationDefinition operation, String className) {
+        OperationKind kind = switch (operation.getOperation()) {
+            case QUERY -> OperationKind.QUERY;
+            case MUTATION -> OperationKind.MUTATION;
+            case SUBSCRIPTION -> OperationKind.SUBSCRIPTION;
+        };
+        GraphQLObjectType rootType = switch (kind) {
             case QUERY -> schema.getQueryType();
             case MUTATION -> schema.getMutationType();
             case SUBSCRIPTION -> schema.getSubscriptionType();
         };
-        String kind = operation.getOperation().name().toLowerCase(Locale.ROOT);
         String fqn = config.packageName() + "." + className;
-        MutableRecord model = lowerRecord(className, fqn, rootType,
+        SelectionModel data = lowerSelection(className, fqn, rootType,
             List.of(new TypedSelectionSet(rootType, operation.getSelectionSet(), Set.of())), "",
             new ArrayDeque<>(), Set.of(VARIABLES), OPERATION_CONSTANTS);
-        model.javadoc = "The data of the {@code " + operation.getName() + "} " + kind + ".";
-        model.constants.add(new ConstantModel("OPERATION_NAME", "The name of the operation.", operation.getName()));
-        model.constants.add(new ConstantModel("DOCUMENT", "The document of the operation, with the fragments it uses.",
-            AstPrinter.printAstCompact(operationDocument(operation))));
-        if (!operation.getVariableDefinitions().isEmpty()) {
-            MutableRecord variables = new MutableRecord(VARIABLES);
-            variables.oversizedAdvice = "declare fewer variables in the operation, for example with an input object";
-            variables.javadoc = "The variables of the {@code " + operation.getName() + "} " + kind + ".";
-            Set<String> used = new HashSet<>();
-            for (VariableDefinition variable : operation.getVariableDefinitions()) {
-                checkNoUpload(schema.getType(TypeInfo.typeInfo(variable.getType()).getName()),
-                    "The variable $" + variable.getName() + " of the operation " + operation.getName(), variable);
-                variables.components.add(new ComponentModel(
-                    componentName(variable.getName(), used, Set.of()),
-                    variable.getName(),
-                    variableTypeRef(variable.getType()),
-                    null,
-                    false));
-            }
-            model.nested.add(0, variables);
+        List<InputFieldModel> variables = new ArrayList<>();
+        Set<String> used = new HashSet<>();
+        for (VariableDefinition variable : operation.getVariableDefinitions()) {
+            checkNoUpload(schema.getType(TypeInfo.typeInfo(variable.getType()).getName()),
+                "The variable $" + variable.getName() + " of the operation " + operation.getName(), variable);
+            variables.add(new InputFieldModel(new FieldModel(
+                componentName(variable.getName(), used, Set.of()),
+                variable.getName(),
+                variableTypeRef(variable.getType()),
+                null), Presence.WRITE));
         }
-        checkConstructorSize(model, className);
-        return model.freeze();
+        checkConstructorSize(inputFields(variables), className + "." + VARIABLES,
+            "declare fewer variables in the operation, for example with an input object");
+        checkConstructorSize(data, className);
+        return new OperationModel(operation.getName(), kind, AstPrinter.printAstCompact(operationDocument(operation)), variables, data);
     }
 
     private Document operationDocument(OperationDefinition operation) {
@@ -476,44 +460,50 @@ public final class ClientGenerator {
         }
     }
 
-    private MutableRecord lowerRecord(String name, String enclosingFqn, GraphQLNamedType type,
-                                      List<TypedSelectionSet> selectionSets, String path,
-                                      Deque<String> enclosing, Set<String> reservedNested,
-                                      Set<String> reservedComponents) {
+    private SelectionModel lowerSelection(String name, String enclosingFqn, GraphQLNamedType type,
+                                          List<TypedSelectionSet> selectionSets, String path,
+                                          Deque<String> enclosing, Set<String> reservedNested,
+                                          Set<String> reservedComponents) {
         Map<String, FieldGroup> groups = new LinkedHashMap<>();
         for (TypedSelectionSet selectionSet : selectionSets) {
             collect(selectionSet.selectionSet(), selectionSet.type(), selectionSet.type(), path, selectionSet.conditions(), groups);
         }
-        for (FieldGroup group : groups.values()) {
-            group.conditional = !selectionSets.stream().allMatch(selectionSet -> group.occurrences.stream()
-                .anyMatch(selectionSet.conditions()::containsAll));
-        }
-        MutableRecord model = new MutableRecord(name);
-        model.javadoc = "The selection of {@code " + type.getName() + "}.";
+        List<SelectedField> fields = new ArrayList<>();
         enclosing.push(name);
         Set<String> nestedNames = new HashSet<>(reservedNested);
         Set<String> componentNames = new HashSet<>();
         for (FieldGroup group : groups.values()) {
             GraphQLNamedType fieldType = (GraphQLNamedType) GraphQLTypeUtil.unwrapAll(group.type);
+            SelectionModel selection = null;
             String nestedFqn = null;
             if (fieldType instanceof GraphQLCompositeType) {
                 String nestedName = nestedName(capitalize(group.key), enclosing, nestedNames);
                 nestedNames.add(nestedName);
                 nestedFqn = enclosingFqn + "$" + nestedName;
-                model.nested.add(lowerRecord(nestedName, nestedFqn, fieldType, group.selectionSets, path + "/" + group.key,
-                    enclosing, Set.of(), Set.of()));
+                selection = lowerSelection(nestedName, nestedFqn, fieldType, group.selectionSets, path + "/" + group.key,
+                    enclosing, Set.of(), Set.of());
             }
-            GraphQLType componentType = group.conditional ? GraphQLTypeUtil.unwrapNonNull(group.type) : group.type;
+            GraphQLType componentType = isConditional(group.occurrences, selectionSets)
+                ? GraphQLTypeUtil.unwrapNonNull(group.type) : group.type;
             TypeRef typeRef = schemaTypeRef(componentType, nestedFqn, group.parentTypeName, group.fieldName, false, false);
-            model.components.add(new ComponentModel(
+            fields.add(new SelectedField(new FieldModel(
                 componentName(group.key, componentNames, reservedComponents),
                 group.key,
                 typeRef,
-                group.description,
-                false));
+                group.description), selection));
         }
         enclosing.pop();
-        return model;
+        return new SelectionModel(name, type.getName(), fields);
+    }
+
+    /**
+     * @param occurrences   the conditions of each place that selects a field
+     * @param selectionSets the selection sets that select the object of the field
+     * @return whether the object can be in the response without the field
+     */
+    private static boolean isConditional(List<Set<String>> occurrences, List<TypedSelectionSet> selectionSets) {
+        return !selectionSets.stream().allMatch(selectionSet -> occurrences.stream()
+            .anyMatch(selectionSet.conditions()::containsAll));
     }
 
     private void collect(SelectionSet selectionSet, GraphQLNamedType parentType, GraphQLNamedType recordType,
@@ -626,25 +616,23 @@ public final class ClientGenerator {
         return definition;
     }
 
-    private RecordModel lowerInput(GraphQLInputObjectType input) {
-        MutableRecord model = new MutableRecord(typeNames.get(input.getName()));
-        model.oversizedAdvice = "the record of an input object has a component for each field it declares in the schema,"
-            + " whatever the operations set, so " + input.getName() + " needs fewer fields in the schema";
-        model.javadoc = input.getDescription() == null ? "The {@code " + input.getName() + "} input." : input.getDescription();
+    private InputModel lowerInput(GraphQLInputObjectType input) {
+        List<InputFieldModel> fields = new ArrayList<>();
         Set<String> used = new HashSet<>();
         for (GraphQLInputObjectField field : input.getFieldDefinitions()) {
             checkNoUpload(GraphQLTypeUtil.unwrapAll(field.getType()), "The input field " + input.getName() + "." + field.getName(),
                 field.getDefinition());
-            TypeRef typeRef = schemaTypeRef(field.getType(), null, input.getName(), field.getName(), false, false);
-            model.components.add(new ComponentModel(
+            boolean omitNull = input.isOneOf() || field.hasSetDefaultValue() && !GraphQLTypeUtil.isNonNull(field.getType());
+            fields.add(new InputFieldModel(new FieldModel(
                 componentName(field.getName(), used, Set.of()),
                 field.getName(),
-                typeRef,
-                field.getDescription(),
-                input.isOneOf() || field.hasSetDefaultValue() && !GraphQLTypeUtil.isNonNull(field.getType())));
+                schemaTypeRef(field.getType(), null, input.getName(), field.getName(), false, false),
+                field.getDescription()), omitNull ? Presence.OMIT_NULL : Presence.WRITE));
         }
-        checkConstructorSize(model, model.name);
-        return model.freeze();
+        String javaName = typeNames.get(input.getName());
+        checkConstructorSize(inputFields(fields), javaName, "the record of an input object has a component for each field it"
+            + " declares in the schema, whatever the operations set, so " + input.getName() + " needs fewer fields in the schema");
+        return new InputModel(javaName, input.getName(), input.getDescription(), fields);
     }
 
     /**
@@ -661,28 +649,38 @@ public final class ClientGenerator {
     }
 
     private EnumModel lowerEnum(GraphQLEnumType enumType) {
-        String description = enumType.getDescription() == null ? "The {@code " + enumType.getName() + "} enum." : enumType.getDescription();
         List<GraphQLEnumValueDefinition> values = enumType.getValues();
         Map<String, String> constants = escape(values.stream().map(GraphQLEnumValueDefinition::getName).toList(), SourceVersion::isKeyword);
         List<EnumValueModel> valueModels = new ArrayList<>(values.size());
         for (GraphQLEnumValueDefinition value : values) {
             valueModels.add(new EnumValueModel(constants.get(value.getName()), value.getName(), value.getDescription()));
         }
-        return new EnumModel(typeNames.get(enumType.getName()), enumType.getName(), description, valueModels);
+        return new EnumModel(typeNames.get(enumType.getName()), enumType.getName(), enumType.getDescription(), valueModels);
     }
 
-    private void checkConstructorSize(MutableRecord model, String qualifiedName) {
+    private static List<FieldModel> inputFields(List<InputFieldModel> fields) {
+        return fields.stream().map(InputFieldModel::field).toList();
+    }
+
+    private void checkConstructorSize(SelectionModel selection, String qualifiedName) {
+        checkConstructorSize(selection.fields().stream().map(SelectedField::field).toList(), qualifiedName,
+            "select fewer fields in this selection set");
+        for (SelectedField field : selection.fields()) {
+            if (field.selection() != null) {
+                checkConstructorSize(field.selection(), qualifiedName + "." + field.selection().javaName());
+            }
+        }
+    }
+
+    private void checkConstructorSize(List<FieldModel> components, String qualifiedName, String advice) {
         int slots = 0;
-        for (ComponentModel component : model.components) {
+        for (FieldModel component : components) {
             slots += component.type() instanceof TypeRef.Primitive p && ("long".equals(p.name()) || "double".equals(p.name())) ? 2 : 1;
         }
         if (slots > MAX_CONSTRUCTOR_SLOTS) {
             oversized.add(new Problem(null, 0, 0, "The record " + qualifiedName + " would need " + slots
-                + " constructor parameter slots for its " + model.components.size() + " components, more than the "
-                + MAX_CONSTRUCTOR_SLOTS + " the JVM allows (two for a long or a double): " + model.oversizedAdvice));
-        }
-        for (MutableRecord nested : model.nested) {
-            checkConstructorSize(nested, qualifiedName + "." + nested.name);
+                + " constructor parameter slots for its " + components.size() + " components, more than the "
+                + MAX_CONSTRUCTOR_SLOTS + " the JVM allows (two for a long or a double): " + advice));
         }
     }
 
@@ -701,16 +699,16 @@ public final class ClientGenerator {
         }
         if (type instanceof GraphQLEnumType enumType) {
             enums.add(enumType.getName());
-            return new TypeRef.ClassRef(config.packageName() + "." + typeNames.get(enumType.getName()), true, false, nullable);
+            return new TypeRef.ClassRef(config.packageName() + "." + typeNames.get(enumType.getName()), false, nullable);
         }
         if (type instanceof GraphQLInputObjectType input) {
             inputs.add(input.getName());
-            return new TypeRef.ClassRef(config.packageName() + "." + typeNames.get(input.getName()), true, false, nullable);
+            return new TypeRef.ClassRef(config.packageName() + "." + typeNames.get(input.getName()), false, nullable);
         }
         if (nestedFqn == null) {
             throw new IllegalStateException("No record generated for " + GraphQLTypeUtil.simplePrint(type));
         }
-        return new TypeRef.ClassRef(nestedFqn, true, true, nullable);
+        return new TypeRef.ClassRef(nestedFqn, true, nullable);
     }
 
     private TypeRef variableTypeRef(Type<?> type) {
@@ -744,16 +742,16 @@ public final class ClientGenerator {
             } else {
                 warnings.add("The scalar " + scalar + " has no Java type mapping and is generated as Object");
             }
-            return new TypeRef.ClassRef("java.lang.Object", false, false, nullable);
+            return new TypeRef.ClassRef("java.lang.Object", false, nullable);
         }
         if (BOXES.containsKey(javaType)) {
             if (nullable || inTypeArgument) {
-                return new TypeRef.ClassRef(BOXES.get(javaType), false, false, nullable);
+                return new TypeRef.ClassRef(BOXES.get(javaType), false, nullable);
             }
             return new TypeRef.Primitive(javaType);
         }
         String qualified = LANG_TYPES.contains(javaType) ? "java.lang." + javaType : javaType;
-        return new TypeRef.ClassRef(qualified, false, false, nullable);
+        return new TypeRef.ClassRef(qualified, false, nullable);
     }
 
     private String nestedName(String candidate, Deque<String> enclosing, Set<String> siblings) {
@@ -829,7 +827,6 @@ public final class ClientGenerator {
         private final String fieldName;
         private final List<TypedSelectionSet> selectionSets = new ArrayList<>();
         private final List<Set<String>> occurrences = new ArrayList<>();
-        private boolean conditional;
 
         private FieldGroup(String key, GraphQLType type, @Nullable String description,
                            String parentTypeName, String fieldName) {
@@ -838,29 +835,6 @@ public final class ClientGenerator {
             this.description = description;
             this.parentTypeName = parentTypeName;
             this.fieldName = fieldName;
-        }
-    }
-
-    private static final class MutableRecord {
-        private final String name;
-        private String javadoc = "";
-        private final List<ComponentModel> components = new ArrayList<>();
-        private final List<ConstantModel> constants = new ArrayList<>();
-        private final List<MutableRecord> nested = new ArrayList<>();
-        private String oversizedAdvice = "select fewer fields in this selection set";
-
-        private MutableRecord(String name) {
-            this.name = name;
-        }
-
-        private RecordModel freeze() {
-            return new RecordModel(
-                name,
-                javadoc,
-                components,
-                constants,
-                nested.stream().map(MutableRecord::freeze).toList()
-            );
         }
     }
 }
