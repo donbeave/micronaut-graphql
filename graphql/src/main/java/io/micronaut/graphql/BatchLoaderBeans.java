@@ -15,10 +15,12 @@
  */
 package io.micronaut.graphql;
 
+import graphql.GraphQLContext;
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.core.annotation.AnnotationUtil;
 import io.micronaut.core.annotation.Internal;
+import io.micronaut.core.propagation.PropagatedContext;
 import io.micronaut.core.type.Argument;
 import io.micronaut.inject.BeanDefinition;
 import io.micronaut.inject.qualifiers.Qualifiers;
@@ -29,13 +31,11 @@ import org.dataloader.BatchPublisherWithContext;
 import org.dataloader.DataLoader;
 import org.dataloader.DataLoaderFactory;
 import org.dataloader.DataLoaderOptions;
-import org.dataloader.DataLoaderRegistry;
 import org.dataloader.MappedBatchLoader;
 import org.dataloader.MappedBatchLoaderWithContext;
 import org.dataloader.MappedBatchPublisher;
 import org.dataloader.MappedBatchPublisherWithContext;
 import org.dataloader.Try;
-import org.dataloader.instrumentation.DataLoaderInstrumentation;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
@@ -43,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Supplier;
 
 /**
  * The batch loader beans that have a {@code @Named} name. Each operation gets a data loader of
@@ -161,13 +162,6 @@ public final class BatchLoaderBeans {
     }
 
     /**
-     * @return a registry that creates the loader of a bean when it is first asked for
-     */
-    DataLoaderRegistry registry(@Nullable DataLoaderInstrumentation instrumentation, RegistrarDataLoaders operation) {
-        return new LazyRegistry(instrumentation, operation);
-    }
-
-    /**
      * @throws ConfigurationException if a registrar registers a name that a bean has
      */
     void checkRegistered(Set<String> registered) {
@@ -180,40 +174,62 @@ public final class BatchLoaderBeans {
         }
     }
 
-    private DataLoader<?, ?> create(String name, Loader loader, RegistrarDataLoaders operation) {
+    /**
+     * @param name           the name of one of the loaders
+     * @param context        the propagated context of the operation, read when a batch is loaded
+     * @param graphQLContext the GraphQL context of the operation, once it has one
+     * @return a data loader of the operation, whose batch function runs in its context
+     */
+    DataLoader<?, ?> create(String name, Supplier<@Nullable PropagatedContext> context, @Nullable GraphQLContext graphQLContext) {
         DataLoaderOptions configured = beanContext.findBean(DataLoaderOptions.class, Qualifiers.byName(name))
                 .orElseGet(() -> DataLoaderOptions.newOptions().build());
-        DataLoader<?, ?> dataLoader = DataLoaderFactory.builder()
+        return DataLoaderFactory.builder()
                 .name(name)
                 .options(DataLoaderOptions.newOptions(configured)
-                        .setBatchLoaderContextProvider(new OperationContextProvider(operation.graphQLContext()))
+                        .setBatchLoaderContextProvider(new OperationContextProvider(graphQLContext))
                         .build())
-                .batchLoadFunction(operation.inOperationContext(beanContext.getBean(loader.definition())))
+                .batchLoadFunction(inOperationContext(beanContext.getBean(loaders.get(name).definition()), context))
                 .build();
-        operation.track(dataLoader);
-        return dataLoader;
+    }
+
+    /**
+     * @return a batch function of the same kind, which calls the given one in the context of the
+     * operation: the thread that dispatches a batch is the one that completed the last value of a
+     * level, which may run outside the request
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Object inOperationContext(Object function, Supplier<@Nullable PropagatedContext> context) {
+        // in the order of KINDS
+        return switch (function) {
+            case MappedBatchLoaderWithContext loader -> (MappedBatchLoaderWithContext) (keys, environment) ->
+                    call(context, () -> loader.load(keys, environment));
+            case MappedBatchLoader loader -> (MappedBatchLoader) keys -> call(context, () -> loader.load(keys));
+            case BatchPublisherWithContext loader -> (BatchPublisherWithContext) (keys, subscriber, environment) ->
+                    run(context, () -> loader.load(keys, subscriber, environment));
+            case BatchPublisher loader -> (BatchPublisher) (keys, subscriber) ->
+                    run(context, () -> loader.load(keys, subscriber));
+            case MappedBatchPublisherWithContext loader -> (MappedBatchPublisherWithContext) (keys, subscriber, environment) ->
+                    run(context, () -> loader.load(keys, subscriber, environment));
+            case MappedBatchPublisher loader -> (MappedBatchPublisher) (keys, subscriber) ->
+                    run(context, () -> loader.load(keys, subscriber));
+            case BatchLoaderWithContext loader -> (BatchLoaderWithContext) (keys, environment) ->
+                    call(context, () -> loader.load(keys, environment));
+            case BatchLoader loader -> (BatchLoader) keys -> call(context, () -> loader.load(keys));
+            default -> throw new IllegalStateException("Not a batch loader: " + function.getClass().getName());
+        };
+    }
+
+    private static <T> T call(Supplier<@Nullable PropagatedContext> context, Supplier<T> batch) {
+        return OperationPropagatedContext.call(context.get(), batch);
+    }
+
+    private static void run(Supplier<@Nullable PropagatedContext> context, Runnable batch) {
+        call(context, () -> {
+            batch.run();
+            return Boolean.TRUE;
+        });
     }
 
     private record Loader(BeanDefinition<?> definition, Class<?> kind) {
-    }
-
-    private final class LazyRegistry extends DataLoaderRegistry {
-
-        private final RegistrarDataLoaders operation;
-
-        LazyRegistry(@Nullable DataLoaderInstrumentation instrumentation, RegistrarDataLoaders operation) {
-            super(Map.of(), instrumentation);
-            this.operation = operation;
-        }
-
-        @Override
-        public <K, V> @Nullable DataLoader<K, V> getDataLoader(String key) {
-            DataLoader<K, V> existing = super.getDataLoader(key);
-            Loader loader = loaders.get(key);
-            if (existing != null || loader == null) {
-                return existing;
-            }
-            return computeIfAbsent(key, name -> create(name, loader, operation));
-        }
     }
 }

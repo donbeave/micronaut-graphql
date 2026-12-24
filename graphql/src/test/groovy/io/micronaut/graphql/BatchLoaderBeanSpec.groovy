@@ -47,6 +47,12 @@ import org.dataloader.DataLoaderFactory
 import org.dataloader.DataLoaderOptions
 import org.dataloader.DataLoaderRegistry
 import org.dataloader.MappedBatchLoader
+import org.dataloader.BatchPublisher
+import org.dataloader.BatchPublisherWithContext
+import org.dataloader.MappedBatchLoaderWithContext
+import org.dataloader.MappedBatchPublisher
+import org.dataloader.MappedBatchPublisherWithContext
+import org.reactivestreams.Subscriber
 import org.reactivestreams.Publisher
 import reactor.core.publisher.Flux
 import spock.lang.Specification
@@ -109,6 +115,28 @@ class BatchLoaderBeanSpec extends Specification {
 
         cleanup:
         context.close()
+    }
+
+    void "a #kind.simpleName bean is a data loader that runs in the context of the operation"() {
+        given:
+        ApplicationContext context = run("spec.kind": kind.simpleName)
+
+        when:
+        ExecutionResult result = PropagatedContext.getOrEmpty().plus(new User("alice")).propagate({
+            context.getBean(GraphQLExecutor).execute(GraphQLRequest.builder('{ later { kind } }').build())
+                    .toCompletableFuture().get(10, TimeUnit.SECONDS)
+        } as Supplier)
+
+        then:
+        result.errors.isEmpty()
+        result.data == [later: [kind: "alice"]]
+
+        cleanup:
+        context.close()
+
+        where:
+        kind << [BatchLoader, BatchLoaderWithContext, MappedBatchLoader, MappedBatchLoaderWithContext,
+                 BatchPublisher, BatchPublisherWithContext, MappedBatchPublisher, MappedBatchPublisherWithContext]
     }
 
     void "a batch loader bean without a name is left alone"() {
@@ -403,6 +431,118 @@ class BatchLoaderBeanSpec extends Specification {
             }
             CompletableFuture.completedFuture(ids.collect { instance + ":" + it })
         }
+    }
+
+    @Singleton
+    @Named("kind")
+    @Requires(property = "spec.kind", value = "BatchLoader")
+    static class KindBatchLoader implements BatchLoader<String, String> {
+        @Override
+        CompletionStage<List<String>> load(List<String> ids) {
+            CompletableFuture.completedFuture(ids.collect { user() })
+        }
+    }
+
+    @Singleton
+    @Named("kind")
+    @Requires(property = "spec.kind", value = "BatchLoaderWithContext")
+    static class KindBatchLoaderWithContext implements BatchLoaderWithContext<String, String> {
+        @Override
+        CompletionStage<List<String>> load(List<String> ids, BatchLoaderEnvironment environment) {
+            CompletableFuture.completedFuture(ids.collect { user() })
+        }
+    }
+
+    @Singleton
+    @Named("kind")
+    @Requires(property = "spec.kind", value = "MappedBatchLoader")
+    static class KindMappedBatchLoader implements MappedBatchLoader<String, String> {
+        @Override
+        CompletionStage<Map<String, String>> load(Set<String> ids) {
+            CompletableFuture.completedFuture(ids.collectEntries { [(it): user()] })
+        }
+    }
+
+    @Singleton
+    @Named("kind")
+    @Requires(property = "spec.kind", value = "MappedBatchLoaderWithContext")
+    static class KindMappedBatchLoaderWithContext implements MappedBatchLoaderWithContext<String, String> {
+        @Override
+        CompletionStage<Map<String, String>> load(Set<String> ids, BatchLoaderEnvironment environment) {
+            CompletableFuture.completedFuture(ids.collectEntries { [(it): user()] })
+        }
+    }
+
+    @Singleton
+    @Named("kind")
+    @Requires(property = "spec.kind", value = "BatchPublisher")
+    static class KindBatchPublisher implements BatchPublisher<String, String> {
+        @Override
+        void load(List<String> ids, Subscriber<String> subscriber) {
+            Flux.fromIterable(ids.collect { user() }).subscribe(subscriber)
+        }
+    }
+
+    @Singleton
+    @Named("kind")
+    @Requires(property = "spec.kind", value = "BatchPublisherWithContext")
+    static class KindBatchPublisherWithContext implements BatchPublisherWithContext<String, String> {
+        @Override
+        void load(List<String> ids, Subscriber<String> subscriber, BatchLoaderEnvironment environment) {
+            Flux.fromIterable(ids.collect { user() }).subscribe(subscriber)
+        }
+    }
+
+    @Singleton
+    @Named("kind")
+    @Requires(property = "spec.kind", value = "MappedBatchPublisher")
+    static class KindMappedBatchPublisher implements MappedBatchPublisher<String, String> {
+        @Override
+        void load(Set<String> ids, Subscriber<Map.Entry<String, String>> subscriber) {
+            Flux.fromIterable(ids.collectEntries { [(it): user()] }.entrySet()).subscribe(subscriber)
+        }
+    }
+
+    @Singleton
+    @Named("kind")
+    @Requires(property = "spec.kind", value = "MappedBatchPublisherWithContext")
+    static class KindMappedBatchPublisherWithContext implements MappedBatchPublisherWithContext<String, String> {
+        @Override
+        void load(List<String> ids, Subscriber<Map.Entry<String, String>> subscriber, BatchLoaderEnvironment environment) {
+            Flux.fromIterable(ids.collectEntries { [(it): user()] }.entrySet()).subscribe(subscriber)
+        }
+    }
+
+    @GraphQLApi
+    @Requires(property = "spec.kind")
+    static class KindApi {
+        // completes on another thread, which then dispatches the batch of the next level
+        @Query
+        CompletionStage<Later> later() {
+            CompletableFuture.supplyAsync({ new Later() }, CompletableFuture.delayedExecutor(50, TimeUnit.MILLISECONDS))
+        }
+
+        @Field
+        CompletionStage<String> kind(@Source Later later, DataLoader<String, String> kind) {
+            kind.load("1")
+        }
+    }
+
+    @Singleton
+    @Requires(property = "spec.kind")
+    static class KindSchema implements TypeDefinitionRegistryConfigurer {
+        @Override
+        void configure(TypeDefinitionRegistry registry) {
+            registry.merge(new SchemaParser().parse('extend type Query { later: Later } type Later { kind: String }'))
+        }
+    }
+
+    @Introspected
+    static class Later {
+    }
+
+    static String user() {
+        PropagatedContext.getOrEmpty().find(User).map { it.name }.orElse("nobody")
     }
 
     @Factory
