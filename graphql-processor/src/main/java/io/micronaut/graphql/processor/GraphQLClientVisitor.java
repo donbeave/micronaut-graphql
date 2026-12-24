@@ -27,7 +27,6 @@ import graphql.language.Field;
 import graphql.language.FragmentDefinition;
 import graphql.language.FragmentSpread;
 import graphql.language.InlineFragment;
-import graphql.language.SourceLocation;
 import graphql.schema.GraphQLSchema;
 import graphql.validation.ValidationError;
 import io.micronaut.core.annotation.AnnotationClassValue;
