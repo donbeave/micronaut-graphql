@@ -307,6 +307,8 @@ The build copies the annotations onto the method of the class, as if they were w
 * In Groovy, a property does not take the annotations: write the getter of the interface instead. The build fails otherwise.
 * Python has no interfaces: put the annotations on the methods of the class.
 
+If a class still has the old parameters, as after an argument was added to the interface, the build fails and names the method that the interface needs.
+
 The build fails if two interfaces declare the same resolver method, unless one of them extends the other. It also fails if the arguments are swapped, as when `transfer(from, to)` of the interface became `transfer(to, from)` and the class was not changed: the annotations are copied by position, so each parameter would get the value of the other.
 
 == Configuration

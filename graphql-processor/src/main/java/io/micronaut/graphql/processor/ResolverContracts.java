@@ -32,6 +32,7 @@ import io.micronaut.inject.visitor.VisitorContext;
 import java.lang.annotation.Annotation;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -91,6 +92,61 @@ final class ResolverContracts {
             checkOrder(method, parameters[i], declared, i, context, reporter);
             copy(declared[i], parameters[i]);
         }
+    }
+
+    /**
+     * Says which resolver methods of its contracts a class does not implement, though it has a
+     * method of the name, as when a field got another argument. The compiler says so too, but it
+     * does not get to when the processor reports an error, such as that no method resolves the
+     * field.
+     *
+     * @param type    a {@link GraphQLApi} class
+     * @param context the visitor context
+     * @return a message for each such method
+     */
+    static List<String> unimplemented(ClassElement type, VisitorContext context) {
+        if (type.isAbstract() || type.isInterface()) {
+            return List.of();
+        }
+        return Stream.<ClassElement>iterate(type, Objects::nonNull, superclass -> superclass.getSuperType().orElse(null))
+                .flatMap(superclass -> superclass.getInterfaces().stream())
+                .flatMap(contract -> contract.getEnclosedElements(ElementQuery.ALL_METHODS.onlyAbstract()).stream())
+                .filter(ResolverContracts::isContract)
+                .flatMap(contract -> mismatch(type, contract, context))
+                .distinct()
+                .toList();
+    }
+
+    /**
+     * @return the message for a contract method that none of the methods of the class with its name
+     * implements, if there is one. Without a method of the name, what implements it may be what the
+     * processor does not see, as a Kotlin delegate is in KSP, so that is left to the compiler
+     */
+    private static Stream<String> mismatch(ClassElement type, MethodElement contract, VisitorContext context) {
+        List<MethodElement> namesakes = type.getEnclosedElements(ElementQuery.ALL_METHODS.onlyConcrete().named(contract.getName()));
+        // a method with annotations of its own takes none of the contract, and with the same parameters
+        // something else is wrong
+        if (namesakes.isEmpty() || namesakes.stream().anyMatch(method -> method.overrides(contract) || isAnnotated(method)
+                || parameterTypes(method).equals(parameterTypes(contract)))) {
+            return Stream.empty();
+        }
+        return Stream.of(type.getName() + " does not implement the resolver method " + contract.getGenericReturnType().getSimpleName() + " "
+                + signature(contract) + " of " + contract.getDeclaringType().getName() + ". Its " + signature(namesakes.get(0))
+                + " has other parameters, so it takes no annotations from the interface");
+    }
+
+    private static List<String> parameterTypes(MethodElement method) {
+        return Arrays.stream(method.getParameters())
+                .map(ParameterElement::getGenericType)
+                .map(type -> type.getName() + "[]".repeat(type.getArrayDimensions()))
+                .toList();
+    }
+
+    private static String signature(MethodElement method) {
+        return method.getName() + Arrays.stream(method.getParameters())
+                .map(parameter -> parameter.getGenericType().getSimpleName()
+                        + "[]".repeat(parameter.getGenericType().getArrayDimensions()) + " " + parameter.getName())
+                .collect(Collectors.joining(", ", "(", ")"));
     }
 
     /**
