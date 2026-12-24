@@ -28,7 +28,7 @@ class PluginDescriptorTest {
     @Test
     void theDescriptorDeclaresEachFieldOfEachMojo() throws Exception {
         List<Element> mojos = mojos();
-        assertEquals(List.of("validate", "diff", "update-baseline", "generate-client"),
+        assertEquals(List.of("validate", "diff", "update-baseline", "generate-client", "generate-server"),
             mojos.stream().map(mojo -> text(mojo, "goal")).toList());
         for (Element mojo : mojos) {
             String goal = text(mojo, "goal");

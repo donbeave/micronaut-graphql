@@ -1,0 +1,21 @@
+type Query {
+    one: Int!
+    all(first: Int): [Book]
+    matrix: [[Int!]]
+    maybe(environment: String): String
+    own: String
+}
+
+type Book {
+    id: ID!
+    pages: Int
+    tags: [String!]!
+    similar: [Book!]
+    chapter(source: Int): String
+    own: Int
+    author: String!
+}
+
+type Subscription {
+    added: Book
+}
