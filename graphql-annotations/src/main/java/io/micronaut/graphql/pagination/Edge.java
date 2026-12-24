@@ -15,6 +15,7 @@
  */
 package io.micronaut.graphql.pagination;
 
+import io.micronaut.core.annotation.AccessorsStyle;
 import io.micronaut.core.annotation.Introspected;
 
 import java.util.Objects;
@@ -28,6 +29,8 @@ import java.util.Objects;
  * @since 6.0.0
  */
 @Introspected
+// see Connection
+@AccessorsStyle(readPrefixes = "")
 public record Edge<T>(T node, String cursor) {
 
     /**

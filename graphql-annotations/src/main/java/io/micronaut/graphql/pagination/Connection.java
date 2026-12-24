@@ -15,6 +15,7 @@
  */
 package io.micronaut.graphql.pagination;
 
+import io.micronaut.core.annotation.AccessorsStyle;
 import io.micronaut.core.annotation.Introspected;
 import org.jspecify.annotations.Nullable;
 
@@ -37,6 +38,9 @@ import java.util.function.Function;
  * @since 6.0.0
  */
 @Introspected
+// With KSP, Micronaut Core finds no properties in a compiled Java record, so name its accessors.
+// Remove once Micronaut Core reads them.
+@AccessorsStyle(readPrefixes = "")
 public record Connection<T>(List<Edge<T>> edges, PageInfo pageInfo) {
 
     /**

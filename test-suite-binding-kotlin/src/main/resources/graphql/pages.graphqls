@@ -1,0 +1,24 @@
+extend type Query {
+    eventPage: ConcertConnection!
+}
+
+type ConcertConnection {
+    edges: [ConcertEdge!]!
+    pageInfo: PageInfo!
+}
+
+type ConcertEdge {
+    node: Concert!
+    cursor: String!
+}
+
+type Concert {
+    name: String!
+}
+
+type PageInfo {
+    hasNextPage: Boolean!
+    hasPreviousPage: Boolean!
+    startCursor: String
+    endCursor: String
+}
