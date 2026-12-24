@@ -1,0 +1,84 @@
+"Anything that has an id."
+interface Node {
+    id: ID!
+}
+
+interface Titled implements Node {
+    id: ID!
+    title: String!
+}
+
+type Book implements Node & Titled {
+    id: ID!
+    title: String!
+    pages: Int
+    genre: Genre!
+    homepage: Url
+    default: String
+    author: Author!
+    reviews(last: Int = 3): [Review!]!
+}
+
+type Author implements Node {
+    id: ID!
+    name: String!
+    books: [Book!]!
+}
+
+type Review {
+    stars: Int!
+    text: String
+}
+
+union SearchResult = Book | Author
+
+enum Genre {
+    FICTION
+    SCIENCE
+    default
+}
+
+scalar Url
+
+input NewBook {
+    title: String!
+    pages: Int
+    genre: Genre = FICTION
+    authorId: ID!
+    homepage: Url
+}
+
+input BookPatch {
+    title: String
+    pages: Int
+}
+
+input BookFilter {
+    titleContains: String
+    genre: Genre
+}
+
+input BookRef @oneOf {
+    id: ID
+    title: String
+}
+
+type Query {
+    "A book by its id."
+    book(id: ID!): Book
+    books(filter: BookFilter, first: Int = 10): [Book!]!
+    search(text: String!): [SearchResult!]!
+    node(id: ID!): Node
+    default: String!
+    count: Int!
+}
+
+type Mutation {
+    addBook(input: NewBook!): Book!
+    updateBook(id: ID!, patch: BookPatch!): Book!
+    findBook(by: BookRef!): Book
+}
+
+type Subscription {
+    bookAdded(new: Boolean): Book!
+}

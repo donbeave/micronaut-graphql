@@ -835,6 +835,199 @@ class GraphQLGradlePluginFunctionalTest {
         assertTrue(result.getOutput().contains("graphql-java is not on the build class path"), result.getOutput());
     }
 
+    private static final String SERVER_BUILD = PLUGINS + GENERATOR + """
+        graphql {
+            server {
+                packageName = 'example.server'
+                scalars = [Date: 'java.time.LocalDate']
+            }
+        }
+        """;
+
+    private static final String SERVER_SCHEMA = """
+        type Query { shelf: Shelf }
+        type Shelf { name: String!, since: Date }
+        scalar Date
+        """;
+
+    private static final String SERVER_TYPES = "build/generated/sources/graphql-server/example/server/model/";
+
+    @Test
+    void theServerIsOffByDefault() {
+        write("build.gradle", BUILD);
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA);
+        write("src/main/java/example/Api.java", "package example;\npublic class Api {}\n");
+
+        BuildResult result = run("compileJava");
+
+        assertEquals(null, result.task(":graphqlGenerateServer"));
+        assertEquals(TaskOutcome.SKIPPED, run("graphqlGenerateServer").task(":graphqlGenerateServer").getOutcome());
+        assertFalse(Files.exists(projectDir.resolve("build/generated/sources/graphql-server")));
+        write("src/main/resources/graphql/schema.graphqls", "\"A shelf\"\n" + SERVER_SCHEMA);
+        assertEquals(TaskOutcome.UP_TO_DATE, run("compileJava").task(":compileJava").getOutcome());
+    }
+
+    @Test
+    void theServerSettingsShapeTheResolverMethods() {
+        write("build.gradle", SERVER_BUILD + "\ngraphql { server { async = ['*', 'Query.other=false'] } }\n");
+        write("src/main/resources/graphql/schema.graphqls", "type Query { shelf: String! other: String! }\nscalar Date\n");
+        String resolvers = "build/generated/sources/graphql-server/example/server/resolver/";
+
+        run("graphqlGenerateServer");
+
+        assertTrue(read(resolvers + "ShelfQueryResolver.java").contains("CompletionStage<String> shelf()"));
+        assertFalse(read(resolvers + "OtherQueryResolver.java").contains("CompletionStage"));
+    }
+
+    @Test
+    void theServerTypesFollowTheSchema() {
+        // jspecify and micronaut-core are what the records need to compile
+        write("build.gradle", SERVER_BUILD + documentedDependencies());
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA + "type Query2 { a: String }\n");
+
+        BuildResult result = run("compileJava");
+        assertEquals(TaskOutcome.SUCCESS, result.task(":graphqlGenerateServer").getOutcome());
+        assertTrue(Files.isRegularFile(projectDir.resolve("build/classes/java/main/example/server/model/Query2.class")));
+        result = run("compileJava");
+        assertEquals(TaskOutcome.UP_TO_DATE, result.task(":graphqlGenerateServer").getOutcome());
+        assertEquals(TaskOutcome.UP_TO_DATE, result.task(":compileJava").getOutcome());
+
+        // a removed type
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA);
+        run("compileJava");
+        assertFalse(Files.exists(projectDir.resolve(SERVER_TYPES + "Query2.java")));
+        assertFalse(Files.exists(projectDir.resolve("build/classes/java/main/example/server/model/Query2.class")));
+
+        // a change that leaves the sources as they are still compiles again, for the checks of the processor
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA + "# a comment\n");
+        result = run("compileJava");
+        assertEquals(TaskOutcome.SUCCESS, result.task(":compileJava").getOutcome());
+
+        // the last schema file
+        delete("src/main/resources/graphql/schema.graphqls");
+        run("graphqlGenerateServer");
+        assertFalse(Files.exists(projectDir.resolve(SERVER_TYPES + "Shelf.java")));
+    }
+
+    @Test
+    void theServerReusesTheConfigurationCacheAndBuildCache() {
+        write("settings.gradle", "rootProject.name = 'cc'\nbuildCache { local { directory = new File(rootDir, 'build-cache') } }\n");
+        write("build.gradle", SERVER_BUILD + documentedDependencies());
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA);
+
+        BuildResult first = run("--configuration-cache", "--build-cache", "compileJava");
+        assertTrue(first.getOutput().contains("Configuration cache entry stored"), first.getOutput());
+        BuildResult second = run("--configuration-cache", "--build-cache", "compileJava");
+        assertTrue(second.getOutput().contains("Reusing configuration cache"), second.getOutput());
+        assertEquals(TaskOutcome.UP_TO_DATE, second.task(":graphqlGenerateServer").getOutcome());
+
+        BuildResult fromCache = run("--configuration-cache", "--build-cache", "clean", "compileJava");
+        assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":graphqlGenerateServer").getOutcome());
+        assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":compileJava").getOutcome());
+    }
+
+    @Test
+    void theClientAndTheServerLiveInOneProject() {
+        write("build.gradle", SERVER_BUILD + documentedDependencies() + "\ngraphql { client { packageName = 'example.client' } }\n");
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA);
+        write("src/main/graphql/shelf.graphql", "query GetShelf { shelf { name } }");
+
+        run("compileJava");
+
+        assertTrue(Files.isRegularFile(projectDir.resolve("build/classes/java/main/example/server/model/Shelf.class")));
+        assertTrue(Files.isRegularFile(projectDir.resolve("build/classes/java/main/example/client/GetShelfQuery.class")));
+    }
+
+    @Test
+    void aSchemaDirectoryOfTheServerIsPassedToTheProcessor() {
+        write("build.gradle", SERVER_BUILD + documentedDependencies() + """
+
+            graphql { server { schemaFiles.setFrom('schema') } }
+            def expected = "-Amicronaut.graphql.schema.dir=" + file('schema').absolutePath
+            tasks.named('compileJava') {
+                doLast { println("schema option of the plugin: " + (options.allCompilerArgs.findAll { it.contains('schema.dir') } == [expected])) }
+            }
+            """);
+        write("schema/schema.graphqls", SERVER_SCHEMA);
+
+        BuildResult result = run("--configuration-cache", "compileJava");
+
+        assertTrue(result.getOutput().contains("schema option of the plugin: true"), result.getOutput());
+    }
+
+    @Test
+    void aSchemaDirectoryOptionOfTheBuildIsKept() {
+        write("schema/schema.graphqls", SERVER_SCHEMA);
+        write("other/schema.graphqls", SERVER_SCHEMA);
+        for (String setting : List.of("options.compilerArgs.add(option)",
+                "options.compilerArgumentProviders.add({ [option] } as CommandLineArgumentProvider)")) {
+            write("build.gradle", SERVER_BUILD + documentedDependencies() + """
+
+                graphql { server { schemaFiles.setFrom('schema') } }
+                def option = "-Amicronaut.graphql.schema.dir=" + file('other').absolutePath
+                tasks.named('compileJava') {
+                    SETTING
+                    doLast { println("only the option of the build: " + (options.allCompilerArgs.findAll { it.contains('schema.dir') } == [option])) }
+                }
+                """.replace("SETTING", setting));
+
+            BuildResult result = run("--configuration-cache", "--rerun-tasks", "compileJava");
+
+            assertTrue(result.getOutput().contains("only the option of the build: true"), result.getOutput());
+        }
+    }
+
+    @Test
+    void theKotlinCompileTasksHaveTheSchemaAsInput() {
+        // stand-ins with the names of the tasks of the Kotlin, kapt and KSP plugins
+        List<String> names = List.of("compileKotlin", "kaptGenerateStubsKotlin", "kaptKotlin", "kspKotlin");
+        write("build.gradle", SERVER_BUILD + """
+
+            [NAMES].each { name ->
+                tasks.register(name) {
+                    def marker = layout.buildDirectory.file("markers/" + name)
+                    outputs.file(marker)
+                    doLast { marker.get().asFile.text = 'done' }
+                }
+            }
+            """.replace("NAMES", "'" + String.join("', '", names) + "'"));
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA);
+        String[] tasks = names.toArray(String[]::new);
+        run(tasks);
+        BuildResult unchanged = run(tasks);
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA + "# a comment\n");
+        BuildResult changed = run(tasks);
+
+        for (String name : names) {
+            assertEquals(TaskOutcome.UP_TO_DATE, unchanged.task(":" + name).getOutcome(), name);
+            assertEquals(TaskOutcome.SUCCESS, changed.task(":" + name).getOutcome(), name);
+        }
+    }
+
+    @Test
+    void wrongServerOptionsFailWithTheirMessage() {
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA);
+        Map.of("resolverFields = ['Shelf']", "Invalid --resolver-field",
+                "resolverFields = ['Shelf.missing']", "Shelf.missing",
+                "packageName = 'not a package'", "Invalid package name",
+                "outputDirectory = layout.projectDirectory.dir('src/main/java')", "server outputDirectory")
+            .forEach((option, message) -> {
+                write("build.gradle", BUILD + "\ngraphql { server { " + option + " } }\n");
+                BuildResult result = runAndFail("graphqlGenerateServer");
+                assertTrue(result.getOutput().contains(message), result.getOutput());
+            });
+    }
+
+    /**
+     * @return what the generated server types need to compile, from the class path of the tests
+     */
+    private static String documentedDependencies() {
+        return "\ndependencies {\n    compileOnly files(" + String.join(", ",
+            Arrays.stream(System.getProperty("graphql.server.classpath").split(File.pathSeparator))
+                .map(path -> "'" + path + "'")
+                .toList()) + ")\n}\n";
+    }
+
     private BuildResult run(String... args) {
         return runner(args).build();
     }
