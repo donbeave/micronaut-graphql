@@ -83,6 +83,39 @@ Use `compileGroovy` for Groovy sources or `kaptKotlin` for Kotlin kapt.
 
 Java, kapt and KSP read the option only from the compiler's processor options, so a system property of the build, which another compilation in the same JVM may have set, does not change the directory. The Groovy compiler has no processor options: pass `-Dmicronaut.graphql.client.dir=...` in the JVM arguments of its compiler daemon (`groovyOptions.forkOptions.jvmArgs`).
 
+=== Interfaces and unions
+
+A result whose type in the schema is an interface or a union is read into a Java interface or abstract class, whose `@JsonTypeInfo` names the property that tells the client which subtype to create. The document is sent as written, so select that property yourself, usually `__typename`:
+
+[source,java]
+----
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "__typename")
+@JsonSubTypes({
+    @JsonSubTypes.Type(value = Book.class, name = "Book"),
+    @JsonSubTypes.Type(value = Film.class, name = "Film")
+})
+@Serdeable
+public sealed interface Item permits Book, Film {
+}
+
+@GraphQLOperation("""
+    { items { __typename ... on Book { title } ... on Film { minutes } } }
+    """)
+List<Item> items();
+----
+
+With a schema, the processor checks that:
+
+* the property is selected, without `@skip` or `@include`, for every object type that the field can give and that has a subtype, or for every one that the field can give when none has. It is an error, or a warning when `@JsonTypeInfo` has a `defaultImpl`, which such a value is then read as;
+* no other field takes the alias `__typename` when that is the property;
+* each object type that the field can give has a subtype, named by `@JsonSubTypes`, `@JsonTypeName` or its class name without the package, which for a nested class is `Outer$Book` (`Book` with `SIMPLE_NAME`), unless there is a `defaultImpl`. A missing one is a warning, as only a response with that type fails;
+* the properties of each subtype match the fields that the operation selects on its object type, those of fragments on other types left out. A nullable property that is not selected is a warning, a non-null one an error;
+* each subtype name is an object type of the schema, else it is a warning.
+
+The names and properties of subtypes are checked only when the property is `__typename`, as the values of another field are not known at build time. A `@JsonTypeInfo` that deduces the subtype is not checked, nor is a type whose deserializer is named by `using`, or with Micronaut Serialization by `as`. An interface or abstract class without `@JsonTypeInfo` and without a deserializer or `@JsonCreator` of its own is a warning.
+
+The subtypes are those that the JSON mapper finds. Micronaut Serialization finds the classes that a sealed type permits and every `@Serdeable` implementation of another interface or abstract class, so no subtype is reported missing for one that is not sealed. Jackson Databind looks for permitted classes only where there is no `@JsonSubTypes`, and finds no other class that is not listed. In a native image, list the subtypes of a sealed type with `@JsonSubTypes` too when you use Jackson Databind, which does not find the permitted classes there without reflection metadata.
+
 == Documents and variables
 
 Operations can be stored in `.graphql` or `.gql` files (such as `src/main/resources/graphql-client/bookById.graphql`) instead of inline strings:
