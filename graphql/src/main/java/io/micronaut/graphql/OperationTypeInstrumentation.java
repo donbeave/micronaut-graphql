@@ -55,7 +55,8 @@ import java.util.concurrent.CompletionStage;
  * {@link FetchEnvironments}, and registers the pending values of the data fetchers with the
  * execution's {@link InFlightFetches}, which cancelling the execution cancels. Each event of a
  * subscription starts with empty caches in the data loaders of the {@link DataLoaderRegistrar}
- * beans, whose batch functions run in the propagated context of the operation.</p>
+ * beans and of the batch loader beans, whose batch functions run in the propagated context of
+ * the operation.</p>
  *
  * @author Graeme Rocher
  * @since 6.0.0
