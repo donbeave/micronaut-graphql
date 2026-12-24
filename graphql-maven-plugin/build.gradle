@@ -3,7 +3,7 @@ plugins {
     id("io.micronaut.build.internal.graphql-module")
 }
 
-description = "Maven plugin that validates GraphQL schemas and operations, checks schema changes against a baseline and generates Java client records"
+description = "Maven plugin that validates GraphQL schemas and operations, checks schema changes against a baseline and generates Java client records and server types"
 
 dependencies {
     implementation(projects.micronautGraphqlGenerator)

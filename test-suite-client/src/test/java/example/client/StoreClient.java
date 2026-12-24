@@ -15,6 +15,7 @@
  */
 package example.client;
 
+import example.client.generated.BookEdit;
 import io.micronaut.graphql.InputValue;
 import io.micronaut.graphql.client.GraphQLResponse;
 import io.micronaut.graphql.client.annotation.GraphQLClient;
@@ -22,6 +23,7 @@ import io.micronaut.graphql.client.annotation.GraphQLOperation;
 import io.micronaut.serde.annotation.Serdeable;
 import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Flux;
+import java.util.List;
 
 /**
  * A client of the stub service, whose subscriptions run over a WebSocket.
@@ -40,6 +42,13 @@ public interface StoreClient {
 
     @GraphQLOperation("mutation ($id: ID!, $patch: BookPatch!) { updateBook(id: $id, patch: $patch) }")
     String updateBook(String id, BookPatch patch);
+
+    // __typename is added to what is sent
+    @GraphQLOperation("{ items { ... on Book { title } ... on Film { minutes } } }")
+    List<Item> items();
+
+    @GraphQLOperation("mutation ($edit: BookEdit!, $note: String) { editBook(edit: $edit, note: $note) }")
+    String editBook(BookEdit edit, InputValue<String> note);
 
     @GraphQLOperation("{ fail }")
     @Nullable String fail();

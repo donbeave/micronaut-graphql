@@ -1,5 +1,8 @@
 package io.micronaut.graphql.maven;
 
+import java.util.ArrayList;
+import org.apache.maven.plugin.logging.SystemStreamLog;
+import org.apache.maven.plugin.logging.Log;
 import org.apache.maven.model.Build;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.MojoFailureException;
@@ -16,6 +19,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -70,6 +74,28 @@ class GraphQLMojoTest {
     }
 
     @Test
+    void anUnusedFragmentIsAWarningOfValidationAndGeneration() throws Exception {
+        write("src/main/graphql/book.graphql", "query GetBook { book(id: 1) { id } }\nfragment Unused on Book { id }");
+        List<String> warnings = new ArrayList<>();
+        Log log = new SystemStreamLog() {
+            @Override
+            public void warn(CharSequence content) {
+                warnings.add(content.toString());
+            }
+        };
+        ValidateMojo validate = validate();
+        validate.setLog(log);
+        GenerateClientMojo generate = generateClient();
+        generate.setLog(log);
+
+        validate.execute();
+        generate.execute();
+
+        assertEquals(2, warnings.size(), warnings.toString());
+        warnings.forEach(warning -> assertTrue(warning.startsWith("src/main/graphql/book.graphql:2:1: "), warning));
+    }
+
+    @Test
     void validateFailsWithTheLocationOfEachProblem() throws Exception {
         write("src/main/graphql/book.graphql", "query GetBook {\n  book(id: 1) {\n    isbn\n  }\n}\n");
 
@@ -119,6 +145,29 @@ class GraphQLMojoTest {
                 assertTrue(e.getMessage().contains("No GraphQL schema files found in [" + missing + "]"), e.getMessage());
             }
         }
+    }
+
+    @Test
+    void generatesInputValuesByOption() throws Exception {
+        write("remote/books.graphqls", "type Query { books(title: String): [String] }");
+        write("src/main/graphql/books.graphql", "query Books($title: String) { books(title: $title) }");
+        GenerateClientMojo mojo = generateClient();
+        mojo.clientSchemaFiles = List.of(dir.resolve("remote").toFile());
+        mojo.inputValues = true;
+        mojo.serdeable = true;
+        mojo.interfaceName = "BooksClient";
+        mojo.clientId = "books";
+        mojo.interfacePath = "/api";
+        mojo.interfaceResponses = true;
+        mojo.interfaceSubscriptionTransport = "SSE";
+
+        mojo.execute();
+
+        String query = Files.readString(dir.resolve("target/generated-sources/graphql/example/client/BooksQuery.java"));
+        assertTrue(query.contains("InputValue<String> title"), query);
+        String client = Files.readString(dir.resolve("target/generated-sources/graphql/example/client/BooksClient.java"));
+        assertTrue(client.contains("SubscriptionTransport.SSE"), client);
+        assertTrue(client.contains("GraphQLResponse<"), client);
     }
 
     @Test
@@ -361,7 +410,8 @@ class GraphQLMojoTest {
     @Test
     void generateClientAddsTheCompileSourceRoot() throws Exception {
         GenerateClientMojo mojo = generateClient();
-        mojo.scalars = Map.of("Date", "java.time.LocalDate");
+        mojo.scalars = Map.of("Stamp", "java.time.LocalDate");
+        write("src/main/resources/graphql/schema.graphqls", SCHEMA.replace("Date", "Stamp"));
         mojo.execute();
         assertTrue(project.getCompileSourceRoots().isEmpty(), "skipped without operations");
 
@@ -385,6 +435,59 @@ class GraphQLMojoTest {
         mojo.failOnUnmappedScalars = false;
         write("src/main/graphql/book.graphql", "query GetBook { book(id: 1) { nope } }");
         assertThrows(MojoFailureException.class, mojo::execute);
+    }
+
+    @Test
+    void generatesTheServerAndDeletesStaleSources() throws Exception {
+        write("src/main/resources/graphql/schema.graphqls", "type Query { shelf: Shelf }\ntype Shelf { name: String! }\ntype Label { a: String }\n");
+        GenerateServerMojo mojo = generateServer();
+
+        mojo.execute();
+
+        Path model = dir.resolve("target/generated-sources/graphql-server/graphql/server/model");
+        assertTrue(Files.isRegularFile(model.resolve("Label.java")));
+        assertEquals(List.of(mojo.getOutputDirectory().getAbsolutePath()), mojo.getProject().getCompileSourceRoots());
+
+        write("src/main/resources/graphql/schema.graphqls", "type Query { shelf: Shelf }\ntype Shelf { name: String! }\n");
+        mojo.execute();
+        assertFalse(Files.exists(model.resolve("Label.java")));
+
+        write("target/generated-sources/graphql-server/Helper.java", "class Helper {}\n");
+        Files.delete(dir.resolve("src/main/resources/graphql/schema.graphqls"));
+        mojo.execute();
+        assertFalse(Files.exists(model.resolve("Shelf.java")));
+        assertTrue(Files.isRegularFile(dir.resolve("target/generated-sources/graphql-server/Helper.java")));
+    }
+
+    @Test
+    void generateServerFailsForWrongOptions() throws Exception {
+        write("src/main/resources/graphql/schema.graphqls", "type Query { shelf: String }\n");
+        GenerateServerMojo mojo = generateServer();
+        mojo.resolverFields = Set.of("Query");
+
+        MojoFailureException failure = assertThrows(MojoFailureException.class, mojo::execute);
+
+        assertTrue(failure.getMessage().contains("Invalid --resolver-field"), failure.getMessage());
+    }
+
+    @Test
+    void generateServerShapesTheResolverMethods() throws Exception {
+        write("src/main/resources/graphql/schema.graphqls", "type Query { shelf: String! other: String! }\n");
+        GenerateServerMojo mojo = generateServer();
+        mojo.async = Set.of("*", "Query.other=false");
+
+        mojo.execute();
+
+        Path resolvers = dir.resolve("target/generated-sources/graphql-server/graphql/server/resolver");
+        assertTrue(Files.readString(resolvers.resolve("ShelfQueryResolver.java")).contains("CompletionStage<String> shelf()"));
+        assertFalse(Files.readString(resolvers.resolve("OtherQueryResolver.java")).contains("CompletionStage"));
+    }
+
+    private GenerateServerMojo generateServer() {
+        GenerateServerMojo mojo = new GenerateServerMojo();
+        configure(mojo);
+        mojo.outputDirectory = dir.resolve("target/generated-sources/graphql-server").toFile();
+        return mojo;
     }
 
     @Test

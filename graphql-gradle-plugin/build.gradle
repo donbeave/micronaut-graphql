@@ -3,7 +3,7 @@ plugins {
     id("io.micronaut.build.internal.graphql-module")
 }
 
-description = "Gradle plugin that validates GraphQL schemas and operations, checks schema changes against a baseline and generates Java client records"
+description = "Gradle plugin that validates GraphQL schemas and operations, checks schema changes against a baseline and generates Java client records and server types"
 
 tasks.register("generatePomFileForMavenPublication", org.gradle.api.publish.maven.tasks.GenerateMavenPom) {
     pom = publishing.publications.named("pluginMaven").get().pom
@@ -35,11 +35,17 @@ configurations {
         canBeConsumed = false
         canBeResolved = true
     }
+    testServer {
+        canBeConsumed = false
+        canBeResolved = true
+    }
 }
 
 dependencies {
     compileOnly(projects.micronautGraphqlGenerator)
     testGenerator(projects.micronautGraphqlGenerator)
+    // what the generated server sources compile against
+    testServer(projects.micronautGraphqlAnnotations)
     testImplementation(gradleTestKit())
     testImplementation(mnTest.junit.jupiter.api)
     testRuntimeOnly(mnTest.junit.jupiter.engine)
@@ -68,6 +74,9 @@ abstract class GeneratorTestArguments implements CommandLineArgumentProvider {
     @Classpath
     abstract ConfigurableFileCollection getClasspath()
 
+    @Classpath
+    abstract ConfigurableFileCollection getServerClasspath()
+
     @Internal
     abstract DirectoryProperty getRepository()
 
@@ -79,6 +88,7 @@ abstract class GeneratorTestArguments implements CommandLineArgumentProvider {
         def jspecify = classpath.files.findAll { it.name.startsWith("jspecify-") }
         [
             "-Dgraphql.generator.classpath=" + classpath.files.collect { it.absolutePath.replace('\\', '/') }.join(File.pathSeparator),
+            "-Dgraphql.server.classpath=" + serverClasspath.files.collect { it.absolutePath.replace('\\', '/') }.join(File.pathSeparator),
             "-Dgraphql.jspecify.classpath=" + jspecify.collect { it.absolutePath.replace('\\', '/') }.join(File.pathSeparator),
             "-Dgraphql.build.repository=" + repository.get().asFile.toURI(),
             "-Dgraphql.java.version=" + graphqlJavaVersion.get()
@@ -92,6 +102,7 @@ tasks.withType(Test).configureEach {
     dependsOn(":micronaut-graphql-generator:publishAllPublicationsToBuildRepository")
     def arguments = objects.newInstance(GeneratorTestArguments)
     arguments.classpath.from(configurations.testGenerator)
+    arguments.serverClasspath.from(configurations.testServer)
     arguments.repository.set(rootProject.layout.buildDirectory.dir("repo"))
     arguments.graphqlJavaVersion.set(libs.versions.managed.graphql.java.asProvider())
     jvmArgumentProviders.add(arguments)

@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GeneratorMainTest {
@@ -56,12 +57,12 @@ class GeneratorMainTest {
 
     @Test
     void generateClient() {
-        Fixtures.write(dir, "schema.graphqls", Fixtures.SCHEMA);
+        Fixtures.write(dir, "schema.graphqls", Fixtures.SCHEMA.replace("Date", "Stamp"));
         Fixtures.write(dir, "ops/a.graphql", "query A { book(id: 1) { id published } }");
 
         assertEquals(GeneratorMain.OK, run("generate-client", "--schema", dir.resolve("schema.graphqls").toString(),
             "--operations", dir.resolve("ops").toString(), "--output-dir", dir.resolve("out").toString(),
-            "--package", "com.example", "--scalar", "Date=java.time.LocalDate", "--serdeable"));
+            "--package", "com.example", "--scalar", "Stamp=java.time.LocalDate", "--serdeable"));
         String source = Fixtures.read(dir.resolve("out/com/example/AQuery.java"));
         assertTrue(source.contains("@Nullable LocalDate published"), source);
         assertTrue(source.contains("@Serdeable"), source);
@@ -79,12 +80,36 @@ class GeneratorMainTest {
     }
 
     @Test
+    void generateServer() {
+        String schema = Fixtures.write(dir, "schema.graphqls", Fixtures.SCHEMA).toString();
+
+        assertEquals(GeneratorMain.OK, run("generate-server", "--schema", schema, "--output-dir", dir.resolve("out").toString(),
+            "--package", "com.example", "--scalar", "Date=java.time.Instant", "--resolver-field", "Book.author",
+            "--input-value-field", "BookInput.genre", "--type-mapping", "Genre=com.example.Genre", "--type-suffix", "Dto"), err());
+        String book = Fixtures.read(dir.resolve("out/com/example/model/BookDto.java"));
+        assertTrue(book.contains("@Nullable Instant published"), book);
+        assertFalse(book.contains("author"), book);
+        String input = Fixtures.read(dir.resolve("out/com/example/model/BookInputDto.java"));
+        assertTrue(input.contains("InputValue<Genre> genre"), input);
+
+        assertEquals(GeneratorMain.FAILURE, run("generate-server", "--schema", schema, "--output-dir", dir.resolve("out").toString(),
+            "--resolver-directive", "lazy"));
+        assertTrue(err().contains("--resolver-directive lazy matches no field"), err());
+
+        assertEquals(GeneratorMain.USAGE, run("generate-server", "--schema", schema, "--output-dir", dir.resolve("out").toString(),
+            "--style", "beans"));
+        assertTrue(err().contains("Unknown GraphQL server style 'beans'. Available styles: records"), err());
+    }
+
+    @Test
     void usageErrors() {
         assertEquals(GeneratorMain.USAGE, run());
         assertEquals(GeneratorMain.USAGE, run("nope"));
         assertEquals(GeneratorMain.USAGE, run("validate"));
         assertEquals(GeneratorMain.USAGE, run("validate", "--bogus"));
         assertEquals(GeneratorMain.USAGE, run("generate-client", "--schema", "x", "--operations", "y", "--output-dir", "z", "--scalar", "Date"));
+        assertEquals(GeneratorMain.USAGE, run("generate-server", "--schema", "x"));
+        assertEquals(GeneratorMain.USAGE, run("generate-server", "--schema", "x", "--output-dir", "z", "--package", "a-b"));
     }
 
     private int run(String... args) {

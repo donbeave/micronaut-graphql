@@ -65,13 +65,65 @@ public abstract class GraphQLClientExtension {
     public abstract Property<Boolean> getFailOnUnmappedScalars();
 
     /**
-     * @return the {@code ClientEmitter} style name, by default {@code records}
+     * @return the {@code SourceEmitter} style name, by default {@code records}
      */
     public abstract Property<String> getStyle();
+
+    /**
+     * @return whether nullable variables and input fields are generated as
+     * {@code io.micronaut.graphql.InputValue}, which the project then needs from
+     * {@code io.micronaut.graphql:micronaut-graphql-annotations}; by default {@code false}
+     */
+    public abstract Property<Boolean> getInputValues();
+
+    /**
+     * @return the name of a {@code @GraphQLClient} interface to generate with a method per operation; with
+     * {@link #getClientId()} it turns the interface on, which needs {@link #getSerdeable()}; by default none
+     */
+    public abstract Property<String> getInterfaceName();
+
+    /**
+     * @return the URL or the id of the service of the interface
+     */
+    public abstract Property<String> getClientId();
+
+    /**
+     * @return the schema file, in the client directory of the annotation processor, that it checks the operations of
+     * the interface against; by default empty, for none, as the generation checks them already
+     */
+    public abstract Property<String> getInterfaceSchema();
+
+    /**
+     * @return how queries and mutations of the interface give their result: {@code plain}, the default,
+     * {@code CompletionStage} or {@code Publisher}
+     */
+    public abstract Property<String> getInterfaceResults();
 
     /**
      * @return the directory of the generated sources, by default
      * {@code build/generated/sources/graphql-client}
      */
     public abstract DirectoryProperty getOutputDirectory();
+
+    /**
+     * @return the path of the endpoint of the interface, by default {@code /graphql}
+     */
+    public abstract Property<String> getInterfacePath();
+
+    /**
+     * @return the path of the WebSocket endpoint of the interface, by default {@code /graphql-ws}
+     */
+    public abstract Property<String> getInterfaceWebSocketPath();
+
+    /**
+     * @return whether the methods of the interface give a {@code GraphQLResponse}, with the data and the errors, so
+     * that the data is not lost to an error; by default {@code false}
+     */
+    public abstract Property<Boolean> getInterfaceResponses();
+
+    /**
+     * @return how the interface runs subscriptions, {@code WEBSOCKET} or {@code SSE}; by default none, for the
+     * default of {@code @GraphQLClient}
+     */
+    public abstract Property<String> getInterfaceSubscriptionTransport();
 }

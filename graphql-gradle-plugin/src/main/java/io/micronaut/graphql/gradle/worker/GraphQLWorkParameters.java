@@ -20,6 +20,7 @@ import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.MapProperty;
 import org.gradle.api.provider.Property;
+import org.gradle.api.provider.SetProperty;
 import org.gradle.workers.WorkParameters;
 
 /**
@@ -103,4 +104,104 @@ public interface GraphQLWorkParameters extends WorkParameters {
      * @return the client emitter style name
      */
     Property<String> getStyle();
+
+    /**
+     * @return the classes to use for types of the schema
+     */
+    MapProperty<String, String> getTypeMappings();
+
+    /**
+     * @return the suffix of the names of the generated server types
+     */
+    Property<String> getTypeSuffix();
+
+    /**
+     * @return the fields that a resolver method resolves
+     */
+    SetProperty<String> getResolverFields();
+
+    /**
+     * @return the schema directives that mark such fields
+     */
+    SetProperty<String> getResolverDirectives();
+
+    /**
+     * @return the input fields of the type {@code InputValue}
+     */
+    SetProperty<String> getInputValueFields();
+
+    /**
+     * @return the fields whose value is delivered later, as a {@code CompletionStage}: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    SetProperty<String> getAsync();
+
+    /**
+     * @return the fields whose value can come with errors, as a {@code DataFetcherResult}: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    SetProperty<String> getPartialErrors();
+
+    /**
+     * @return the fields that a {@code @Batched} method resolves: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    SetProperty<String> getBatched();
+
+    /**
+     * @return the fields whose method takes the {@code DataFetchingEnvironment}: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    SetProperty<String> getEnvironment();
+
+    /**
+     * @return the fields whose resolver the application writes, so that no method is generated: {@code <pattern>[=true|false]},
+     * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
+     */
+    SetProperty<String> getHandWritten();
+
+    /**
+     * @return whether to generate {@code InputValue} types
+     */
+    Property<Boolean> getInputValues();
+
+    /**
+     * @return the name of the client interface, or none
+     */
+    Property<String> getInterfaceName();
+
+    /**
+     * @return the URL or the id of the service of the interface
+     */
+    Property<String> getClientId();
+
+    /**
+     * @return the schema file of the interface, or empty
+     */
+    Property<String> getInterfaceSchema();
+
+    /**
+     * @return how queries and mutations of the interface give their result
+     */
+    Property<String> getInterfaceResults();
+
+    /**
+     * @return the path of the endpoint of the interface, or none
+     */
+    Property<String> getInterfacePath();
+
+    /**
+     * @return the path of the WebSocket endpoint of the interface, or none
+     */
+    Property<String> getInterfaceWebSocketPath();
+
+    /**
+     * @return whether the methods of the interface give a {@code GraphQLResponse}
+     */
+    Property<Boolean> getInterfaceResponses();
+
+    /**
+     * @return how the interface runs subscriptions, or none
+     */
+    Property<String> getInterfaceSubscriptionTransport();
 }

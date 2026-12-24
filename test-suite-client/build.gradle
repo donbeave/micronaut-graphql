@@ -12,7 +12,39 @@ micronaut {
     testRuntime "junit5"
 }
 
+// records of the client generator, as the build plugins write them, for the test client to send
+configurations.create("clientGenerator") {
+    canBeConsumed = false
+    attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+}
+// and their declarative client, which the annotation processor checks against the schema as it compiles the tests
+def generateClient = { String name, String packageName, String clientInterface, String results, boolean checked, List<String> more = [] ->
+    tasks.register(name, JavaExec) {
+        def schema = file("src/main/resources/graphql-client/schema.graphqls")
+        def operations = file("src/test/graphql")
+        def output = layout.buildDirectory.dir("generated/sources/$name")
+        inputs.file(schema)
+        inputs.dir(operations)
+        outputs.dir(output)
+        classpath = configurations.clientGenerator
+        mainClass = "io.micronaut.graphql.generator.GeneratorMain"
+        argumentProviders.add({
+            ["generate-client", "--schema", schema.path, "--operations", operations.path,
+             "--output-dir", output.get().asFile.path, "--package", packageName, "--serdeable", "--input-values",
+             "--interface-name", clientInterface, "--client-id", "/", "--interface-results", results] +
+                (checked ? ["--interface-schema", schema.name] : []) + more
+        } as CommandLineArgumentProvider)
+    }
+}
+sourceSets.test.java.srcDir(generateClient("generateClient", "example.client.generated", "GeneratedStoreClient", "plain", true))
+sourceSets.test.java.srcDir(generateClient("generateAsyncClient", "example.client.async", "AsyncStoreClient", "CompletionStage", true))
+sourceSets.test.java.srcDir(generateClient("generateResponseClient", "example.client.responses", "ResponseStoreClient", "plain", true,
+    ["--interface-responses", "--interface-subscription-transport", "SSE"]))
+// with the default, schema = "", which the processor does not check against a schema
+sourceSets.test.java.srcDir(generateClient("generatePublisherClient", "example.client.publisher", "PublisherStoreClient", "Publisher", false))
+
 dependencies {
+    clientGenerator(projects.micronautGraphqlGenerator)
     testAnnotationProcessor(projects.micronautGraphqlProcessor)
     testAnnotationProcessor(mnSerde.micronaut.serde.processor)
 

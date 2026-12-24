@@ -20,13 +20,13 @@ import graphql.language.Directive;
 import graphql.language.DirectivesContainer;
 import graphql.language.Document;
 import graphql.language.OperationDefinition;
+import graphql.language.SourceLocation;
 import graphql.language.Selection;
 import graphql.language.SelectionSet;
 import graphql.language.Field;
 import graphql.language.FragmentDefinition;
 import graphql.language.FragmentSpread;
 import graphql.language.InlineFragment;
-import graphql.language.SourceLocation;
 import graphql.schema.GraphQLSchema;
 import graphql.validation.ValidationError;
 import io.micronaut.core.annotation.AnnotationClassValue;
@@ -58,7 +58,8 @@ import java.util.stream.Collectors;
 /**
  * Compiles the methods of {@code @GraphQLClient} interfaces: reads the document of each method,
  * validates it against the schema of the service, checks the parameters of the method against the
- * variables of the operation and its return type against the fields the operation selects, and
+ * variables of the operation and its return type against the fields the operation selects, adds
+ * {@code __typename} to the document where the return type cannot be read without it, and
  * records what the client needs at runtime in the method's {@code @PreparedOperation}, so that
  * nothing is parsed when the application runs. Every mismatch fails the build, reported on the
  * method.
@@ -235,16 +236,25 @@ public final class GraphQLClientVisitor implements TypeElementVisitor<Object, Ob
         if (result == null) {
             return;
         }
+        // what is sent, and so hashed
+        String sent = schema == null || result.typenames().isEmpty() ? document
+            : withTypenames(method, document, result.typenames(), schema, context);
+        if (sent == null) {
+            return;
+        }
         // a document of several operations names the one to run
         String sentName = operations.size() > 1 ? operation.getName() : null;
         List<String> allHeaders = mergeHeaders(classHeaders, collectHeaders(method));
-        String sha256 = sha256(document);
+        String sha256 = sha256(sent);
         boolean defer = hasIncrementalDirective(parsed, operation, List.of());
         boolean streamsElements = defer && result.elements() && !hasIncrementalDirective(parsed, operation, result.path());
         method.annotate(PREPARED_OPERATION, builder -> {
-            builder.member("document", document);
+            builder.member("document", sent);
             if (sentName != null) {
                 builder.member("operationName", sentName);
+            }
+            if (operation.getName() != null) {
+                builder.member("name", operation.getName());
             }
             builder.member("type", operation.getOperation().name().toLowerCase(Locale.ROOT));
             builder.member("variables", result.variables().toArray(String[]::new));
@@ -260,6 +270,28 @@ public final class GraphQLClientVisitor implements TypeElementVisitor<Object, Ob
             }
             builder.member("headerParameters", result.headerParameters().toArray(String[]::new));
         });
+    }
+
+    /**
+     * Adds {@code __typename} to the text of a document, which must stay valid: a subscription
+     * cannot select it on its root, for one.
+     *
+     * @return the text to send, or null if it cannot be sent
+     */
+    private static @Nullable String withTypenames(MethodElement method, String document, List<SourceLocation> selectionSets,
+                                                  GraphQLSchema schema, VisitorContext context) {
+        String text = TypenameInjector.inject(document, selectionSets);
+        List<ValidationError> errors = text == null ? List.of()
+            : ParseAndValidate.validate(schema, ClientDocuments.parse(text), Locale.ENGLISH);
+        if (text == null || !errors.isEmpty()) {
+            context.fail(documentOf(method) + " needs __typename, which cannot be added to it"
+                + (errors.isEmpty() ? "" : ": " + errors.stream().map(GraphQLClientVisitor::message).collect(Collectors.joining("; ")))
+                + ". Read the value into a type that does not need it, or select it in the document", method);
+            return null;
+        }
+        // a server that accepts only known documents needs this text
+        context.info(GraphQLClientVisitor.describe(method) + " sends its document with __typename added:\n" + text, method);
+        return text;
     }
 
     /**

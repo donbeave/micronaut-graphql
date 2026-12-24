@@ -25,19 +25,11 @@ import org.gradle.api.tasks.CacheableTask;
 import org.gradle.api.tasks.IgnoreEmptyDirectories;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFiles;
+import org.gradle.api.tasks.Optional;
 import org.gradle.api.tasks.OutputDirectory;
 import org.gradle.api.tasks.PathSensitive;
 import org.gradle.api.tasks.PathSensitivity;
 import org.gradle.api.tasks.TaskAction;
-
-import java.io.File;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Arrays;
-import java.util.function.Function;
-import java.util.stream.Stream;
 
 /**
  * Generates Java sources for the client operations into an owned output directory: a record per operation
@@ -98,6 +90,65 @@ public abstract class GraphQLGenerateClientTask extends AbstractGraphQLTask {
     public abstract Property<String> getStyle();
 
     /**
+     * @return whether nullable variables and input fields are generated as {@code InputValue}
+     */
+    @Input
+    public abstract Property<Boolean> getInputValues();
+
+    /**
+     * @return the name of the client interface, or none
+     */
+    @Input
+    @Optional
+    public abstract Property<String> getInterfaceName();
+
+    /**
+     * @return the URL or the id of the service of the interface
+     */
+    @Input
+    @Optional
+    public abstract Property<String> getClientId();
+
+    /**
+     * @return the schema file that the annotation processor checks the interface against, or empty
+     */
+    @Input
+    public abstract Property<String> getInterfaceSchema();
+
+    /**
+     * @return how queries and mutations of the interface give their result
+     */
+    @Input
+    public abstract Property<String> getInterfaceResults();
+
+    /**
+     * @return the path of the endpoint of the interface, or none for the default
+     */
+    @Input
+    @Optional
+    public abstract Property<String> getInterfacePath();
+
+    /**
+     * @return the path of the WebSocket endpoint of the interface, or none for the default
+     */
+    @Input
+    @Optional
+    public abstract Property<String> getInterfaceWebSocketPath();
+
+    /**
+     * @return whether the methods of the interface give a {@code GraphQLResponse}
+     */
+    @Input
+    public abstract Property<Boolean> getInterfaceResponses();
+
+    /**
+     * @return how the interface runs subscriptions, or none for the default
+     */
+    @Input
+    @Optional
+    public abstract Property<String> getInterfaceSubscriptionTransport();
+
+    /**
      * @return the directory of the generated sources
      */
     @OutputDirectory
@@ -112,18 +163,8 @@ public abstract class GraphQLGenerateClientTask extends AbstractGraphQLTask {
      */
     @Input
     public String getOutputDirectoryOverlap() {
-        File output = getOutputDirectory().get().getAsFile();
-        File base = getBaseDirectory().get().getAsFile();
-        if (contains(output, base)) {
-            return overlap(output, "be or contain the project directory", base);
-        }
-        return Stream.of(
-                overlaps(output, sourceDirectories(new File(base, "src")), "overlap the source directory"),
-                overlaps(output, getSchemaFiles().getFiles().stream(), "overlap schema input"),
-                overlaps(output, getOperationFiles().getFiles().stream(), "overlap operation input"))
-            .flatMap(Function.identity())
-            .findFirst()
-            .orElse("");
+        return OutputDirectories.overlap("client", getOutputDirectory().get().getAsFile(), getBaseDirectory().get().getAsFile(),
+            getSchemaFiles().getFiles().stream(), getOperationFiles().getFiles().stream());
     }
 
     /**
@@ -145,62 +186,16 @@ public abstract class GraphQLGenerateClientTask extends AbstractGraphQLTask {
             parameters.getNullability().set(getNullability());
             parameters.getFailOnUnmappedScalars().set(getFailOnUnmappedScalars());
             parameters.getStyle().set(getStyle());
+            parameters.getInputValues().set(getInputValues());
+            parameters.getInterfaceName().set(getInterfaceName());
+            parameters.getClientId().set(getClientId());
+            parameters.getInterfaceSchema().set(getInterfaceSchema());
+            parameters.getInterfaceResults().set(getInterfaceResults());
+            parameters.getInterfacePath().set(getInterfacePath());
+            parameters.getInterfaceWebSocketPath().set(getInterfaceWebSocketPath());
+            parameters.getInterfaceResponses().set(getInterfaceResponses());
+            parameters.getInterfaceSubscriptionTransport().set(getInterfaceSubscriptionTransport());
             parameters.getBaseDirectory().set(getBaseDirectory());
         });
-    }
-
-    private static Stream<String> overlaps(File output, Stream<File> files, String what) {
-        return files
-            .filter(file -> contains(output, file) || contains(file, output))
-            .map(file -> overlap(output, what, file));
-    }
-
-    private static String overlap(File output, String what, File file) {
-        return "GraphQL client outputDirectory (" + output + ") must not " + what + " (" + file + ")";
-    }
-
-    /**
-     * @return the directory, and those of the source sets and their languages in it, such as
-     * {@code src/main/java}, as each may be a symbolic link to a directory elsewhere; links deeper in it
-     * are not looked for, which would take a walk over all the sources in each build
-     */
-    private static Stream<File> sourceDirectories(File src) {
-        return Stream.concat(Stream.of(src), directories(src).flatMap(set -> Stream.concat(Stream.of(set), directories(set))));
-    }
-
-    private static Stream<File> directories(File parent) {
-        File[] directories = parent.listFiles(File::isDirectory);
-        return directories == null ? Stream.empty() : Arrays.stream(directories);
-    }
-
-    /**
-     * @return whether the directory is or contains the file, by the paths given or by those that they lead to
-     * through symbolic links
-     */
-    private static boolean contains(File directory, File file) {
-        return path(file).startsWith(path(directory)) || realPath(file).startsWith(realPath(directory));
-    }
-
-    private static Path path(File file) {
-        return file.toPath().toAbsolutePath().normalize();
-    }
-
-    /**
-     * @return the path without symbolic links; what does not exist yet is taken as it is
-     */
-    private static Path realPath(File file) {
-        Path path = path(file);
-        Path existing = path;
-        while (existing != null && !Files.exists(existing)) {
-            existing = existing.getParent();
-        }
-        if (existing == null) {
-            return path;
-        }
-        try {
-            return existing.toRealPath().resolve(existing.relativize(path));
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
     }
 }

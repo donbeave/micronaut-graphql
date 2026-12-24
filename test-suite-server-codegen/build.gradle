@@ -1,0 +1,90 @@
+plugins {
+    id("io.micronaut.build.internal.graphql.test-suite-serialization")
+}
+
+description = "Resolvers that implement the interfaces generated from the schema"
+
+application {
+    mainClass = "example.shop.Application"
+}
+
+configurations {
+    serverGenerator
+}
+
+dependencies {
+    serverGenerator(projects.micronautGraphqlGenerator)
+    annotationProcessor(projects.micronautGraphqlProcessor)
+    implementation(mnReactor.micronaut.reactor)
+
+    // the generated client of the same schema, which the tests call the server with
+    testAnnotationProcessor(projects.micronautGraphqlProcessor)
+    testAnnotationProcessor(mnSerde.micronaut.serde.processor)
+    testImplementation(projects.micronautGraphqlClient)
+    testImplementation(mnSerde.micronaut.serde.jackson)
+}
+
+// this build cannot apply the Gradle plugin that it builds, so it runs the generator
+def schema = layout.projectDirectory.dir("src/main/resources/graphql")
+def generated = layout.buildDirectory.dir("generated/sources/graphql-server")
+def generateServer = tasks.register("generateGraphQLServer", JavaExec) {
+    classpath = configurations.serverGenerator
+    mainClass = "io.micronaut.graphql.generator.GeneratorMain"
+    inputs.dir(schema).withPropertyName("schema").withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(generated).withPropertyName("generated")
+    args("generate-server",
+        "--schema", schema.asFile.absolutePath,
+        "--output-dir", generated.get().asFile.absolutePath,
+        "--package", "example.shop.gql",
+        "--resolver-field", "Book.author", "--resolver-field", "Author.books",
+        "--input-value-field", "BookPatch.*",
+        "--async", "Query.count", "--async", "Author.books",
+        "--partial-errors", "Query.search", "--partial-errors", "Author.books",
+        "--batched", "Book.author", "--batched", "Author.books",
+        "--environment", "Book.reviews",
+        "--hand-written", "Query.default",
+        "--scalar", "Url=java.net.URI")
+}
+
+sourceSets.main.java.srcDir(files(generated).builtBy(generateServer))
+
+def operations = layout.projectDirectory.dir("src/test/graphql")
+def generatedClient = layout.buildDirectory.dir("generated/sources/graphql-client")
+def generateClient = tasks.register("generateGraphQLClient", JavaExec) {
+    classpath = configurations.serverGenerator
+    mainClass = "io.micronaut.graphql.generator.GeneratorMain"
+    inputs.dir(schema).withPropertyName("schema").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(operations).withPropertyName("operations").withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(generatedClient).withPropertyName("generated")
+    args("generate-client",
+        "--schema", schema.asFile.absolutePath,
+        "--operations", operations.asFile.absolutePath,
+        "--output-dir", generatedClient.get().asFile.absolutePath,
+        "--package", "example.shop.client",
+        "--serdeable", "--input-values",
+        "--interface-name", "ShopClient", "--client-id", "/",
+        "--scalar", "Url=java.net.URI")
+}
+
+sourceSets.test.java.srcDir(files(generatedClient).builtBy(generateClient))
+// apart from src/test/java, which the Kotlin suite shares: KSP reads whole directories, and has no client there
+sourceSets.test.java.srcDir("src/clientTest/java")
+
+def mainClasspath = files(sourceSets.main.compileClasspath)
+def processorPath = files(configurations.annotationProcessor)
+tasks.named("test") {
+    // compiles the module again without a resolver
+    inputs.files(sourceSets.main.java).withPropertyName("mainSources").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(mainClasspath).withPropertyName("mainClasspath").withNormalizer(ClasspathNormalizer)
+    inputs.files(processorPath).withPropertyName("processorPath").withNormalizer(ClasspathNormalizer)
+    systemProperty("generated.sources", generated.get().asFile.absolutePath)
+    doFirst {
+        systemProperty("main.classpath", mainClasspath.asPath)
+        systemProperty("processor.path", processorPath.asPath)
+    }
+}
+
+tasks.named("compileJava") {
+    // the processor reads the SDL, which Gradle does not know otherwise
+    inputs.files(schema.asFileTree).withPropertyName("graphqlSchema").withPathSensitivity(PathSensitivity.RELATIVE)
+}

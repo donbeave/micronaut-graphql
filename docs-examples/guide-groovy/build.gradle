@@ -14,6 +14,9 @@ micronaut {
 dependencies {
     testCompileOnly(projects.micronautGraphqlProcessor)
     testCompileOnly(mnSerde.micronaut.serde.processor)
+    // The platform brings an older compiler support than the micronaut-core of the library, which does not give a
+    // method the annotations of the parameters of the method it overrides.
+    testCompileOnly(mn.micronaut.inject.groovy)
 
     implementation(mn.groovy)
     implementation(mnSerde.micronaut.serde.jackson)

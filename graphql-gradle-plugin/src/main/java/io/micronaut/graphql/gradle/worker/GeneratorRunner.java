@@ -22,10 +22,13 @@ import io.micronaut.graphql.generator.SchemaLoader;
 import io.micronaut.graphql.generator.SourceFiles;
 import io.micronaut.graphql.generator.client.ClientGenerator;
 import io.micronaut.graphql.generator.client.ClientGeneratorConfig;
-import io.micronaut.graphql.generator.client.NullabilityMode;
 import io.micronaut.graphql.generator.diff.SchemaBaseline;
 import io.micronaut.graphql.generator.diff.SchemaDiffReport;
 import io.micronaut.graphql.generator.diff.SchemaDiffer;
+import io.micronaut.graphql.generator.model.NullabilityMode;
+import io.micronaut.graphql.generator.server.ServerGenerator;
+import io.micronaut.graphql.generator.server.ServerGeneratorConfig;
+import io.micronaut.graphql.generator.server.ServerGeneratorConfig.ResolverOption;
 import org.gradle.api.GradleException;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.logging.Logger;
@@ -37,6 +40,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Runs the generator for the work actions, in the worker class loader.
@@ -60,6 +64,7 @@ final class GeneratorRunner {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+        result.warnings().forEach(warning -> LOG.warn("warning: {}", warning.format()));
         if (!result.isValid()) {
             StringBuilder message = new StringBuilder("GraphQL validation failed with ")
                 .append(result.problems().size()).append(" problem(s):");
@@ -140,7 +145,13 @@ final class GeneratorRunner {
                 baseDirectory(parameters),
                 NullabilityMode.parse(parameters.getNullability().get()),
                 parameters.getFailOnUnmappedScalars().get(),
-                parameters.getStyle().get()
+                parameters.getStyle().get(),
+                parameters.getInputValues().get(),
+                ClientGeneratorConfig.ClientInterface.of(parameters.getInterfaceName().getOrNull(),
+                    parameters.getClientId().getOrNull(), parameters.getInterfaceSchema().get(),
+                    parameters.getInterfaceResults().get(), parameters.getInterfacePath().getOrNull(),
+                    parameters.getInterfaceWebSocketPath().getOrNull(), parameters.getInterfaceResponses().get(),
+                    parameters.getInterfaceSubscriptionTransport().getOrNull())
             ));
         } catch (GraphQLSourceException e) {
             throw new GradleException(e.getMessage());
@@ -149,6 +160,46 @@ final class GeneratorRunner {
         ClientGenerator.clean(outputDirectory, result.files());
         result.warnings().forEach(warning -> LOG.warn("warning: {}", warning));
         LOG.info("Generated {} GraphQL client source file(s)", result.files().size());
+    }
+
+    static void generateServer(GraphQLWorkParameters parameters) {
+        Path outputDirectory = parameters.getOutputDirectory().get().getAsFile().toPath();
+        List<Path> schema = paths(parameters.getSchemaFiles());
+        // as for the client: a configured schema that does not exist is not an empty collection, and fails
+        if (schema.isEmpty()) {
+            List<Path> deleted = ServerGenerator.clean(outputDirectory, List.of());
+            LOG.warn("No GraphQL schema files, no server types are generated");
+            LOG.info("Deleted {} previously generated source file(s)", deleted.size());
+            return;
+        }
+        ServerGenerator.Result result;
+        try {
+            result = ServerGenerator.generate(new ServerGeneratorConfig(
+                schema,
+                outputDirectory,
+                parameters.getPackageName().get(),
+                parameters.getScalars().get(),
+                parameters.getTypeMappings().get(),
+                parameters.getTypeSuffix().get(),
+                parameters.getResolverFields().get(),
+                parameters.getResolverDirectives().get(),
+                parameters.getInputValueFields().get(),
+                ServerGeneratorConfig.parseResolverOptions(Map.of(
+                    ResolverOption.ASYNC, parameters.getAsync().get(),
+                    ResolverOption.PARTIAL_ERRORS, parameters.getPartialErrors().get(),
+                    ResolverOption.BATCHED, parameters.getBatched().get(),
+                    ResolverOption.ENVIRONMENT, parameters.getEnvironment().get(),
+                    ResolverOption.HAND_WRITTEN, parameters.getHandWritten().get())),
+                parameters.getStyle().get(),
+                baseDirectory(parameters)
+            ));
+        } catch (GraphQLSourceException | IllegalArgumentException e) {
+            throw new GradleException(e.getMessage());
+        }
+        // the output directory is the task's own: the sources of another package generated before go too
+        ServerGenerator.clean(outputDirectory, result.files());
+        result.warnings().forEach(warning -> LOG.warn("warning: {}", warning));
+        LOG.info("Generated {} GraphQL server source file(s)", result.files().size());
     }
 
     private static List<Path> paths(FileCollection files) {

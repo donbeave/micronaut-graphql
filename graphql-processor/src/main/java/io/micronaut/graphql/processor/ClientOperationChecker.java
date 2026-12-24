@@ -20,6 +20,7 @@ import graphql.language.FragmentDefinition;
 import graphql.language.ListType;
 import graphql.language.NonNullType;
 import graphql.language.OperationDefinition;
+import graphql.language.SourceLocation;
 import graphql.language.Type;
 import graphql.language.TypeName;
 import graphql.language.VariableDefinition;
@@ -61,7 +62,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * Checks a method of a GraphQL client against its operation: its parameters against the
@@ -85,12 +88,12 @@ final class ClientOperationChecker {
     private static final String JSON_NODE = "io.micronaut.json.tree.JsonNode";
     private static final int MAX_GENERIC_DEPTH = 2;
 
+    final boolean serde;
     private final VisitorContext context;
     private final @Nullable GraphQLSchema schema;
     private final OperationDefinition operation;
     private final MethodElement method;
     private final SerdeImports serdeImports;
-    private final boolean serde;
     private final Set<String> checkedInputs = new HashSet<>();
     /**
      * The list depths of the input types, computed once for all the input objects that the operation's
@@ -130,7 +133,8 @@ final class ClientOperationChecker {
         if (failed || path == null) {
             return null;
         }
-        return new Result(variables.names(), variables.defaulted(), variables.headerParameters(), path, selectionChecker.isElements());
+        return new Result(variables.names(), variables.defaulted(), variables.headerParameters(), path, selectionChecker.isElements(),
+            selectionChecker.typenames());
     }
 
     private Variables checkVariables() {
@@ -540,6 +544,34 @@ final class ClientOperationChecker {
         return String.join(", ", names);
     }
 
+    Optional<ClassElement> classElement(String name) {
+        return context.getClassElement(name).or(() -> context.getClassElement(name.replace('$', '.')));
+    }
+
+    /**
+     * @return whether a type that is not concrete says itself how its values are read
+     */
+    static boolean hasOwnDeserialization(ClassElement type) {
+        return type.hasAnnotation("com.fasterxml.jackson.databind.annotation.JsonDeserialize")
+            || type.hasAnnotation("tools.jackson.databind.annotation.JsonDeserialize")
+            || type.stringValue(DESERIALIZABLE, "as").isPresent()
+            || type.stringValue(DESERIALIZABLE, "using").isPresent()
+            || !type.getEnclosedElements(ElementQuery.ALL_METHODS.onlyStatic()
+                .annotated(a -> a.hasAnnotation("com.fasterxml.jackson.annotation.JsonCreator"))).isEmpty();
+    }
+
+    /**
+     * @return whether a deserializer that the type names reads its values, so that its
+     * {@code @JsonTypeInfo} does not say what a response needs. Micronaut Serialization also reads
+     * the class of {@code as} without one.
+     */
+    boolean replacesTypeInfo(ClassElement type) {
+        return Stream.of(DESERIALIZABLE, "com.fasterxml.jackson.databind.annotation.JsonDeserialize",
+                "tools.jackson.databind.annotation.JsonDeserialize")
+            .anyMatch(annotation -> type.stringValue(annotation, "using").isPresent()
+                || serde && type.stringValue(annotation, "as").isPresent());
+    }
+
     boolean isSerializable(ClassElement type) {
         return !serde || type.hasStereotype(SERDEABLE) || type.hasStereotype(SERIALIZABLE);
     }
@@ -797,8 +829,10 @@ final class ClientOperationChecker {
      * @param headerParameters header names bound from parameters, or empty strings
      * @param path             the response keys of the value the method returns
      * @param elements         whether the method returns a publisher of list elements
+     * @param typenames        where each selection set begins that needs {@code __typename} added
      */
-    record Result(List<String> variables, List<String> defaulted, List<String> headerParameters, List<String> path, boolean elements) {
+    record Result(List<String> variables, List<String> defaulted, List<String> headerParameters, List<String> path, boolean elements,
+                  List<SourceLocation> typenames) {
     }
 
     /**

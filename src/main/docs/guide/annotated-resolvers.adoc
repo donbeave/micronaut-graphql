@@ -1,4 +1,4 @@
-Instead of writing data fetchers and runtime wiring by hand, you can resolve the fields of an SDL schema with the methods of annotated beans, or derive the schema directly from your code as described in <<code-first, Code-first Schemas>>. The `micronaut-graphql-processor` annotation processor validates and binds methods at compile time, failing the build on mismatches and invoking resolvers at runtime without reflection.
+Instead of writing data fetchers and runtime wiring by hand, you can resolve the fields of an SDL schema with the methods of annotated beans, or derive the schema directly from your code as described in <<code-first, Code-first Schemas>>. The `micronaut-graphql-processor` annotation processor validates and binds methods at compile time, failing the build on mismatches and invoking resolvers at runtime without reflection. Instead of writing the types and method signatures by hand, you can have the Gradle or Maven plugin <<build-plugins-server, generate them and the resolver interfaces from the schema>>.
 
 Add the annotation processor:
 
@@ -283,6 +283,42 @@ With https://micronaut-projects.github.io/micronaut-validation/latest/guide/[Mic
 ----
 
 Synchronous resolver methods run on the `blocking` executor by default so event-loop threads are never blocked. Methods returning `CompletionStage` or reactive publishers, or annotated with `@NonBlocking`, run on the calling thread; methods annotated with `@ExecuteOn` run on the named executor. Whichever thread a method runs on, such as the one that completed the value of the parent field, it runs within the Micronaut propagated context the operation started in, so that `ServerRequestContext.currentRequest()` and the security context give the request that sent the operation. The publisher that a `@Subscription` method returns is subscribed to, asked for events and cancelled in that context too. When the value of a field is cancelled, a method running on an executor is interrupted, or does not run if it has not started, the coroutine of a `suspend` function is cancelled, and the subscription to a reactive result is cancelled.
+
+[[resolver-contracts]]
+== Resolver contracts
+
+The annotations of a resolver method can be declared on an interface or an abstract class, which the `@GraphQLApi` class implements, as those of a controller can be with `@Get` and `@Body`. Here the interface declares what the resolvers are:
+
+snippet::io.micronaut.graphql.docs.ShelfContract[project-base="docs-examples/guide", tags="clazz"]
+
+The bean implements it without repeating them, except in Python, where it repeats `@Query` and `@Field`:
+
+snippet::io.micronaut.graphql.docs.ShelfApi[project-base="docs-examples/guide", tags="clazz"]
+<1> A query named `shelf`, with an argument named `first`, as the interface declares it.
+
+The interface needs no `@GraphQLApi`. An implementation is a resolver as long as its bean is a `@GraphQLApi` class: a class without the annotation binds nothing. An interface or an abstract class that has `@GraphQLApi` itself binds nothing of its own either, only through the classes that implement or extend it.
+
+A method takes these annotations from the method that it overrides or implements:
+
+* `@Query`, `@Mutation`, `@Subscription`, `@GraphQLQuery`, `@Field` and `@Batched`;
+* `@Argument`, `@Source` and `@ContextValue` of its parameters;
+* `@GraphQLError`;
+* `@GraphQLId` and `@GraphQLFormatLocale` of the method or of a parameter;
+* Micronaut's `@NonBlocking`, and the Bean Validation constraints of the parameters;
+* `@Secured`. The Jakarta access annotations, such as `@RolesAllowed`, are not inherited, see <<security, Security and Introspection>>.
+
+Two languages differ:
+
+* Groovy takes them only for a method with `@Override`, and takes those of the parameters only if `micronaut-inject-groovy` is of the same Micronaut version as `micronaut-core-processor`, which an older platform BOM can prevent;
+* Python takes those of the parameters, but not those of the method itself, such as `@Query`, `@Field`, `@Batched` and `@GraphQLError`, so repeat these on the method of the class. A missing `@GraphQLError` is not reported.
+
+In no language does a method take, among others, these, so put them on the method of the class:
+
+* `@ExecuteOn`: without it, the method runs where <<annotated-resolvers, any resolver method>> runs by default;
+* `@GraphQLName`, `@GraphQLDescription`, `@GraphQLDeprecated`, `@GraphQLDirective` and `@GraphQLScalar`;
+* `@GraphQLId` inside a type, as in `List<@GraphQLId String>`.
+
+Because the annotations are inherited, in Java, Kotlin and Groovy an override that has none can be a resolver too. A `@GraphQLApi` class that extends another `@GraphQLApi` class and overrides one of its resolver methods therefore makes two resolvers of one field, which fails the build: make the superclass abstract.
 
 == Configuration
 

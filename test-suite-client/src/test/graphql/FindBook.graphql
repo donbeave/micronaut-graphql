@@ -1,0 +1,11 @@
+query FindBook($id: ID!) {
+    book(id: $id) {
+        ...BookParts
+    }
+}
+
+mutation AddBook($input: BookInput!) {
+    addBook(input: $input) {
+        ...BookParts
+    }
+}

@@ -1,5 +1,7 @@
 The `micronaut-graphql-client` module provides a declarative GraphQL client backed by interfaces annotated with api:graphql.client.annotation.GraphQLClient[]. Each method declares a GraphQL operation. The annotation processor validates every document against your service schema at build time, verifies variable bindings against method parameters, and checks that your return types match the selected fields — failing the build on any mismatch.
 
+The <<build-plugins-client-interface, build plugins>> can generate such an interface, with its records, from `.graphql` files.
+
 At runtime, the client sends the precompiled document and reads responses with Micronaut Serialization without parsing or reflection, making it fully compatible with GraalVM native images.
 
 NOTE: In a GraalVM native image, Jackson Databind reads the components of a record by reflection. When the client uses it rather than Micronaut Serialization, annotate the records of your variables and results with `@ReflectiveAccess`.
@@ -12,7 +14,7 @@ dependency:micronaut-graphql-client[groupId="io.micronaut.graphql"]
 
 dependency:micronaut-graphql-processor[groupId="io.micronaut.graphql", scope="annotationProcessor"]
 
-Because `micronaut-graphql-client` depends only on the HTTP client API, your application also needs a Micronaut HTTP client implementation (such as Netty) and a `JsonMapper` (such as Micronaut Serialization):
+`micronaut-graphql-client` depends only on the HTTP client API, so your application also needs a Micronaut HTTP client implementation (such as Netty) and a `JsonMapper` (such as Micronaut Serialization):
 
 dependency:micronaut-http-client[groupId="io.micronaut"]
 
@@ -83,6 +85,43 @@ Use `compileGroovy` for Groovy sources or `kaptKotlin` for Kotlin kapt.
 
 Java, kapt and KSP read the option only from the compiler's processor options, so a system property of the build, which another compilation in the same JVM may have set, does not change the directory. The Groovy compiler has no processor options: pass `-Dmicronaut.graphql.client.dir=...` in the JVM arguments of its compiler daemon (`groovyOptions.forkOptions.jvmArgs`).
 
+=== Interfaces and unions
+
+A result whose type in the schema is an interface or a union is read into a Java interface or abstract class, whose `@JsonTypeInfo` names the property that tells the client which subtype to create. When that property is `__typename`, the processor adds it where the operation lacks it:
+
+[source,java]
+----
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "__typename")
+@JsonSubTypes({
+    @JsonSubTypes.Type(value = Book.class, name = "Book"),
+    @JsonSubTypes.Type(value = Film.class, name = "Film")
+})
+@Serdeable
+public sealed interface Item permits Book, Film {
+}
+
+@GraphQLOperation("""
+    { items { ... on Book { title } ... on Film { minutes } } }
+    """)
+List<Item> items();
+----
+
+The client sends this as `{ items { __typename ... on Book { title } ... on Film { minutes } } }`. The field is added only with a schema, and only where `@JsonTypeInfo` has no `defaultImpl` and a value could not be read without it. It is inserted into the text of the document, so comments and layout stay, and a document that needs nothing is sent as written. It is added inside the fragments of the document too, in the copy that this method sends. A `__typename` that the operation selects under `@skip`, `@include` or `@defer` is left as it is, and a subscription cannot select it on its root: the build fails in both cases. It is not added when `@JsonTypeInfo` reads class names.
+
+Adding the field changes the hash of the document, which Automatic Persisted Queries take from the text that is sent. The compiler reports each changed document in a note with the method and the text sent. For <<persisted-documents, trusted documents>>, the manifest needs that text, not the text of your file, so write `__typename` yourself to keep the two the same.
+
+With a schema, the processor checks that:
+
+* the property is selected, without `@skip` or `@include`, for every object type that the field can give and that has a subtype, or for every one that the field can give when none has. It is an error where `__typename` cannot be added, or another property names the subtype, and a warning when `@JsonTypeInfo` has a `defaultImpl`, which such a value is then read as;
+* no other field takes the alias `__typename` when that is the property;
+* each object type that the field can give has a subtype, named by `@JsonSubTypes`, `@JsonTypeName` or its class name without the package, which for a nested class is `Outer$Book` (`Book` with `SIMPLE_NAME`), unless there is a `defaultImpl`. A missing one is a warning, as only a response with that type fails;
+* the properties of each subtype match the fields that the operation selects on its object type, those of fragments on other types left out. A nullable property that is not selected is a warning, a non-null one an error;
+* each subtype name is an object type of the schema, else it is a warning.
+
+The names and properties of subtypes are checked only when the property is `__typename`, as the values of another field are not known at build time. A `@JsonTypeInfo` that deduces the subtype is not checked, nor is a type whose deserializer is named by `using`, or with Micronaut Serialization by `as`. An interface or abstract class without `@JsonTypeInfo` and without a deserializer or `@JsonCreator` of its own is a warning.
+
+The subtypes are those that the JSON mapper finds. Micronaut Serialization finds the classes that a sealed type permits and every `@Serdeable` implementation of another interface or abstract class, so no subtype is reported missing for one that is not sealed. Jackson Databind looks for permitted classes only where there is no `@JsonSubTypes`, and finds no other class that is not listed. In a native image, list the subtypes of a sealed type with `@JsonSubTypes` too when you use Jackson Databind, which does not find the permitted classes there without reflection metadata.
+
 == Documents and variables
 
 Operations can be stored in `.graphql` or `.gql` files (such as `src/main/resources/graphql-client/bookById.graphql`) instead of inline strings:
@@ -128,13 +167,32 @@ Two kinds of input fields need such an inclusion:
 * An input type marked `@oneOf` takes exactly one field, and rejects the others even when they are `null`. Annotate its class with `@JsonInclude(NON_NULL)`, or with `@JsonInclude(NON_ABSENT)` when it has `Optional` properties, or declare its properties as `InputValue`. With Micronaut Serialization, a class that would write a `null` or several fields for a `@oneOf` input fails compilation.
 * A nullable input field with a default value, such as `limit: Int = 10`, gets the default only when it is left out: an explicit `null` replaces the default. Annotate the property with `@JsonInclude(NON_NULL)` to get the default for a `null`, or declare it as an `InputValue` and omit it.
 
-The records of the <<build-plugins, build plugins>> declare both when they are generated with `serdeable` enabled.
+The records of the <<build-plugins, build plugins>> declare both when they are generated with `serdeable` enabled. With their `inputValues` option, every nullable input field and variable of these records is an `InputValue`.
 
 == Request customization and HTTP GET
 
 Static and dynamic HTTP headers are supported through standard `@Header` annotations on the client interface, operation methods, or method parameters (`@Header("X-Tenant") String tenant`), as well as api:graphql.client.GraphQLClientHeaderProvider[] beans applied to both HTTP requests and WebSocket handshakes. Parameter-level `@Header` arguments are automatically excluded from GraphQL variable binding.
 
 Query operations can also be sent over HTTP `GET` — useful for CDN or HTTP caching — either globally via `graphql.client.use-get-for-queries: true` or per operation with `@GraphQLOperation(value = "...", useGet = true)`. Mutations and subscriptions always use `POST` or streaming transports; setting `useGet = true` on a mutation or subscription fails compilation.
+
+== HTTP client filters and configuration
+
+api:graphql.client.annotation.GraphQLClient[] is built on the `@Client` annotation of the Micronaut HTTP client. A https://docs.micronaut.io/latest/guide/#clientFilter[client filter] can therefore be bound to one client with an annotation:
+
+snippet::io.micronaut.graphql.docs.Branch,io.micronaut.graphql.docs.BranchFilter[project-base="docs-examples/client", tags="clazz"]
+<1> `@FilterMatcher` makes `@Branch` a binding annotation, which the filter declares.
+
+The `configuration` member names a bean that configures the HTTP client of the interface, instead of the settings of `micronaut.http.services.<id>`. The URL of the service still comes from `micronaut.http.services.<id>`:
+
+snippet::io.micronaut.graphql.docs.BranchClientConfiguration,io.micronaut.graphql.docs.BranchLibraryClient[project-base="docs-examples/client", tags="clazz"]
+<1> Applies the filter to this client, and to no other. On a method, it applies to that operation alone.
+<2> The configuration of the HTTP client.
+
+A filter can tell the operations apart: the client sets the type of each, `query`, `mutation` or `subscription`, and the name that its document gives it, on the request as attributes, under the names in api:graphql.client.GraphQLClientAttributes[]. An anonymous operation has no name.
+
+snippet::io.micronaut.graphql.docs.OperationFilter[project-base="docs-examples/client", tags="clazz"]
+
+Filters apply to queries, mutations and subscriptions over Server-Sent Events. They do not apply to the handshake of a WebSocket, so a subscription over `graphql-transport-ws`, the default, gets none of them, bound or not. To add a header to the handshake, use `@Header` or a api:graphql.client.GraphQLClientHeaderProvider[] bean.
 
 == Automatic Persisted Queries
 
@@ -159,7 +217,7 @@ snippet::io.micronaut.graphql.docs.LibraryClient[project-base="docs-examples/cli
 
 Queries containing `@defer`, or `@stream` for a service whose schema declares it, can return `Flux<T>` or `Flux<GraphQLResponse<T>>`. The client negotiates `multipart/mixed` or `text/event-stream`, merges incoming incremental patches by response path, and emits progressively enriched snapshots. Make fields selected solely inside `@defer` fragments nullable on the DTOs of snapshots, which lack the fields until their patch arrives, and on those of a `GraphQLResponse`, which has the error of a fragment that failed in place of its fields. A response that ends before its last payload, the one with a `hasNext` of `false`, fails the operation, as patches are missing, even if it ends with its closing boundary or its `complete` event.
 
-Each deferred fragment has to arrive within the `read-timeout` of the HTTP client, 10 seconds by default, counted from the last data received. After that the operation fails with a `ReadTimeoutException`: a `Flux` of snapshots has emitted those that arrived before, and a method that returns a single value gives only the error. For slower fragments, raise `micronaut.http.services.<id>.read-timeout` for a client declared with a service ID, or `micronaut.http.client.read-timeout` for every client. `graphql.client.sse-idle-timeout` applies to subscriptions only.
+Each deferred fragment has to arrive within the `read-timeout` of the HTTP client, 10 seconds by default, counted from the last data received. After that the operation fails with a `ReadTimeoutException`: a `Flux` of snapshots has emitted those that arrived before, and a method that returns a single value gives only the error. For slower fragments, raise `micronaut.http.services.<id>.read-timeout` for a client declared with a service ID, or `micronaut.http.client.read-timeout` for every client. A client declared with a `configuration` reads its timeouts from that bean instead. `graphql.client.sse-idle-timeout` applies to subscriptions only.
 
 A method that returns a single value, such as `T`, `CompletionStage<T>`, `Mono<T>` or a Kotlin `suspend` function, gives it once the last patch is merged, with every deferred field, or fails with the errors of the fragments. Its DTOs may thus declare the deferred fields as the schema does, such as an `int` for an `Int!`.
 
@@ -189,9 +247,24 @@ snippet::io.micronaut.graphql.docs.LibraryClient[project-base="docs-examples/cli
 
 snippet::io.micronaut.graphql.docs.LibraryClientTest[project-base="docs-examples/client", tags="subscription"]
 
+In Kotlin, a query or a subscription may also return a `Flow`:
+
+[source,kotlin]
+----
+@GraphQLOperation("{ books { id title pages } }")
+fun booksFlow(): Flow<Book>
+
+@GraphQLOperation("subscription (\$count: Int!) { ticks(count: \$count) }")
+fun ticksFlow(count: Int): Flow<Int>
+----
+
+A `Flow` needs the Kotlin runtime of Micronaut, which converts a `Publisher` to it. Without this dependency, the build passes and the call fails:
+
+dependency:micronaut-kotlin-runtime[groupId="io.micronaut.kotlin"]
+
 By default, subscriptions run over WebSockets using the `graphql-transport-ws` protocol at `webSocketPath` (`/graphql-ws` by default):
 
-* **Multiplexing**: Concurrent subscriptions to the same endpoint share a `graphql-transport-ws` connection, correlated by unique operation IDs, when they open it the same way: with the same headers and the same `connection_init` payload. Subscriptions with other headers or another payload, such as those of another user, get a connection of their own, so that no subscription runs with another caller's credentials. A subscription whose `subscribe` message cannot be written, such as one with a variable that the `JsonMapper` cannot serialize, fails alone; the others on its connection go on. When no active operations remain, the idle connection closes cleanly.
+* **Multiplexing**: Concurrent subscriptions to the same endpoint share a `graphql-transport-ws` connection, correlated by unique operation IDs, when they open it the same way: with the same client `configuration`, the same headers and the same `connection_init` payload. Subscriptions with other headers or another payload, such as those of another user, get a connection of their own, so that no subscription runs with another caller's credentials. A subscription whose `subscribe` message cannot be written, such as one with a variable that the `JsonMapper` cannot serialize, fails alone; the others on its connection go on. When no active operations remain, the idle connection closes cleanly.
 * **Authentication**: Register a api:graphql.client.GraphQLWsConnectionParams[] bean to supply the `connection_init` payload. It is called for each subscription, in its context, and the payload it gives decides the connection that the subscription may share.
 * **Keep-alive & Reconnect**: Configure `graphql.client.web-socket-keep-alive` to send periodic client `ping` frames and `graphql.client.web-socket-reconnect-attempts` / `graphql.client.web-socket-reconnect-delay` to automatically re-establish and re-subscribe after unexpected disconnects. The delay doubles with each attempt, up to 30 seconds (or the configured delay if it is longer), and each attempt waits for a random time between half of its delay and all of it. The attempts are counted until a connection carries a message after its acknowledgement, such as an event, a `ping` of the service, or the `pong` that answers a keep-alive `ping`: a service that accepts each connection only to close it again spends them, and the subscriptions fail. For subscriptions that are often quiet, of a service that sends no pings, enable the keep-alive, so that disconnects that are hours apart do not add up. Each reconnection resolves the headers (of `@Header` and the api:graphql.client.GraphQLClientHeaderProvider[] beans) and the `connection_init` payload again, so a refreshed token is sent rather than the one the connection was first opened with; subscriptions that resolve different headers or payloads then reconnect on connections of their own.
 * **Server-Sent Events**: Set `@GraphQLClient(subscriptionTransport = SSE)` to stream subscriptions over HTTP SSE (`distinct connections` mode) instead of WebSockets. A stream that ends without a `complete` event, such as one that a proxy cut off, fails the subscription. Cancelling a subscription closes its connection at once.

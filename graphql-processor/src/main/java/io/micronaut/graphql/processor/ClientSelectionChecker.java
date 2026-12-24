@@ -53,6 +53,7 @@ import io.micronaut.inject.ast.PropertyElement;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -70,6 +71,7 @@ import java.util.Set;
 final class ClientSelectionChecker {
 
     private static final int MAX_VARIABLES = 10;
+    private static final String TYPENAME = "__typename";
 
     private final ClientOperationChecker parent;
     private final @Nullable GraphQLSchema schema;
@@ -77,6 +79,8 @@ final class ClientSelectionChecker {
     private final MethodElement method;
     private final Map<String, FragmentDefinition> fragments;
     private final Set<String> reportedCycles = new HashSet<>();
+    // the selection sets of the operation that __typename is added to, in the order they are found
+    private final Set<SourceLocation> typenames = new LinkedHashSet<>();
     private boolean elements;
     // whether what the method gives may lack a deferred field: a value given before the last payload
     // does, and a response may have the error of the field in its place
@@ -96,6 +100,13 @@ final class ClientSelectionChecker {
 
     boolean isElements() {
         return elements;
+    }
+
+    /**
+     * @return where each selection set begins that needs {@code __typename} added to it
+     */
+    List<SourceLocation> typenames() {
+        return List.copyOf(typenames);
     }
 
     void checkFragmentCycles() {
@@ -364,20 +375,211 @@ final class ClientSelectionChecker {
             return;
         }
         if (type.isInterface() || type.isAbstract()) {
-            // a polymorphic type, whose subtypes Micronaut Serialization picks
+            checkPolymorphic(schemaType, selections, type, what, javaWhat);
             return;
         }
+        requireDeserializable(schemaType, type, what);
+        checkProperties(schemaType, collect(schemaType, selections), type, what, false);
+    }
+
+    /**
+     * Checks an interface or abstract class, whose subtype the JSON mapper picks.
+     */
+    private void checkPolymorphic(GraphQLCompositeType schemaType, Selections selections, ClassElement type, String what,
+                                  String javaWhat) {
+        String mismatch = what + " is the " + kind(schemaType) + " " + schemaType.getName() + " in the schema, but " + javaWhat
+            + " is " + type.getName();
+        if (parent.replacesTypeInfo(type)) {
+            return;
+        }
+        PolymorphicType polymorphic = PolymorphicType.of(type, parent::classElement, parent.serde).orElse(null);
+        if (polymorphic == null) {
+            if (!PolymorphicType.isAnnotated(type) && !ClientOperationChecker.hasOwnDeserialization(type)) {
+                parent.warn(mismatch + ", an " + (type.isInterface() ? "interface" : "abstract class") + " without a @JsonTypeInfo"
+                    + " that names a property, so the client may not know which class to read");
+            }
+            return;
+        }
+        String property = polymorphic.property();
+        Map<GraphQLObjectType, Map<String, Selection>> selected = selectedByObject(schemaType, selections);
+        List<String> missing = missing(polymorphic, selected);
+        checkTypeNameAlias(polymorphic, selected.values(), mismatch);
+        // only where the value cannot be read otherwise, so that no other document changes.
+        // A class name is not what __typename gives
+        if (!missing.isEmpty() && polymorphic.defaultImpl() == null && polymorphic.byName() && property.equals(TYPENAME)) {
+            Map<GraphQLObjectType, Map<String, Selection>> added = addTypename(schemaType, selections, selected, missing, polymorphic);
+            if (added != null) {
+                selected = added;
+                missing = List.of();
+            }
+        }
+        if (!missing.isEmpty()) {
+            String message = mismatch + ", whose @JsonTypeInfo reads the class of a value from the property " + property
+                + ", which the operation of " + parent.describe() + " does not always select for " + String.join(", ", missing);
+            if (polymorphic.defaultImpl() != null) {
+                parent.warn(message + ", so such a value is read as "
+                    + (polymorphic.defaultImpl().equals(Void.class.getName()) ? "null" : polymorphic.defaultImpl()));
+            } else if (property.equals(TYPENAME) && polymorphic.byName()) {
+                parent.fail(message + ". Select " + TYPENAME + ": it is not added beside a " + TYPENAME + " under a condition");
+            } else if (property.equals(TYPENAME)) {
+                parent.fail(message + ". __typename gives the name of a type, not of a class: use JsonTypeInfo.Id.NAME");
+            } else {
+                parent.fail(message + ". Select " + (property.startsWith("@") ? "__typename, and set it as the property of @JsonTypeInfo"
+                    : property));
+            }
+        }
+        if (polymorphic.byName()) {
+            checkSubtypes(polymorphic, selected, type, what, javaWhat);
+        }
+    }
+
+    private Map<GraphQLObjectType, Map<String, Selection>> selectedByObject(GraphQLCompositeType type, Selections selections) {
+        Map<GraphQLObjectType, Map<String, Selection>> selected = new LinkedHashMap<>();
+        for (GraphQLObjectType object : objectTypes(type)) {
+            selected.put(object, collect(object, selections));
+        }
+        return selected;
+    }
+
+    /**
+     * @return the object types for which the property that names the subtype may be left out
+     */
+    private static List<String> missing(PolymorphicType polymorphic, Map<GraphQLObjectType, Map<String, Selection>> selected) {
+        // a type that has no subtype cannot be read, whatever the operation selects for it
+        List<GraphQLObjectType> modelled = selected.keySet().stream()
+            .filter(object -> polymorphic.subtypes().containsKey(object.getName())).toList();
+        List<String> missing = new ArrayList<>();
+        for (GraphQLObjectType object : modelled.isEmpty() ? selected.keySet() : modelled) {
+            Selection selection = selected.get(object).get(polymorphic.property());
+            if (selection == null || selection.conditional()) {
+                missing.add(object.getName());
+            }
+        }
+        return missing;
+    }
+
+    /**
+     * Adds {@code __typename} to the selection sets of a value, those in fragment definitions of
+     * the document included: only what this method sends changes. A {@code __typename} that the
+     * operation selects under a condition is left as it is.
+     *
+     * @return the fields of each object type with {@code __typename} added, or null if adding it
+     * does not give it to each of the missing types
+     */
+    private @Nullable Map<GraphQLObjectType, Map<String, Selection>> addTypename(
+        GraphQLCompositeType type, Selections selections, Map<GraphQLObjectType, Map<String, Selection>> selected,
+        List<String> missing, PolymorphicType polymorphic) {
+        boolean conditional = selected.entrySet().stream()
+            .anyMatch(entry -> missing.contains(entry.getKey().getName()) && entry.getValue().containsKey(TYPENAME));
+        if (conditional) {
+            return null;
+        }
+        List<SourceLocation> locations = new ArrayList<>();
+        List<Occurrence> occurrences = new ArrayList<>();
+        for (Occurrence occurrence : selections.occurrences()) {
+            SelectionSet selectionSet = occurrence.selectionSet();
+            if (selectionSet.getSelections().stream().noneMatch(ClientSelectionChecker::isTypename)) {
+                locations.add(selectionSet.getSourceLocation());
+                List<graphql.language.Selection> added = new ArrayList<>(selectionSet.getSelections());
+                added.add(new Field(TYPENAME));
+                occurrences.add(new Occurrence(selectionSet.transform(builder -> builder.selections(added)), occurrence.conditions()));
+            } else {
+                occurrences.add(occurrence);
+            }
+        }
+        Map<GraphQLObjectType, Map<String, Selection>> result =
+            selectedByObject(type, new Selections(occurrences, selections.depth()));
+        if (!missing(polymorphic, result).isEmpty()) {
+            return null;
+        }
+        typenames.addAll(locations);
+        return result;
+    }
+
+    private static boolean isTypename(graphql.language.Selection<?> selection) {
+        return selection instanceof Field field && field.getResultKey().equals(TYPENAME) && field.getDirectives().isEmpty();
+    }
+
+    /**
+     * Another field under the alias {@code __typename} does not give the name of the type.
+     */
+    private void checkTypeNameAlias(PolymorphicType polymorphic, Collection<Map<String, Selection>> selected, String mismatch) {
+        if (!polymorphic.property().equals(TYPENAME)) {
+            return;
+        }
+        selected.stream()
+            .map(fields -> fields.get(TYPENAME))
+            .filter(selection -> selection != null && !selection.name().equals(TYPENAME))
+            .findFirst()
+            .ifPresent(selection -> {
+                String message = mismatch + ", whose @JsonTypeInfo reads the class of a value from the property " + TYPENAME
+                    + ", but the operation of " + parent.describe() + " gives that key to the field " + selection.name();
+                if (polymorphic.byName() && polymorphic.defaultImpl() == null) {
+                    parent.fail(message + ". Select __typename without an alias");
+                } else {
+                    parent.warn(message);
+                }
+            });
+    }
+
+    /**
+     * Checks the subtypes of a polymorphic type against the object types that their names are,
+     * which is known only when the property that names them is {@code __typename}.
+     */
+    private void checkSubtypes(PolymorphicType polymorphic, Map<GraphQLObjectType, Map<String, Selection>> selected,
+                               ClassElement type, String what, String javaWhat) {
+        boolean typeNames = selected.values().stream()
+            .map(fields -> fields.get(polymorphic.property()))
+            .anyMatch(selection -> selection != null && selection.name().equals(TYPENAME));
+        if (!typeNames) {
+            return;
+        }
+        selected.forEach((object, fields) -> {
+            ClassElement subtype = polymorphic.subtypes().get(object.getName());
+            if (subtype == null) {
+                if (polymorphic.defaultImpl() == null && !polymorphic.subtypes().isEmpty() && !polymorphic.open()) {
+                    parent.warn(what + " can be the type " + object.getName() + " in the schema, but " + type.getName() + ", which "
+                        + javaWhat + " is, has no subtype of that name, so a response with one cannot be read. Add the subtype, or a"
+                        + " defaultImpl to @JsonTypeInfo");
+                }
+            } else if (fields.containsKey(polymorphic.property())) {
+                requireDeserializable(object, subtype, what);
+                if (!parent.replacesTypeInfo(subtype)) {
+                    checkProperties(object, fields, subtype, what, true);
+                }
+            }
+        });
+        // a hierarchy may serve several fields, so only a name that no object has is likely a mistake
+        polymorphic.subtypes().forEach((name, subtype) -> {
+            if (!(schema.getType(name) instanceof GraphQLObjectType)) {
+                parent.warn(what + " is read into " + type.getName() + " in the schema, but the schema has no object type " + name
+                    + ", which is the name of its subtype " + subtype.getName());
+            }
+        });
+    }
+
+    private void requireDeserializable(GraphQLCompositeType schemaType, ClassElement type, String what) {
         if (!parent.isDeserializable(type)) {
             parent.requireImport(type, what + " has the type " + schemaType.getName() + ", whose values the client reads into "
                 + type.getName() + " with Micronaut Serialization, but it is not annotated with @Serdeable");
         }
-        Map<String, Selection> selected = collect(schemaType, selections);
+    }
+
+    private void checkProperties(GraphQLCompositeType schemaType, Map<String, Selection> selected, ClassElement type, String what,
+                                 boolean subtype) {
         readProperties(type).forEach((name, property) -> {
             Selection selection = selected.get(name);
             if (selection == null) {
-                parent.fail("The property " + property.getName() + " of " + type.getName() + " is not selected: the operation of " + parent.describe()
-                    + " selects no field " + name + " of " + schemaType.getName() + (selected.isEmpty() ? ""
-                    : ", only " + String.join(", ", selected.keySet())) + ". Select it, or remove the property");
+                String message = "The property " + property.getName() + " of " + type.getName() + " is not selected: the operation of "
+                    + parent.describe() + " selects no field " + name + " of " + schemaType.getName() + (selected.isEmpty() ? ""
+                    : ", only " + String.join(", ", selected.keySet())) + ". Select it, or remove the property";
+                // a subtype that lacks a nullable property is read without it
+                ClassElement propertyType = propertyType(property);
+                if (subtype && !propertyType.isPrimitive() && !JavaTypes.isNonNull(property, propertyType)) {
+                    parent.warn(message);
+                } else {
+                    parent.fail(message);
+                }
             } else {
                 checkProperty(selection, describe(schemaType, name, selection), property,
                     "the property " + property.getName() + " of " + type.getSimpleName());
@@ -385,9 +587,33 @@ final class ClientSelectionChecker {
         });
     }
 
-    private void checkProperty(Selection selection, String fieldWhat, Element property, String propertyWhat) {
-        ClassElement propertyType = property instanceof ParameterElement parameter ? parameter.getGenericType()
+    private static ClassElement propertyType(Element property) {
+        return property instanceof ParameterElement parameter ? parameter.getGenericType()
             : ((PropertyElement) property).getGenericType();
+    }
+
+    private static String kind(GraphQLCompositeType type) {
+        return switch (type) {
+            case GraphQLInterfaceType ignored -> "interface";
+            case GraphQLUnionType ignored -> "union";
+            default -> "type";
+        };
+    }
+
+    /**
+     * @return the object types that a value of a type may be
+     */
+    private List<GraphQLObjectType> objectTypes(GraphQLCompositeType type) {
+        return switch (type) {
+            case GraphQLObjectType object -> List.of(object);
+            case GraphQLInterfaceType anInterface -> schema.getImplementations(anInterface);
+            case GraphQLUnionType union -> union.getTypes().stream().map(GraphQLObjectType.class::cast).toList();
+            default -> List.of();
+        };
+    }
+
+    private void checkProperty(Selection selection, String fieldWhat, Element property, String propertyWhat) {
+        ClassElement propertyType = propertyType(property);
         boolean nonNull = JavaTypes.isNonNull(property, propertyType);
         GraphQLOutputType fieldType = selection.type();
         if (selection.conditional() && fieldType instanceof GraphQLNonNull nonNullType) {
@@ -438,9 +664,20 @@ final class ClientSelectionChecker {
     }
 
     private Map<String, Selection> collect(GraphQLCompositeType parentType, Selections parents) {
+        return collect(parentType, null, parents);
+    }
+
+    /**
+     * @return the fields of an object of one type, without those of the fragments that do not apply to it
+     */
+    private Map<String, Selection> collect(GraphQLObjectType object, Selections parents) {
+        return collect(object, object, parents);
+    }
+
+    private Map<String, Selection> collect(GraphQLCompositeType parentType, @Nullable GraphQLObjectType only, Selections parents) {
         Map<String, Gathered> gathered = new LinkedHashMap<>();
         for (Occurrence occurrence : parents.occurrences()) {
-            gather(parentType, occurrence.selectionSet(), occurrence.conditions(), parents.depth(), gathered, new HashSet<>());
+            gather(parentType, only, occurrence.selectionSet(), occurrence.conditions(), parents.depth(), gathered, new HashSet<>());
         }
         Map<String, Selection> fields = new LinkedHashMap<>();
         for (Map.Entry<String, Gathered> entry : gathered.entrySet()) {
@@ -498,8 +735,8 @@ final class ClientSelectionChecker {
         return true;
     }
 
-    private void gather(GraphQLCompositeType parentType, SelectionSet selectionSet, Set<Condition> conditions, int depth,
-                        Map<String, Gathered> fields, Set<String> visited) {
+    private void gather(GraphQLCompositeType parentType, @Nullable GraphQLObjectType only, SelectionSet selectionSet,
+                        Set<Condition> conditions, int depth, Map<String, Gathered> fields, Set<String> visited) {
         for (graphql.language.Selection<?> selection : selectionSet.getSelections()) {
             Set<Condition> here = withDirectives(conditions, selection);
             if (selection instanceof Field field) {
@@ -511,17 +748,26 @@ final class ClientSelectionChecker {
             } else if (selection instanceof InlineFragment fragment) {
                 TypeName condition = fragment.getTypeCondition();
                 GraphQLCompositeType fragmentType = condition == null ? parentType : compositeType(condition.getName(), parentType);
-                gather(fragmentType, fragment.getSelectionSet(), withTypeCondition(here, fragmentType, parentType, depth), depth, fields,
-                    visited);
+                if (only == null || appliesTo(fragmentType, only)) {
+                    gather(fragmentType, only, fragment.getSelectionSet(),
+                        only == null ? withTypeCondition(here, fragmentType, parentType, depth) : here, depth, fields, visited);
+                }
             } else if (selection instanceof FragmentSpread spread && fragments.containsKey(spread.getName())
                 && visited.add(spread.getName())) {
                 FragmentDefinition fragment = fragments.get(spread.getName());
                 GraphQLCompositeType fragmentType = compositeType(fragment.getTypeCondition().getName(), parentType);
-                gather(fragmentType, fragment.getSelectionSet(), withTypeCondition(here, fragmentType, parentType, depth), depth, fields,
-                    visited);
+                if (only == null || appliesTo(fragmentType, only)) {
+                    gather(fragmentType, only, fragment.getSelectionSet(),
+                        only == null ? withTypeCondition(here, fragmentType, parentType, depth) : here, depth, fields, visited);
+                }
                 visited.remove(spread.getName());
             }
         }
+    }
+
+    private boolean appliesTo(GraphQLCompositeType fragmentType, GraphQLObjectType object) {
+        return fragmentType instanceof GraphQLObjectType ? fragmentType.getName().equals(object.getName())
+            : schema.isPossibleType(fragmentType, object);
     }
 
     /**
@@ -616,19 +862,7 @@ final class ClientSelectionChecker {
         if (fragmentType.getName().equals(parentType.getName())) {
             return true;
         }
-        List<GraphQLObjectType> objects;
-        if (parentType instanceof GraphQLObjectType object) {
-            objects = List.of(object);
-        } else if (parentType instanceof GraphQLInterfaceType anInterface) {
-            objects = schema.getImplementations(anInterface);
-        } else if (parentType instanceof GraphQLUnionType union) {
-            objects = union.getTypes().stream().map(GraphQLObjectType.class::cast).toList();
-        } else {
-            return false;
-        }
-        return objects.stream().allMatch(object -> fragmentType instanceof GraphQLObjectType
-            ? fragmentType.getName().equals(object.getName())
-            : schema.isPossibleType(fragmentType, object));
+        return objectTypes(parentType).stream().allMatch(object -> appliesTo(fragmentType, object));
     }
 
     private Set<String> syntacticKeys(SelectionSet selectionSet) {

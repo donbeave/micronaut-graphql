@@ -37,6 +37,7 @@ import java.lang.annotation.Target;
  * @since 6.0.0
  */
 @Documented
+@java.lang.annotation.Inherited
 @Retention(RetentionPolicy.RUNTIME)
 @Target({ElementType.METHOD})
 public @interface Batched {

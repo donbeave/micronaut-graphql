@@ -1,0 +1,43 @@
+query Shelf($filter: BookFilter) {
+    books(filter: $filter) {
+        title
+        genre
+        default
+        homepage
+    }
+}
+
+query Search($text: String!) {
+    search(text: $text) {
+        ... on Book {
+            title
+        }
+        ... on Author {
+            name
+        }
+    }
+}
+
+query Totals {
+    count
+    default
+}
+
+mutation AddBook($input: NewBook!) {
+    addBook(input: $input) {
+        title
+        genre
+    }
+}
+
+mutation UpdateBook($id: ID!, $patch: BookPatch!) {
+    updateBook(id: $id, patch: $patch) {
+        pages
+    }
+}
+
+mutation FindBook($by: BookRef!) {
+    findBook(by: $by) {
+        id
+    }
+}
