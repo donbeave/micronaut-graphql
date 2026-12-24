@@ -877,4 +877,49 @@ type Shelf {
         "shadowed, resolved by a @Field method" | "Shadowed"  | '@Field(type = "BookPage") int total(@Source SecuredPages.Shadowed<Book> page) { 0 }' | 'The component total of io.micronaut.graphql.processor.SecuredPages$Shadowed has an access annotation, which has no effect, as a @Field method resolves the field BookPage.total'
         "third named, resolved by a @Field method" | "ThreeNamed" | '@Field(type = "BookPage") int total(@Source SecuredPages.ThreeNamed<Book> page) { 0 }' | 'The component third of io.micronaut.graphql.processor.SecuredPages$ThreeNamed has an access annotation, which has no effect, as a @Field method resolves the field BookPage.total'
     }
+
+    void "a method takes the annotations of its parameters from the contract it overrides only with @Override: '#override'"() {
+        given:
+        Files.writeString(schemaDir.resolve("schema.graphqls"), '''
+            type Query { books: [Book!]! }
+            type Book { title: String! summary(length: Int): String! }
+            ''')
+
+        when:
+        Throwable failure = null
+        BeanDefinition<?> definition = null
+        try {
+            definition = buildBeanDefinition('test.GroovyApi', """
+            package test
+
+            import io.micronaut.core.annotation.Introspected
+            import io.micronaut.graphql.annotation.*
+
+            @Introspected
+            class Book {
+                String title
+            }
+
+            interface Contract {
+                @Field String summary(@Source Book book, @Argument("length") Integer max)
+            }
+
+            @GraphQLApi
+            class GroovyApi implements Contract {
+                @Query
+                List<Book> books() { [] }
+
+                ${override} String summary(Book book, Integer max) { '' }
+            }
+            """)
+        } catch (Throwable e) {
+            failure = e
+        }
+
+        then:
+        override ? failure == null && definition != null : failure?.message?.contains('No resolver method or property resolves the field Book.summary')
+
+        where:
+        override << ['@Override', '']
+    }
 }
