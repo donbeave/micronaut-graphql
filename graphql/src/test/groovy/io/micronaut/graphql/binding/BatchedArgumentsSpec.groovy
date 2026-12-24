@@ -143,6 +143,16 @@ class BatchedArgumentsSpec extends Specification {
         api.calls == ["changed [t]", "changed [t]"]
     }
 
+    void "a method that changes a map it was given changes no other batch"() {
+        when:
+        ExecutionResult result = execute('{ authors { a: mapped(filter: {prefix: "p", tags: ["t"]}) b: mapped(filter: {prefix: "p", tags: ["t"]}) } }')
+
+        then:
+        result.errors.isEmpty()
+        result.getData().authors == [[a: "p[t]", b: "p[t]"], [a: "p[t]", b: "p[t]"]]
+        api.calls == ["mapped p[t]", "mapped p[t]"]
+    }
+
     void "the objects of a set of values are split at the maximum batch size"() {
         when:
         ExecutionResult result = execute('{ authors { a: changed(tags: ["a"]) b: changed(tags: ["b"]) } }')
@@ -189,7 +199,7 @@ class BatchedArgumentsSpec extends Specification {
         Registrar registrar = context.getBean(Registrar)
         BlockingQueue<ExecutionResult> received = new LinkedBlockingQueue<>()
         ExecutionResult result = execute(
-                'subscription { events { a: books(first: 1) b: books(first: 2) opaque(value: "v") } }', [:], mode)
+                'subscription { events { a: books(first: 1) b: books(first: 2) opaque(value: "v") c: mapped(filter: {prefix: "p", tags: ["t"]}) } }', [:], mode)
         Disposable subscription = Flux.from((Publisher<ExecutionResult>) result.getData()).subscribe { received.add(it) }
 
         when:
@@ -201,8 +211,8 @@ class BatchedArgumentsSpec extends Specification {
         }
 
         then:
-        values == [[a: ["x1"], b: ["x1", "x2"], opaque: "x v"]] * 3
-        api.calls.size() == 9
+        values == [[a: ["x1"], b: ["x1", "x2"], opaque: "x v", c: "p[t]"]] * 3
+        api.calls.size() == 12
         registrar.registry.keys.isEmpty()
 
         cleanup:
@@ -263,6 +273,7 @@ class BatchedArgumentsSpec extends Specification {
                     changed(tags: [String!]): String
                     opaque(value: Opaque): String
                     typed(id: String): String
+                    mapped(filter: Filter): String
                 }
             """))
         }
@@ -367,6 +378,16 @@ class BatchedArgumentsSpec extends Specification {
             String given = tags.toString()
             tags.add("changed")
             calls << "changed ${given}".toString()
+            return authors.collect { given }
+        }
+
+        @Field
+        @Batched(maxBatchSize = 1)
+        List<String> mapped(@Source List<Author> authors, Map<String, Object> filter) {
+            String given = "${filter.prefix}${filter.tags}".toString()
+            filter.tags.add("changed")
+            filter.prefix = "changed"
+            calls << "mapped ${given}".toString()
             return authors.collect { given }
         }
 

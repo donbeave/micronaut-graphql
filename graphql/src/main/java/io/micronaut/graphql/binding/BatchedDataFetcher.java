@@ -21,7 +21,9 @@ import graphql.execution.DataFetcherResult;
 import graphql.language.OperationDefinition;
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
+import graphql.schema.DataFetchingEnvironmentImpl;
 import graphql.schema.DataFetchingFieldSelectionSet;
+import graphql.schema.GraphQLFieldDefinition;
 import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.propagation.PropagatedContext;
 import io.micronaut.core.type.Argument;
@@ -46,12 +48,14 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -144,12 +148,15 @@ final class BatchedDataFetcher implements DataFetcher<CompletableFuture<Object>>
             Map<ArgumentValues, ArgumentLoader> loaders = graphQLContext.computeIfAbsent(this, fetcher -> new ConcurrentHashMap<>());
             argumentValues = new ArgumentValues(environment.getArguments());
             // counts this object in one step with finding the data loader, which keeps it registered
-            loaderKey = loaders.compute(argumentValues, (values, existing) -> existing == null
-                    ? new ArgumentLoader(register(registry, loaders.size(), request, graphQLContext, environment), 1)
-                    : new ArgumentLoader(existing.key(), existing.pending() + 1)).key();
+            ArgumentLoader argumentLoader = loaders.compute(argumentValues, (values, existing) -> existing == null
+                    ? new ArgumentLoader(values, register(registry, loaders.size(), request, graphQLContext, environment), 1)
+                    : new ArgumentLoader(existing.values(), existing.key(), existing.pending() + 1));
+            loaderKey = argumentLoader.key();
+            // the stored values, which find the entry again by identity
+            argumentValues = argumentLoader.values();
             argumentLoadersOfOperation = loaders;
         } else {
-            registry.computeIfAbsent(key, ignored -> dataLoader(request, graphQLContext, environment));
+            registry.computeIfAbsent(key, name -> dataLoader(name, request, graphQLContext, null));
         }
         // loaded through the environment, so that GraphQL Java sees the load in each of its dispatch modes
         DataLoader<Object, Object> loader = environment.getDataLoader(loaderKey);
@@ -185,12 +192,15 @@ final class BatchedDataFetcher implements DataFetcher<CompletableFuture<Object>>
      */
     private String register(DataLoaderRegistry registry, int others, @Nullable GraphQLRequest request,
                             GraphQLContext graphQLContext, DataFetchingEnvironment environment) {
+        // no more of the environment, whose source a subscription would hold for as long as it lasts
+        FieldArguments fieldArguments = new FieldArguments(environment.getFieldDefinition(), environment.getArguments(),
+                environment.getLocale());
         AtomicBoolean created = new AtomicBoolean();
         for (int i = others + 1; ; i++) {
             String loaderKey = key + "#" + i;
-            registry.computeIfAbsent(loaderKey, ignored -> {
+            registry.computeIfAbsent(loaderKey, name -> {
                 created.set(true);
-                return dataLoader(request, graphQLContext, environment);
+                return dataLoader(name, request, graphQLContext, fieldArguments);
             });
             if (created.get()) {
                 return loaderKey;
@@ -201,7 +211,7 @@ final class BatchedDataFetcher implements DataFetcher<CompletableFuture<Object>>
     private static void release(DataLoaderRegistry registry, Map<ArgumentValues, ArgumentLoader> loaders, ArgumentValues values) {
         loaders.computeIfPresent(values, (ignored, existing) -> {
             if (existing.pending() > 1) {
-                return new ArgumentLoader(existing.key(), existing.pending() - 1);
+                return new ArgumentLoader(existing.values(), existing.key(), existing.pending() - 1);
             }
             registry.unregister(existing.key());
             return null;
@@ -209,8 +219,8 @@ final class BatchedDataFetcher implements DataFetcher<CompletableFuture<Object>>
     }
 
     @SuppressWarnings("unchecked")
-    private DataLoader<?, ?> dataLoader(@Nullable GraphQLRequest request, GraphQLContext graphQLContext,
-                                        DataFetchingEnvironment fieldEnvironment) {
+    private DataLoader<?, ?> dataLoader(String name, @Nullable GraphQLRequest request, GraphQLContext graphQLContext,
+                                        @Nullable FieldArguments fieldArguments) {
         DataLoaderOptions options = DataLoaderOptions.newOptions(baseOptions)
                 // named by the field alone for metrics and traces, as argument values can be personal data
                 .setBatchLoaderContextProvider(new OperationContextProvider(graphQLContext, key))
@@ -221,25 +231,26 @@ final class BatchedDataFetcher implements DataFetcher<CompletableFuture<Object>>
             MappedBatchLoaderWithContext<Object, Object> loader = (keys, environment) ->
                     (CompletionStage<Map<Object, Object>>) (CompletionStage<?>) load(
                             sourceIsSet ? keys : new ArrayList<>(keys), environment, request, graphQLContext, propagatedContext,
-                            fieldEnvironment);
-            return DataLoaderFactory.newMappedDataLoader(loader, options);
+                            fieldArguments);
+            return DataLoaderFactory.newMappedDataLoader(name, loader, options);
         }
         BatchLoaderWithContext<Object, Object> loader = (keys, environment) ->
                 (CompletionStage<List<Object>>) (CompletionStage<?>) load(keys, environment, request, graphQLContext, propagatedContext,
-                        fieldEnvironment);
-        return DataLoaderFactory.newDataLoader(loader, options);
+                        fieldArguments);
+        return DataLoaderFactory.newDataLoader(name, loader, options);
     }
 
     private CompletionStage<?> load(Collection<?> keys, BatchLoaderEnvironment environment, @Nullable GraphQLRequest request,
                                     GraphQLContext graphQLContext, @Nullable PropagatedContext propagatedContext,
-                                    DataFetchingEnvironment fieldEnvironment) {
+                                    @Nullable FieldArguments fieldArguments) {
+        DataFetchingEnvironment fieldEnvironment = fieldArguments == null ? null : fieldArguments.environment(graphQLContext);
         Object[] arguments = new Object[binders.length];
         for (int i = 0; i < binders.length; i++) {
             ResolverDataFetcher.ParameterBinder argumentBinder = argumentBinders[i];
             // field arguments are converted for each batch, so that no batch sees what another changed
             arguments[i] = argumentBinder == null
                     ? binders[i].bind(keys, environment, request)
-                    : OperationPropagatedContext.call(propagatedContext, () -> argumentBinder.bind(fieldEnvironment));
+                    : OperationPropagatedContext.call(propagatedContext, () -> argumentBinder.bind(Objects.requireNonNull(fieldEnvironment)));
         }
         Object result;
         try {
@@ -433,16 +444,59 @@ final class BatchedDataFetcher implements DataFetcher<CompletableFuture<Object>>
     /**
      * The data loader of a set of argument values.
      *
+     * @param values  the values, as the instance that the entry is stored under
      * @param key     its key in the registry
      * @param pending how many fields were loaded with it and have no value yet
      */
-    private record ArgumentLoader(String key, int pending) {
+    private record ArgumentLoader(ArgumentValues values, String key, int pending) {
+    }
+
+    /**
+     * What the argument binders read of the field that a data loader of argument values was
+     * registered for.
+     */
+    private record FieldArguments(GraphQLFieldDefinition definition, Map<String, Object> values, Locale locale) {
+
+        /**
+         * @return an environment with its own maps and lists, so that no batch sees what another
+         * changed
+         */
+        DataFetchingEnvironment environment(GraphQLContext graphQLContext) {
+            Map<String, Object> copies = LinkedHashMap.newLinkedHashMap(values.size());
+            values.forEach((name, value) -> copies.put(name, copy(value)));
+            return DataFetchingEnvironmentImpl.newDataFetchingEnvironment()
+                    .fieldDefinition(definition)
+                    .arguments(copies)
+                    .graphQLContext(graphQLContext)
+                    .locale(locale)
+                    .build();
+        }
+
+        /**
+         * Copies the maps and lists that input objects, lists and JSON values are coerced to. A
+         * value of another class, such as a collection of a custom scalar, is kept as it is.
+         */
+        private static @Nullable Object copy(@Nullable Object value) {
+            if (value != null && (value.getClass() == LinkedHashMap.class || value.getClass() == HashMap.class)) {
+                Map<?, ?> map = (Map<?, ?>) value;
+                Map<Object, Object> copies = LinkedHashMap.newLinkedHashMap(map.size());
+                map.forEach((key, element) -> copies.put(key, copy(element)));
+                return copies;
+            }
+            if (value != null && value.getClass() == ArrayList.class) {
+                List<?> list = (List<?>) value;
+                List<Object> copies = new ArrayList<>(list.size());
+                list.forEach(element -> copies.add(copy(element)));
+                return copies;
+            }
+            return value;
+        }
     }
 
     /**
      * The argument values of a field, as GraphQL Java coerced them: an omitted argument is not
      * an explicit null. The hash is taken once, so that an entry is still found when a resolver
-     * changes a list or a map that it was given.
+     * changes a value that it was given, such as that of a custom scalar.
      */
     private static final class ArgumentValues {
 
