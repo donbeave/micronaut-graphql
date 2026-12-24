@@ -1043,6 +1043,29 @@ class ClientGeneratorTest {
     }
 
     @Test
+    void aFragmentReportsNoProblemThatItsOperationDoesNotHave() {
+        Fixtures.write(dir, "schema.graphqls", """
+            type Query { book: Book }
+            interface Dated { published: Date }
+            type Book implements Dated { published: Date }
+            scalar Date
+            """);
+        // the field of the record is Book.published, which has a mapping, unlike the Dated.published of the fragment
+        Fixtures.write(dir, "ops/ops.graphql", """
+            query GetBook { book { published ...Published } }
+            fragment Published on Dated { published }
+            """);
+
+        ClientGenerator.Result result = ClientGenerator.generate(new ClientGeneratorConfig(
+            List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
+            dir.resolve("out"), "example.client", false, Map.of("Book.published", "java.time.Instant"), dir,
+            NullabilityMode.JSPECIFY, true, ClientGeneratorConfig.DEFAULT_STYLE));
+
+        assertEquals(List.of(), result.warnings());
+        assertTrue(Fixtures.read(dir.resolve("out/example/client/GetBookQuery.java")).contains("@Nullable Instant published"));
+    }
+
+    @Test
     void unknownStyleThrowsAndCustomEmitterSpiIsInvoked() throws Exception {
         Fixtures.write(dir, "schema.graphqls", "type Query { ping: String! }");
         Fixtures.write(dir, "ops/ops.graphql", "query Ping { ping }");

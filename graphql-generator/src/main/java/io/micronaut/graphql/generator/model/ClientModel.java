@@ -20,18 +20,24 @@ import io.micronaut.core.annotation.Experimental;
 import java.util.List;
 
 /**
- * The operations of a client.
+ * The operations of a client, and the fragments they use.
+ *
+ * <p>The selections of the operations and of the fragments have the fields of the fragments that they spread
+ * merged into them, and tell which fields and fragments they select themselves. So a style can write one type per
+ * selection, or one per fragment.</p>
  *
  * @param operations the operations, sorted by Java name
+ * @param fragments  the named fragments that the operations use, sorted by GraphQL name
  * @since 6.0.0
  */
 @Experimental
-public record ClientModel(List<OperationModel> operations) {
+public record ClientModel(List<OperationModel> operations, List<FragmentModel> fragments) {
 
     /**
-     * Copies the list.
+     * Copies the lists.
      */
     public ClientModel {
         operations = List.copyOf(operations);
+        fragments = List.copyOf(fragments);
     }
 }

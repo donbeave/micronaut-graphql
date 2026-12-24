@@ -21,25 +21,28 @@ import org.jspecify.annotations.Nullable;
 import java.util.List;
 
 /**
- * The selection of an object, interface or union type, with the fields of its fragments merged into it.
+ * The selection of an object, interface or union type, with the fields of all its fragments merged into it.
  *
  * @param javaName    the simple name of the Java type
  * @param graphQLType the name of the type that the fields are selected on
  * @param fields      the fields, also those of fragments, in the order of the document
+ * @param fragments   the named fragments that the selection spreads itself, not those that its fragments spread
  * @since 6.0.0
  */
 @Experimental
 public record SelectionModel(
     String javaName,
     String graphQLType,
-    List<SelectedField> fields
+    List<SelectedField> fields,
+    List<FragmentSpreadModel> fragments
 ) {
 
     /**
-     * Copies the list.
+     * Copies the lists.
      */
     public SelectionModel {
         fields = List.copyOf(fields);
+        fragments = List.copyOf(fragments);
     }
 
     /**
@@ -49,9 +52,20 @@ public record SelectionModel(
      * many times it is selected: a field under {@code @include} that a fragment always selects is always there.</p>
      *
      * @param field     the name, which is the key in the response, and the type
+     * @param direct    whether the selection has the field itself or in an inline fragment, rather than only through
+     *                  named fragments
      * @param selection the selection of a field of an object, interface or union type, whose Java type is nested in the
      *                  one of this selection, or {@code null}
      */
-    public record SelectedField(FieldModel field, @Nullable SelectionModel selection) {
+    public record SelectedField(FieldModel field, boolean direct, @Nullable SelectionModel selection) {
+    }
+
+    /**
+     * A spread of a named fragment.
+     *
+     * @param graphQLName the name of the fragment, one of {@link ClientModel#fragments()}
+     * @param conditional whether an object of the selection can lack the fragment, for a directive or its type
+     */
+    public record FragmentSpreadModel(String graphQLName, boolean conditional) {
     }
 }

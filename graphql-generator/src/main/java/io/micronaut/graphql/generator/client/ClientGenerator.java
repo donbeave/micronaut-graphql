@@ -63,6 +63,7 @@ import io.micronaut.graphql.generator.model.ClientModel;
 import io.micronaut.graphql.generator.model.EnumModel;
 import io.micronaut.graphql.generator.model.EnumModel.EnumValueModel;
 import io.micronaut.graphql.generator.model.FieldModel;
+import io.micronaut.graphql.generator.model.FragmentModel;
 import io.micronaut.graphql.generator.model.GeneratorModel;
 import io.micronaut.graphql.generator.model.InputFieldModel;
 import io.micronaut.graphql.generator.model.InputFieldModel.Presence;
@@ -71,6 +72,7 @@ import io.micronaut.graphql.generator.model.NullabilityMode;
 import io.micronaut.graphql.generator.model.OperationKind;
 import io.micronaut.graphql.generator.model.OperationModel;
 import io.micronaut.graphql.generator.model.SelectionModel;
+import io.micronaut.graphql.generator.model.SelectionModel.FragmentSpreadModel;
 import io.micronaut.graphql.generator.model.SelectionModel.SelectedField;
 import io.micronaut.graphql.generator.model.SourceEmitter;
 import io.micronaut.graphql.generator.model.SourceFile;
@@ -346,7 +348,7 @@ public final class ClientGenerator {
             config.nullability(),
             List.copyOf(enumModels.values()),
             List.copyOf(inputModels.values()),
-            new ClientModel(List.copyOf(operationModels.values()))
+            new ClientModel(List.copyOf(operationModels.values()), lowerFragments(operations, operationModels.keySet()))
         ));
         return new Result(SOURCES.write(config.outputDirectory(), config.packageName(), config.style(), sources, config.baseDir()),
             List.copyOf(warnings));
@@ -417,7 +419,7 @@ public final class ClientGenerator {
         };
         String fqn = config.packageName() + "." + className;
         SelectionModel data = lowerSelection(className, fqn, rootType,
-            List.of(new TypedSelectionSet(rootType, operation.getSelectionSet(), Set.of())), "",
+            List.of(new TypedSelectionSet(rootType, operation.getSelectionSet(), Set.of(), true)), "",
             new ArrayDeque<>(), Set.of(VARIABLES), OPERATION_CONSTANTS);
         List<InputFieldModel> variables = new ArrayList<>();
         Set<String> used = new HashSet<>();
@@ -434,6 +436,31 @@ public final class ClientGenerator {
             "declare fewer variables in the operation, for example with an input object");
         checkConstructorSize(data, className);
         return new OperationModel(operation.getName(), kind, AstPrinter.printAstCompact(operationDocument(operation)), variables, data);
+    }
+
+    /**
+     * Lowers the fragments that the operations use. The operations have the fields of the fragments merged into them,
+     * so they reported each problem already: another generator collects the ones of the fragments, for nobody.
+     */
+    private List<FragmentModel> lowerFragments(List<OperationDefinition> operations, Set<String> operationNames) {
+        Set<String> used = new TreeSet<>();
+        operations.forEach(operation -> collectFragments(operation.getSelectionSet(), used));
+        ClientGenerator generator = new ClientGenerator(config, schema, fragments, classpathScalars);
+        Set<String> taken = new HashSet<>(operationNames);
+        List<FragmentModel> models = new ArrayList<>();
+        for (String name : used) {
+            FragmentDefinition fragment = fragments.get(name);
+            GraphQLNamedType type = (GraphQLNamedType) schema.getType(fragment.getTypeCondition().getName());
+            String className = nestedName(capitalize(name), new ArrayDeque<>(), taken);
+            taken.add(className);
+            models.add(new FragmentModel(
+                name,
+                objectTypes(type).stream().map(GraphQLObjectType::getName).sorted().toList(),
+                generator.lowerSelection(className, config.packageName() + "." + className, type,
+                    List.of(new TypedSelectionSet(type, fragment.getSelectionSet(), Set.of(), true)), "",
+                    new ArrayDeque<>(), Set.of(), Set.of())));
+        }
+        return models;
     }
 
     private Document operationDocument(OperationDefinition operation) {
@@ -465,8 +492,9 @@ public final class ClientGenerator {
                                           Deque<String> enclosing, Set<String> reservedNested,
                                           Set<String> reservedComponents) {
         Map<String, FieldGroup> groups = new LinkedHashMap<>();
+        Map<String, List<Set<String>>> spreads = new LinkedHashMap<>();
         for (TypedSelectionSet selectionSet : selectionSets) {
-            collect(selectionSet.selectionSet(), selectionSet.type(), selectionSet.type(), path, selectionSet.conditions(), groups);
+            collect(selectionSet, selectionSet.type(), path, groups, spreads);
         }
         List<SelectedField> fields = new ArrayList<>();
         enclosing.push(name);
@@ -490,47 +518,58 @@ public final class ClientGenerator {
                 componentName(group.key, componentNames, reservedComponents),
                 group.key,
                 typeRef,
-                group.description), selection));
+                group.description), group.direct, selection));
         }
         enclosing.pop();
-        return new SelectionModel(name, type.getName(), fields);
+        List<FragmentSpreadModel> fragmentSpreads = new ArrayList<>();
+        spreads.forEach((fragment, occurrences) ->
+            fragmentSpreads.add(new FragmentSpreadModel(fragment, isConditional(occurrences, selectionSets))));
+        return new SelectionModel(name, type.getName(), fields, fragmentSpreads);
     }
 
     /**
-     * @param occurrences   the conditions of each place that selects a field
-     * @param selectionSets the selection sets that select the object of the field
-     * @return whether the object can be in the response without the field
+     * @param occurrences   the conditions of each place that selects a field or spreads a fragment
+     * @param selectionSets the selection sets that select the object
+     * @return whether the object can be in the response without the field or fragment
      */
     private static boolean isConditional(List<Set<String>> occurrences, List<TypedSelectionSet> selectionSets) {
         return !selectionSets.stream().allMatch(selectionSet -> occurrences.stream()
             .anyMatch(selectionSet.conditions()::containsAll));
     }
 
-    private void collect(SelectionSet selectionSet, GraphQLNamedType parentType, GraphQLNamedType recordType,
-                         String path, Set<String> conditions, Map<String, FieldGroup> groups) {
-        for (Selection<?> selection : selectionSet.getSelections()) {
+    private void collect(TypedSelectionSet selectionSet, GraphQLNamedType recordType, String path,
+                         Map<String, FieldGroup> groups, Map<String, List<Set<String>>> spreads) {
+        GraphQLNamedType parentType = selectionSet.type();
+        Set<String> conditions = selectionSet.conditions();
+        for (Selection<?> selection : selectionSet.selectionSet().getSelections()) {
             if (selection instanceof Field field) {
                 GraphQLFieldDefinition definition = fieldDefinition(parentType, field.getName());
                 Set<String> fieldConditions = with(conditions, field.getDirectives(), null, path);
                 FieldGroup group = groups.computeIfAbsent(field.getResultKey(),
                     key -> new FieldGroup(key, definition.getType(), definition.getDescription(), parentType.getName(), definition.getName()));
                 group.occurrences.add(fieldConditions);
+                group.direct |= selectionSet.direct();
                 if (field.getSelectionSet() != null) {
                     group.selectionSets.add(new TypedSelectionSet(
                         (GraphQLNamedType) GraphQLTypeUtil.unwrapAll(definition.getType()), field.getSelectionSet(),
-                        fieldConditions));
+                        fieldConditions, selectionSet.direct()));
                 }
             } else if (selection instanceof InlineFragment inline) {
                 GraphQLNamedType condition = inline.getTypeCondition() == null
                     ? parentType
                     : (GraphQLNamedType) schema.getType(inline.getTypeCondition().getName());
-                collect(inline.getSelectionSet(), condition, recordType, path,
-                    fragmentConditions(conditions, inline.getDirectives(), condition, recordType, path), groups);
+                collect(new TypedSelectionSet(condition, inline.getSelectionSet(),
+                    fragmentConditions(conditions, inline.getDirectives(), condition, recordType, path),
+                    selectionSet.direct()), recordType, path, groups, spreads);
             } else if (selection instanceof FragmentSpread spread) {
                 FragmentDefinition fragment = fragments.get(spread.getName());
                 GraphQLNamedType condition = (GraphQLNamedType) schema.getType(fragment.getTypeCondition().getName());
-                collect(fragment.getSelectionSet(), condition, recordType, path,
-                    fragmentConditions(conditions, spread.getDirectives(), condition, recordType, path), groups);
+                Set<String> spreadConditions = fragmentConditions(conditions, spread.getDirectives(), condition, recordType, path);
+                if (selectionSet.direct()) {
+                    spreads.computeIfAbsent(spread.getName(), name -> new ArrayList<>()).add(spreadConditions);
+                }
+                collect(new TypedSelectionSet(condition, fragment.getSelectionSet(), spreadConditions, false),
+                    recordType, path, groups, spreads);
             }
         }
     }
@@ -576,19 +615,19 @@ public final class ClientGenerator {
         if (condition.getName().equals(type.getName())) {
             return true;
         }
-        List<GraphQLObjectType> objects;
-        if (type instanceof GraphQLObjectType object) {
-            objects = List.of(object);
-        } else if (type instanceof GraphQLInterfaceType anInterface) {
-            objects = schema.getImplementations(anInterface);
-        } else if (type instanceof GraphQLUnionType union) {
-            objects = union.getTypes().stream().map(GraphQLObjectType.class::cast).toList();
-        } else {
-            return false;
-        }
+        List<GraphQLObjectType> objects = objectTypes(type);
         return objects.stream().allMatch(object -> condition instanceof GraphQLObjectType
             ? condition.getName().equals(object.getName())
             : schema.isPossibleType(condition, object));
+    }
+
+    private List<GraphQLObjectType> objectTypes(GraphQLNamedType type) {
+        return switch (type) {
+            case GraphQLObjectType object -> List.of(object);
+            case GraphQLInterfaceType anInterface -> schema.getImplementations(anInterface);
+            case GraphQLUnionType union -> union.getTypes().stream().map(GraphQLObjectType.class::cast).toList();
+            default -> throw new IllegalStateException("No fields to select on " + type.getName());
+        };
     }
 
     private GraphQLFieldDefinition fieldDefinition(GraphQLNamedType parentType, String fieldName) {
@@ -816,7 +855,14 @@ public final class ClientGenerator {
     public record Result(List<Path> files, List<String> warnings) {
     }
 
-    private record TypedSelectionSet(GraphQLNamedType type, SelectionSet selectionSet, Set<String> conditions) {
+    /**
+     * @param type         the type that the fields are selected on
+     * @param selectionSet the selections
+     * @param conditions   the conditions that an object must meet to have them
+     * @param direct       whether no named fragment is between the operation, or the fragment, and the selections
+     */
+    private record TypedSelectionSet(GraphQLNamedType type, SelectionSet selectionSet, Set<String> conditions,
+                                     boolean direct) {
     }
 
     private static final class FieldGroup {
@@ -827,6 +873,7 @@ public final class ClientGenerator {
         private final String fieldName;
         private final List<TypedSelectionSet> selectionSets = new ArrayList<>();
         private final List<Set<String>> occurrences = new ArrayList<>();
+        private boolean direct;
 
         private FieldGroup(String key, GraphQLType type, @Nullable String description,
                            String parentTypeName, String fieldName) {
