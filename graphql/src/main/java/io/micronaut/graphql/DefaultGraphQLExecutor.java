@@ -683,6 +683,8 @@ public class DefaultGraphQLExecutor implements GraphQLExecutor, AutoCloseable {
             // evaluated after customization so customizers that populate auth context are honored
             boolean mayIntrospect = executionInputs.mayIntrospect(request, executionInput.getGraphQLContext());
             executionInputs.enforceLimits(executionInput, request, mayIntrospect);
+            // after customization, so that a mode that a customizer chose is kept
+            executionInputs.applyDataLoaderDispatch(executionInput);
             // put last, like the limits, so that a customizer that gives the input a context of its
             // own keeps it; the resolver methods of @GraphQLApi beans run within it, and not in the
             // context of whatever else the thread that calls them runs
