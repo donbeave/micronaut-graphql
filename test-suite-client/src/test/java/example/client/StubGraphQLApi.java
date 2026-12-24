@@ -93,8 +93,17 @@ public class StubGraphQLApi {
             return graphql(HttpStatus.OK, "{\"data\":{\"items\":[{" + (typed ? "\"__typename\":\"Book\"," : "") + "\"title\":\"Excession\"},{"
                 + (typed ? "\"__typename\":\"Film\"," : "") + "\"minutes\":90}]}}");
         }
+        if (query.contains("editBook")) {
+            // the JSON of the variables, as a text
+            return graphql(HttpStatus.OK, "{\"data\":{\"editBook\":" + write(write(variables)) + "}}");
+        }
         if (query.contains("fail")) {
             return graphql(HttpStatus.OK, "{\"errors\":[{\"message\":\"Boom\",\"path\":[\"fail\"]}],\"data\":{\"fail\":null}}");
+        }
+        if (query.contains("second:")) {
+            // the titles are the ids that were asked for
+            return graphql(HttpStatus.OK, "{\"data\":{\"first\":{\"title\":" + write(variables.get("default"))
+                + "},\"second\":null}}");
         }
         Object id = variables.get("id");
         if ("bad".equals(id)) {

@@ -87,6 +87,54 @@ class GraphQLGradlePluginFunctionalTest {
     }
 
     @Test
+    void anUnusedFragmentIsAWarningOfValidationAndGeneration() {
+        write("build.gradle", BUILD);
+        write("src/main/resources/graphql/schema.graphqls", SCHEMA);
+        write("src/main/graphql/book.graphql", "query GetBook($id: ID!) { book(id: $id) { id } }\nfragment Unused on Book { id }");
+
+        BuildResult result = run("graphqlValidate", "graphqlGenerateClient");
+
+        assertEquals(TaskOutcome.SUCCESS, result.task(":graphqlValidate").getOutcome());
+        assertEquals(TaskOutcome.SUCCESS, result.task(":graphqlGenerateClient").getOutcome());
+        long warnings = result.getOutput().lines()
+            .filter(line -> line.startsWith("warning: src/main/graphql/book.graphql:2:1: "))
+            .count();
+        assertEquals(2, warnings, result.getOutput());
+    }
+
+    @Test
+    void generatesInputValuesByOption() {
+        write("build.gradle", BUILD + "\ngraphql { client { inputValues = true } }\n");
+        write("src/main/resources/graphql/schema.graphqls", SCHEMA);
+        write("src/main/graphql/book.graphql", "mutation AddBook($input: BookInput!) { addBook(input: $input) { id } }");
+        write("src/main/graphql/books.graphql", "query Books($genre: Genre) { books(genre: $genre) { id } }");
+
+        run("graphqlGenerateClient");
+
+        String query = read("build/generated/sources/graphql-client/graphql/client/BooksQuery.java");
+        assertTrue(query.contains("InputValue<Genre> genre"), query);
+        String input = read("build/generated/sources/graphql-client/graphql/client/BookInput.java");
+        assertTrue(input.contains("InputValue<Genre> genre"), input);
+    }
+
+    @Test
+    void generatesTheClientInterfaceByOption() {
+        String options = "graphql { client { interfaceName = 'BooksClient'; clientId = 'books'; interfaceResults = 'CompletionStage'";
+        write("build.gradle", BUILD + "\n" + options + " } }\n");
+        write("src/main/resources/graphql/schema.graphqls", SCHEMA);
+        write("src/main/graphql/books.graphql", "query Books($genre: Genre) { books(genre: $genre) { id } }");
+
+        BuildResult result = runAndFail("graphqlGenerateClient");
+        assertTrue(result.getOutput().contains("needs serdeable"), result.getOutput());
+
+        write("build.gradle", BUILD + "\n" + options + "; serdeable = true } }\n");
+        run("graphqlGenerateClient");
+
+        String client = read("build/generated/sources/graphql-client/graphql/client/BooksClient.java");
+        assertTrue(client.contains("CompletionStage<List<BooksQuery.Books>> books("), client);
+    }
+
+    @Test
     void validateFailsWithTheLocationOfEachProblem() {
         write("build.gradle", BUILD);
         write("src/main/resources/graphql/schema.graphqls", SCHEMA);

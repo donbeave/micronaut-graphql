@@ -102,6 +102,7 @@ public class ValidateMojo extends AbstractGraphQLMojo {
         } catch (IOException e) {
             throw new MojoExecutionException("Unable to write " + report + ": " + e.getMessage(), e);
         }
+        result.warnings().forEach(warning -> getLog().warn(warning.format()));
         if (!result.isValid()) {
             result.problems().forEach(problem -> getLog().error(problem.format()));
             throw new MojoFailureException("GraphQL validation failed with " + result.problems().size() + " problem(s):"

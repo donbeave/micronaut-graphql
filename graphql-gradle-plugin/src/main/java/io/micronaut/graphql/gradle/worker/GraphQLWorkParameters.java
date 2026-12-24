@@ -159,4 +159,29 @@ public interface GraphQLWorkParameters extends WorkParameters {
      * where a pattern is {@code Type.field}, {@code Type.*} or {@code *}
      */
     SetProperty<String> getHandWritten();
+
+    /**
+     * @return whether to generate {@code InputValue} types
+     */
+    Property<Boolean> getInputValues();
+
+    /**
+     * @return the name of the client interface, or none
+     */
+    Property<String> getInterfaceName();
+
+    /**
+     * @return the URL or the id of the service of the interface
+     */
+    Property<String> getClientId();
+
+    /**
+     * @return the schema file of the interface, or empty
+     */
+    Property<String> getInterfaceSchema();
+
+    /**
+     * @return how queries and mutations of the interface give their result
+     */
+    Property<String> getInterfaceResults();
 }

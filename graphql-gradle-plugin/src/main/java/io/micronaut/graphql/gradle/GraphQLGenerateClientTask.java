@@ -25,6 +25,7 @@ import org.gradle.api.tasks.CacheableTask;
 import org.gradle.api.tasks.IgnoreEmptyDirectories;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFiles;
+import org.gradle.api.tasks.Optional;
 import org.gradle.api.tasks.OutputDirectory;
 import org.gradle.api.tasks.PathSensitive;
 import org.gradle.api.tasks.PathSensitivity;
@@ -89,6 +90,38 @@ public abstract class GraphQLGenerateClientTask extends AbstractGraphQLTask {
     public abstract Property<String> getStyle();
 
     /**
+     * @return whether nullable variables and input fields are generated as {@code InputValue}
+     */
+    @Input
+    public abstract Property<Boolean> getInputValues();
+
+    /**
+     * @return the name of the client interface, or none
+     */
+    @Input
+    @Optional
+    public abstract Property<String> getInterfaceName();
+
+    /**
+     * @return the URL or the id of the service of the interface
+     */
+    @Input
+    @Optional
+    public abstract Property<String> getClientId();
+
+    /**
+     * @return the schema file that the annotation processor checks the interface against, or empty
+     */
+    @Input
+    public abstract Property<String> getInterfaceSchema();
+
+    /**
+     * @return how queries and mutations of the interface give their result
+     */
+    @Input
+    public abstract Property<String> getInterfaceResults();
+
+    /**
      * @return the directory of the generated sources
      */
     @OutputDirectory
@@ -126,6 +159,11 @@ public abstract class GraphQLGenerateClientTask extends AbstractGraphQLTask {
             parameters.getNullability().set(getNullability());
             parameters.getFailOnUnmappedScalars().set(getFailOnUnmappedScalars());
             parameters.getStyle().set(getStyle());
+            parameters.getInputValues().set(getInputValues());
+            parameters.getInterfaceName().set(getInterfaceName());
+            parameters.getClientId().set(getClientId());
+            parameters.getInterfaceSchema().set(getInterfaceSchema());
+            parameters.getInterfaceResults().set(getInterfaceResults());
             parameters.getBaseDirectory().set(getBaseDirectory());
         });
     }

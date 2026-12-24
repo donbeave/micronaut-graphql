@@ -15,15 +15,24 @@
  */
 package example.client;
 
+import example.client.async.AsyncStoreClient;
+import example.client.generated.BookEdit;
+import example.client.generated.EditBookMutation;
+import example.client.generated.FindBookQuery;
+import example.client.generated.GeneratedStoreClient;
+import example.client.generated.ShelfQuery;
 import io.micronaut.core.reflect.ClassUtils;
 import io.micronaut.graphql.InputValue;
 import io.micronaut.graphql.client.GraphQLClientException;
 import io.micronaut.graphql.client.GraphQLResponse;
+import io.micronaut.json.JsonMapper;
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
 
 import java.io.File;
+import java.io.IOException;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -45,6 +54,15 @@ class ClientOnlyTest {
 
     @Inject
     StoreClient.Sse sseClient;
+
+    @Inject
+    GeneratedStoreClient generated;
+
+    @Inject
+    AsyncStoreClient async;
+
+    @Inject
+    JsonMapper jsonMapper;
 
     @Test
     void theServerModuleIsNotOnTheClasspath() {
@@ -80,6 +98,50 @@ class ClientOnlyTest {
     void anOmittedInputFieldIsLeftOut() {
         assertEquals("{}", client.updateBook("1", new StoreClient.BookPatch(InputValue.omitted(), InputValue.omitted())));
         assertEquals("{\"title\":\"Matter\"}", client.updateBook("1", new StoreClient.BookPatch(InputValue.of("Matter"), InputValue.omitted())));
+    }
+
+    @Test
+    void theRecordsOfTheGeneratorSendWhatIsSetAndTheNulls() {
+        BookEdit mustOnly = new BookEdit(1, InputValue.omitted(), InputValue.omitted(), InputValue.omitted());
+        assertEquals("{\"edit\":{\"must\":1}}", client.editBook(mustOnly, InputValue.omitted()));
+
+        BookEdit nested = new BookEdit(2, InputValue.of("Matter"), InputValue.nullValue(), InputValue.of(mustOnly));
+        assertEquals("{\"edit\":{\"must\":2,\"title\":\"Matter\",\"tags\":null,\"next\":{\"must\":1}},\"note\":null}",
+            client.editBook(nested, InputValue.nullValue()));
+    }
+
+    // as a plain HTTP client would send them, with the mapper of the application
+    @Test
+    void theVariablesRecordOfTheGeneratorLeavesOutWhatIsOmitted() throws IOException {
+        BookEdit mustOnly = new BookEdit(1, InputValue.omitted(), InputValue.nullValue(), InputValue.omitted());
+
+        assertEquals("{\"edit\":{\"must\":1,\"tags\":null}}",
+            jsonMapper.writeValueAsString(new EditBookMutation.Variables(mustOnly, InputValue.omitted())));
+    }
+
+    @Test
+    void theGeneratedInterfaceRunsItsOperations() {
+        FindBookQuery.Book found = generated.findBook("1");
+        assertEquals(new FindBookQuery.Book("1", "Excession", List.of("sf")), found);
+        assertNull(generated.findBook("42"));
+
+        assertEquals("Matter", generated.addBook(new example.client.generated.BookInput("Matter", List.of("culture"), InputValue.omitted()))
+            .title());
+
+        ShelfQuery shelf = generated.shelf("7", "8");
+        assertEquals("7", shelf.first().title());
+        assertNull(shelf.second());
+
+        assertEquals("{\"edit\":{\"must\":1}}",
+            generated.editBook(new BookEdit(1, InputValue.omitted(), InputValue.omitted(), InputValue.omitted()), InputValue.omitted()));
+
+        assertEquals(List.of(1, 2, 3), Flux.from(generated.ticks(3)).collectList().block(Duration.ofSeconds(10)));
+    }
+
+    @Test
+    void theGeneratedInterfaceWithStagesRunsItsOperations() {
+        assertEquals("Excession", async.findBook("1").toCompletableFuture().join().title());
+        assertNull(async.findBook("42").toCompletableFuture().join());
     }
 
     @Test

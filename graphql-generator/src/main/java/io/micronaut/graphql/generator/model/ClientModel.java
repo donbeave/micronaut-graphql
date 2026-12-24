@@ -17,6 +17,8 @@ package io.micronaut.graphql.generator.model;
 
 import io.micronaut.core.annotation.Experimental;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.List;
 
 /**
@@ -26,10 +28,11 @@ import java.util.List;
  * merged into them, and tell which fields and fragments they select themselves. So a style can write one type per
  * selection, or one per fragment.</p>
  *
- * @param serdeable   whether to annotate the types with {@code @Serdeable}
- * @param nullability the nullability annotations to write
- * @param operations  the operations, sorted by Java name
- * @param fragments   the named fragments that the operations use, sorted by GraphQL name
+ * @param serdeable       whether to annotate the types with {@code @Serdeable}
+ * @param nullability     the nullability annotations to write
+ * @param operations      the operations, sorted by Java name
+ * @param fragments       the named fragments that the operations use, sorted by GraphQL name
+ * @param clientInterface the interface to write for the operations, or {@code null} for none
  * @since 6.0.0
  */
 @Experimental
@@ -37,7 +40,8 @@ public record ClientModel(
     boolean serdeable,
     NullabilityMode nullability,
     List<OperationModel> operations,
-    List<FragmentModel> fragments
+    List<FragmentModel> fragments,
+    @Nullable ClientInterfaceModel clientInterface
 ) {
 
     /**

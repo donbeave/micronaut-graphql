@@ -1,0 +1,3 @@
+mutation EditBook($edit: BookEdit!, $note: String) {
+    editBook(edit: $edit, note: $note)
+}

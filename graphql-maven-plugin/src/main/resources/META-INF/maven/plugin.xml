@@ -408,6 +408,41 @@
           <description>The SourceEmitter style name.</description>
         </parameter>
         <parameter>
+          <name>inputValues</name>
+          <type>boolean</type>
+          <required>false</required>
+          <editable>true</editable>
+          <description>Whether nullable variables and input fields are generated as InputValue.</description>
+        </parameter>
+        <parameter>
+          <name>interfaceName</name>
+          <type>java.lang.String</type>
+          <required>false</required>
+          <editable>true</editable>
+          <description>The name of a GraphQLClient interface to generate with a method per operation.</description>
+        </parameter>
+        <parameter>
+          <name>clientId</name>
+          <type>java.lang.String</type>
+          <required>false</required>
+          <editable>true</editable>
+          <description>The URL or the id of the service of the interface.</description>
+        </parameter>
+        <parameter>
+          <name>interfaceSchema</name>
+          <type>java.lang.String</type>
+          <required>false</required>
+          <editable>true</editable>
+          <description>The schema file that the annotation processor checks the interface against.</description>
+        </parameter>
+        <parameter>
+          <name>interfaceResults</name>
+          <type>java.lang.String</type>
+          <required>false</required>
+          <editable>true</editable>
+          <description>plain, CompletionStage or Publisher.</description>
+        </parameter>
+        <parameter>
           <name>outputDirectory</name>
           <type>java.io.File</type>
           <required>false</required>
@@ -441,6 +476,11 @@
         <nullability implementation="java.lang.String" default-value="JSPECIFY">${graphql.nullability}</nullability>
         <failOnUnmappedScalars implementation="boolean" default-value="false">${graphql.failOnUnmappedScalars}</failOnUnmappedScalars>
         <style implementation="java.lang.String" default-value="records">${graphql.style}</style>
+        <inputValues implementation="boolean" default-value="false">${graphql.inputValues}</inputValues>
+        <interfaceName implementation="java.lang.String">${graphql.interfaceName}</interfaceName>
+        <clientId implementation="java.lang.String">${graphql.clientId}</clientId>
+        <interfaceSchema implementation="java.lang.String">${graphql.interfaceSchema}</interfaceSchema>
+        <interfaceResults implementation="java.lang.String" default-value="plain">${graphql.interfaceResults}</interfaceResults>
         <outputDirectory implementation="java.io.File" default-value="${project.build.directory}/generated-sources/graphql">${graphql.outputDirectory}</outputDirectory>
         <mojoExecution implementation="org.apache.maven.plugin.MojoExecution" default-value="${mojoExecution}" />
         <project implementation="org.apache.maven.project.MavenProject" default-value="${project}" />

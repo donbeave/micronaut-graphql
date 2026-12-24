@@ -41,7 +41,7 @@ class FragmentClassesTest {
             ClientGenerator.generate(new ClientGeneratorConfig(
                 List.of(SOURCES.resolve("schema.graphqls")), List.of(SOURCES.resolve("fragments.graphql")),
                 dir.resolve("out"), "example.client", false, Map.of("Long", "long"), null, NullabilityMode.JSPECIFY, true,
-                "fragment-classes"));
+                "fragment-classes", false, null));
         } finally {
             Thread.currentThread().setContextClassLoader(previous);
         }

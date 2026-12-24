@@ -1,5 +1,7 @@
 The `micronaut-graphql-client` module provides a declarative GraphQL client backed by interfaces annotated with api:graphql.client.annotation.GraphQLClient[]. Each method declares a GraphQL operation. The annotation processor validates every document against your service schema at build time, verifies variable bindings against method parameters, and checks that your return types match the selected fields — failing the build on any mismatch.
 
+The <<build-plugins-client-interface, build plugins>> can generate such an interface, with its records, from `.graphql` files.
+
 At runtime, the client sends the precompiled document and reads responses with Micronaut Serialization without parsing or reflection, making it fully compatible with GraalVM native images.
 
 NOTE: In a GraalVM native image, Jackson Databind reads the components of a record by reflection. When the client uses it rather than Micronaut Serialization, annotate the records of your variables and results with `@ReflectiveAccess`.
@@ -165,7 +167,7 @@ Two kinds of input fields need such an inclusion:
 * An input type marked `@oneOf` takes exactly one field, and rejects the others even when they are `null`. Annotate its class with `@JsonInclude(NON_NULL)`, or with `@JsonInclude(NON_ABSENT)` when it has `Optional` properties, or declare its properties as `InputValue`. With Micronaut Serialization, a class that would write a `null` or several fields for a `@oneOf` input fails compilation.
 * A nullable input field with a default value, such as `limit: Int = 10`, gets the default only when it is left out: an explicit `null` replaces the default. Annotate the property with `@JsonInclude(NON_NULL)` to get the default for a `null`, or declare it as an `InputValue` and omit it.
 
-The records of the <<build-plugins, build plugins>> declare both when they are generated with `serdeable` enabled.
+The records of the <<build-plugins, build plugins>> declare both when they are generated with `serdeable` enabled. With their `inputValues` option, every nullable input field and variable of these records is an `InputValue`.
 
 == Request customization and HTTP GET
 

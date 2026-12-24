@@ -27,7 +27,6 @@ import graphql.language.FragmentDefinition;
 import graphql.language.FragmentSpread;
 import graphql.language.InlineFragment;
 import graphql.language.ListType;
-import graphql.language.Node;
 import graphql.language.NonNullType;
 import graphql.language.OperationDefinition;
 import graphql.language.Selection;
@@ -53,15 +52,16 @@ import graphql.schema.GraphQLSchema;
 import graphql.schema.GraphQLType;
 import graphql.schema.GraphQLTypeUtil;
 import graphql.schema.GraphQLUnionType;
-import graphql.schema.idl.TypeInfo;
 import io.micronaut.graphql.generator.ClasspathScalars;
 import io.micronaut.graphql.generator.GeneratedSources;
 import io.micronaut.graphql.generator.GraphQLSourceException;
 import io.micronaut.graphql.generator.JavaNames;
+import io.micronaut.graphql.generator.JavaText;
 import io.micronaut.graphql.generator.OperationLoader;
 import io.micronaut.graphql.generator.Problem;
 import io.micronaut.graphql.generator.SchemaLoader;
 import io.micronaut.graphql.generator.SourceEmitters;
+import io.micronaut.graphql.generator.model.ClientInterfaceModel;
 import io.micronaut.graphql.generator.model.ClientModel;
 import io.micronaut.graphql.generator.model.EnumModel;
 import io.micronaut.graphql.generator.model.EnumModel.EnumValueModel;
@@ -74,6 +74,7 @@ import io.micronaut.graphql.generator.model.InputModel;
 import io.micronaut.graphql.generator.model.NullabilityMode;
 import io.micronaut.graphql.generator.model.OperationKind;
 import io.micronaut.graphql.generator.model.OperationModel;
+import io.micronaut.graphql.generator.model.ResultKind;
 import io.micronaut.graphql.generator.model.SelectionModel;
 import io.micronaut.graphql.generator.model.SelectionModel.FragmentSpreadModel;
 import io.micronaut.graphql.generator.model.SelectionModel.SelectedField;
@@ -97,6 +98,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -136,11 +138,15 @@ public final class ClientGenerator {
     private static final GeneratedSources SOURCES = new GeneratedSources(GENERATED_MARKER, "client",
         "rename the operation or type, move the file, or generate the client into another package");
     private static final String SERDEABLE = "Serdeable";
+    private static final String GENERATION_FAILED = "Unable to generate the GraphQL client:";
     private static final Set<String> JSPECIFY_ANNOTATIONS = Set.of("Nullable", "NullMarked");
     private static final Set<String> OPERATION_CONSTANTS = Set.of("OPERATION_NAME", "DOCUMENT");
     private static final String VARIABLES = "Variables";
-    // the scalar of the files of a multipart request
-    private static final String UPLOAD = "Upload";
+    // the types that the client interface imports
+    private static final Set<String> INTERFACE_IMPORTS = Set.of(
+        "GraphQLClient", "GraphQLOperation", "GraphQLVariable", "Publisher", "CompletionStage");
+    // a class file holds a string constant of up to this many bytes, and an annotation takes a constant
+    private static final int MAX_CONSTANT_LENGTH = 65_535;
     // the parameter slots of a method are at most 255 (JVMS 4.3.3), one of them this for a constructor
     private static final int MAX_CONSTRUCTOR_SLOTS = 254;
     // the first identifier of a qualified name, which a type of the same simple name obscures (JLS 6.4.2)
@@ -158,7 +164,8 @@ public final class ClientGenerator {
     private final Set<String> warnings = new TreeSet<>();
     private final List<Problem> unmappedScalars = new ArrayList<>();
     private final Set<String> reportedUnmappedScalars = new HashSet<>();
-    private final List<Problem> uploads = new ArrayList<>();
+    // an operation that the client cannot have is lowered all the same, to find its other problems
+    private boolean unsupported;
     // the records whose canonical constructor would take more parameter slots than the JVM allows
     private final List<Problem> oversized = new ArrayList<>();
 
@@ -172,9 +179,18 @@ public final class ClientGenerator {
         this.classpathScalars = classpathScalars;
         // simple names a nested record must not shadow
         reservedNames.addAll(List.of("String", "Integer", "Double", "Boolean", "Object", "List", SERDEABLE, VARIABLES));
+        // the types that the sources import from other packages
+        Set<String> imported = new HashSet<>();
         if (config.nullability() == NullabilityMode.JSPECIFY) {
-            reservedNames.addAll(JSPECIFY_ANNOTATIONS);
+            imported.addAll(JSPECIFY_ANNOTATIONS);
         }
+        if (config.inputValues()) {
+            imported.add("InputValue");
+        }
+        if (config.clientInterface() != null) {
+            imported.addAll(INTERFACE_IMPORTS);
+        }
+        reservedNames.addAll(imported);
         ClientGeneratorConfig.DEFAULT_SCALARS.values().forEach(reservedNames::add);
         classpathScalars.values().stream()
             .filter(type -> !type.contains("."))
@@ -202,9 +218,7 @@ public final class ClientGenerator {
                 config.scalars().values().stream())
             .forEach(type -> qualifiedNameRoots.addAll(qualifiedNameRoots(type)));
         reservedNames.addAll(qualifiedNameRoots);
-        if (config.nullability() == NullabilityMode.JSPECIFY) {
-            qualifiedNameRoots.addAll(JSPECIFY_ANNOTATIONS);
-        }
+        qualifiedNameRoots.addAll(imported);
         generatedTypes.forEach(name -> typeNames.put(name, JavaNames.type(name, qualifiedNameRoots)));
         reservedNames.addAll(typeNames.values());
     }
@@ -224,25 +238,27 @@ public final class ClientGenerator {
             throw new GraphQLSourceException("Invalid GraphQL operations:", loaded.problems());
         }
         Document document = loaded.document();
-        List<Problem> problems = new ArrayList<>(OperationLoader.validate(schema, document));
-        List<OperationDefinition> operations = document.getDefinitionsOfType(OperationDefinition.class);
-        for (OperationDefinition operation : operations) {
-            if (operation.getName() == null) {
-                problems.add(Problem.of(operation.getSourceLocation(), null,
-                    "Anonymous operation: client generation needs a name for each operation"));
-            }
+        OperationLoader.Validation validation = OperationLoader.validate(schema, document);
+        // invalid operations cannot be lowered; the unsupported ones are reported with what lowering finds
+        if (!validation.invalid().isEmpty()) {
+            throw new GraphQLSourceException(withWarnings("Invalid GraphQL operations:",
+                validation.warnings().stream().map(Problem::format).toList()), validation.problems());
         }
-        if (!problems.isEmpty()) {
-            throw new GraphQLSourceException("Invalid GraphQL operations:", problems);
-        }
+        List<OperationDefinition> operations = document.getDefinitionsOfType(OperationDefinition.class).stream()
+            // the generation fails for an anonymous operation: a name lets it be lowered, to find its other problems
+            .map(operation -> operation.getName() != null ? operation : operation.transform(builder -> builder.name("Anonymous")))
+            .toList();
         Map<String, FragmentDefinition> fragments = new TreeMap<>();
         document.getDefinitionsOfType(FragmentDefinition.class).forEach(fragment -> fragments.put(fragment.getName(), fragment));
-        return new ClientGenerator(config, schema, fragments, ClasspathScalars.load()).generate(operations, emitter);
+        return new ClientGenerator(config, schema, fragments, ClasspathScalars.load()).generate(operations, validation, emitter);
     }
 
-    private Result generate(List<OperationDefinition> operations, SourceEmitter emitter) {
+    private Result generate(List<OperationDefinition> operations, OperationLoader.Validation validation,
+                            SourceEmitter emitter) {
         Map<String, OperationModel> operationModels = new TreeMap<>();
-        List<Problem> problems = new ArrayList<>();
+        List<Problem> problems = new ArrayList<>(validation.unsupported());
+        unsupported = !validation.unsupported().isEmpty();
+        validation.warnings().forEach(warning -> warnings.add(warning.format()));
         operations.stream()
             .sorted(Comparator.comparing(OperationDefinition::getName))
             .forEach(operation -> {
@@ -254,7 +270,6 @@ public final class ClientGenerator {
                     operationModels.put(className, lowerOperation(operation, className));
                 }
             });
-        failOnProblems(problems);
         // the default style writes no type for a fragment, so a problem that only such a type has is none of its users:
         // another generator collects those
         ClientGenerator fragmentGenerator = emitter instanceof SourceGenClientEmitter
@@ -276,25 +291,78 @@ public final class ClientGenerator {
             EnumModel enumModel = lowerEnum((GraphQLEnumType) schema.getType(enumName));
             enumModels.put(enumModel.javaName(), enumModel);
         }
-        failOnProblems(uploads);
-        failOnProblems(unmappedScalars);
-        failOnProblems(oversized);
+        ClientInterfaceModel clientInterface = lowerInterface(operations, operationModels, problems);
+        problems.addAll(unmappedScalars);
+        problems.addAll(oversized);
+        failOnProblems(problems);
 
         List<SourceFile> sources = emitter.emit(new GeneratorModel(
             config.packageName(),
             List.copyOf(enumModels.values()),
             List.copyOf(inputModels.values()),
-            new ClientModel(config.serdeable(), config.nullability(), List.copyOf(operationModels.values()), fragmentModels),
+            new ClientModel(config.serdeable(), config.nullability(), List.copyOf(operationModels.values()), fragmentModels,
+                clientInterface),
             null
         ));
-        return new Result(SOURCES.write(config.outputDirectory(), config.packageName(), config.style(), sources, config.baseDir()),
-            List.copyOf(warnings));
+        try {
+            return new Result(SOURCES.write(config.outputDirectory(), config.packageName(), config.style(), sources, config.baseDir()),
+                List.copyOf(warnings));
+        } catch (GraphQLSourceException e) {
+            throw new GraphQLSourceException(withWarnings(GENERATION_FAILED, warnings), e.getProblems());
+        }
     }
 
-    private static void failOnProblems(List<Problem> problems) {
-        if (!problems.isEmpty()) {
-            throw new GraphQLSourceException("Unable to generate the GraphQL client:", problems);
+    /**
+     * The methods of the client interface. An operation that selects one root field returns the value of that field,
+     * which is what the client does without a path, and one that selects several returns the record of the data.
+     */
+    private @Nullable ClientInterfaceModel lowerInterface(List<OperationDefinition> operations,
+                                                          Map<String, OperationModel> operationModels,
+                                                          List<Problem> problems) {
+        ClientGeneratorConfig.ClientInterface options = config.clientInterface();
+        if (options == null) {
+            return null;
         }
+        if (reservedNames.contains(options.name()) || operationModels.containsKey(options.name())) {
+            problems.add(new Problem(null, 0, 0, "The client interface " + options.name()
+                + " has the name of a type that the generated sources use: choose another name"));
+        }
+        Map<String, SourceLocation> locations = new HashMap<>();
+        operations.forEach(operation -> locations.put(operation.getName(), operation.getSourceLocation()));
+        Map<String, String> methodNames = new HashMap<>();
+        List<ClientInterfaceModel.MethodModel> methods = new ArrayList<>();
+        for (Map.Entry<String, OperationModel> entry : operationModels.entrySet()) {
+            OperationModel operation = entry.getValue();
+            String name = operation.graphQLName();
+            String methodName = JavaNames.member(Character.toLowerCase(name.charAt(0)) + name.substring(1));
+            String other = methodNames.put(methodName, name);
+            if (other != null) {
+                problems.add(Problem.of(locations.get(name), null, "The operations " + other + " and " + name
+                    + " would both be the method " + methodName + " of " + options.name() + ": rename one"));
+            }
+            if (JavaText.constantLength(operation.document()) > MAX_CONSTANT_LENGTH) {
+                problems.add(Problem.of(locations.get(name), null, "The document of the operation " + name
+                    + " is longer than the 65,535 bytes that an annotation of " + options.name() + " can hold"));
+            }
+            List<SelectedField> fields = operation.data().fields();
+            TypeRef result = fields.size() == 1 ? fields.get(0).field().type()
+                : new TypeRef.ClassRef(config.packageName() + "." + entry.getKey(), false, false);
+            methods.add(new ClientInterfaceModel.MethodModel(methodName, name, result,
+                operation.kind() == OperationKind.SUBSCRIPTION ? ResultKind.PUBLISHER : options.results()));
+        }
+        return new ClientInterfaceModel(options.name(), options.clientId(), options.schema(), methods);
+    }
+
+    private void failOnProblems(List<Problem> problems) {
+        if (!problems.isEmpty()) {
+            throw new GraphQLSourceException(withWarnings(GENERATION_FAILED, warnings), problems);
+        }
+    }
+
+    // a failed generation has no result to carry the warnings, so its message does
+    private static String withWarnings(String summary, Collection<String> warnings) {
+        return Stream.concat(warnings.stream().map(warning -> "warning: " + warning), Stream.of(summary))
+            .collect(Collectors.joining(System.lineSeparator()));
     }
 
     /**
@@ -360,17 +428,16 @@ public final class ClientGenerator {
             new ArrayDeque<>(), Set.of(VARIABLES), OPERATION_CONSTANTS);
         List<InputFieldModel> variables = new ArrayList<>();
         for (VariableDefinition variable : operation.getVariableDefinitions()) {
-            checkNoUpload(schema.getType(TypeInfo.typeInfo(variable.getType()).getName()),
-                "The variable $" + variable.getName() + " of the operation " + operation.getName(), variable);
             variables.add(new InputFieldModel(new FieldModel(
                 JavaNames.member(variable.getName()),
                 variable.getName(),
                 variableTypeRef(variable.getType()),
-                null), Presence.WRITE));
+                null), config.inputValues() && !(variable.getType() instanceof NonNullType)
+                    ? Presence.OMITTABLE : Presence.WRITE));
         }
         checkConstructorSize(inputFields(variables), className + "." + VARIABLES,
-            "declare fewer variables in the operation, for example with an input object");
-        checkConstructorSize(data, className);
+            "declare fewer variables in the operation, for example with an input object", operation.getSourceLocation());
+        checkConstructorSize(data, className, operation.getSourceLocation());
         return new OperationModel(operation.getName(), kind, AstPrinter.printAstCompact(operationDocument(operation)), variables, data);
     }
 
@@ -593,32 +660,31 @@ public final class ClientGenerator {
     private InputModel lowerInput(GraphQLInputObjectType input) {
         List<InputFieldModel> fields = new ArrayList<>();
         for (GraphQLInputObjectField field : input.getFieldDefinitions()) {
-            checkNoUpload(GraphQLTypeUtil.unwrapAll(field.getType()), "The input field " + input.getName() + "." + field.getName(),
-                field.getDefinition());
-            boolean omitNull = input.isOneOf() || field.hasSetDefaultValue() && !GraphQLTypeUtil.isNonNull(field.getType());
             fields.add(new InputFieldModel(new FieldModel(
                 JavaNames.member(field.getName()),
                 field.getName(),
                 schemaTypeRef(field.getType(), null, input.getName(), field.getName(), false, false),
-                field.getDescription()), omitNull ? Presence.OMIT_NULL : Presence.WRITE));
+                field.getDescription()), presence(input, field)));
         }
         String javaName = typeNames.get(input.getName());
         checkConstructorSize(inputFields(fields), javaName, "the record of an input object has a component for each field it"
-            + " declares in the schema, whatever the operations set, so " + input.getName() + " needs fewer fields in the schema");
+            + " declares in the schema, whatever the operations set, so " + input.getName() + " needs fewer fields in the schema",
+            input.getDefinition() == null ? null : input.getDefinition().getSourceLocation());
         return new InputModel(javaName, input.getName(), input.getDescription(), fields);
     }
 
-    /**
-     * @param type       the type of a variable or of a field of an input object, without its lists
-     * @param what       the variable or field, for the message
-     * @param definition its definition, if the schema has it
-     */
-    private void checkNoUpload(@Nullable GraphQLType type, String what, @Nullable Node<?> definition) {
-        if (type instanceof GraphQLScalarType scalar && UPLOAD.equals(scalar.getName())) {
-            uploads.add(Problem.of(definition == null ? null : definition.getSourceLocation(), null, what + " takes an Upload, but the"
-                + " generated client does not support uploads: its records are the JSON of a request. Send the file in a multipart request"
-                + " with an HTTP client"));
+    private Presence presence(GraphQLInputObjectType input, GraphQLInputObjectField field) {
+        // a @oneOf input takes one field, and no null for another
+        if (input.isOneOf()) {
+            return Presence.OMIT_NULL;
         }
+        if (GraphQLTypeUtil.isNonNull(field.getType())) {
+            return Presence.WRITE;
+        }
+        if (config.inputValues()) {
+            return Presence.OMITTABLE;
+        }
+        return field.hasSetDefaultValue() ? Presence.OMIT_NULL : Presence.WRITE;
     }
 
     private EnumModel lowerEnum(GraphQLEnumType enumType) {
@@ -634,23 +700,24 @@ public final class ClientGenerator {
         return fields.stream().map(InputFieldModel::field).toList();
     }
 
-    private void checkConstructorSize(SelectionModel selection, String qualifiedName) {
+    private void checkConstructorSize(SelectionModel selection, String qualifiedName, @Nullable SourceLocation location) {
         checkConstructorSize(selection.fields().stream().map(SelectedField::field).toList(), qualifiedName,
-            "select fewer fields in this selection set");
+            "select fewer fields in this selection set", location);
         for (SelectedField field : selection.fields()) {
             if (field.selection() != null) {
-                checkConstructorSize(field.selection(), qualifiedName + "." + field.selection().javaName());
+                checkConstructorSize(field.selection(), qualifiedName + "." + field.selection().javaName(), location);
             }
         }
     }
 
-    private void checkConstructorSize(List<FieldModel> components, String qualifiedName, String advice) {
+    private void checkConstructorSize(List<FieldModel> components, String qualifiedName, String advice,
+                                      @Nullable SourceLocation location) {
         int slots = 0;
         for (FieldModel component : components) {
             slots += component.type() instanceof TypeRef.Primitive p && ("long".equals(p.name()) || "double".equals(p.name())) ? 2 : 1;
         }
         if (slots > MAX_CONSTRUCTOR_SLOTS) {
-            oversized.add(new Problem(null, 0, 0, "The record " + qualifiedName + " would need " + slots
+            oversized.add(Problem.of(location, null, "The record " + qualifiedName + " would need " + slots
                 + " constructor parameter slots for its " + components.size() + " components, more than the "
                 + MAX_CONSTRUCTOR_SLOTS + " the JVM allows (two for a long or a double): " + advice));
         }
@@ -667,7 +734,7 @@ public final class ClientGenerator {
             return new TypeRef.ListRef(schemaTypeRef(list.getWrappedType(), nestedFqn, parentTypeName, fieldName, false, true), nullable);
         }
         if (type instanceof GraphQLScalarType scalar) {
-            return scalarTypeRef(scalar.getName(), parentTypeName, fieldName, nullable, inTypeArgument);
+            return scalarTypeRef(scalar, parentTypeName, fieldName, nullable, inTypeArgument);
         }
         if (type instanceof GraphQLEnumType enumType) {
             enums.add(enumType.getName());
@@ -699,15 +766,21 @@ public final class ClientGenerator {
         return schemaTypeRef(schemaType, null, null, null, nonNull, inTypeArgument);
     }
 
-    private TypeRef scalarTypeRef(String scalar, @Nullable String parentTypeName, @Nullable String fieldName,
+    private TypeRef scalarTypeRef(GraphQLScalarType scalarType, @Nullable String parentTypeName, @Nullable String fieldName,
                                   boolean nullable, boolean inTypeArgument) {
+        String scalar = scalarType.getName();
         String javaType = (parentTypeName != null && fieldName != null)
             ? config.javaTypeOfFieldScalar(parentTypeName, fieldName, scalar, classpathScalars)
             : config.javaTypeOfScalar(scalar, classpathScalars);
         if (javaType == null) {
+            if (unsupported && "Upload".equals(scalar)) {
+                // the upload is reported as such
+                return new TypeRef.ClassRef("java.lang.Object", false, nullable);
+            }
             if (config.failOnUnmappedScalars()) {
                 if (reportedUnmappedScalars.add(scalar)) {
-                    unmappedScalars.add(new Problem(null, 0, 0,
+                    unmappedScalars.add(Problem.of(
+                        scalarType.getDefinition() == null ? null : scalarType.getDefinition().getSourceLocation(), null,
                         "The scalar " + scalar + " has no Java type mapping. Configure it in scalars or add it to "
                             + ClientGeneratorConfig.SCALARS_RESOURCE));
                 }

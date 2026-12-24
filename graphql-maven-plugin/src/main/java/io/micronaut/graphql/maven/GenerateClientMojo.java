@@ -108,6 +108,40 @@ public class GenerateClientMojo extends AbstractGraphQLMojo {
     String style = ClientGeneratorConfig.DEFAULT_STYLE;
 
     /**
+     * Whether nullable variables and input fields are generated as {@code io.micronaut.graphql.InputValue}, which
+     * the project then needs from {@code io.micronaut.graphql:micronaut-graphql-annotations}.
+     */
+    @Parameter(property = "graphql.inputValues", defaultValue = "false")
+    boolean inputValues;
+
+    /**
+     * The name of a {@code @GraphQLClient} interface to generate with a method per operation. With {@code clientId}
+     * it turns the interface on, which needs {@code serdeable}.
+     */
+    @Parameter(property = "graphql.interfaceName")
+    String interfaceName;
+
+    /**
+     * The URL or the id of the service of the interface.
+     */
+    @Parameter(property = "graphql.clientId")
+    String clientId;
+
+    /**
+     * The schema file, in the client directory of the annotation processor, that it checks the operations of the
+     * interface against; none by default.
+     */
+    @Parameter(property = "graphql.interfaceSchema")
+    String interfaceSchema;
+
+    /**
+     * How queries and mutations of the interface give their result: {@code plain}, {@code CompletionStage} or
+     * {@code Publisher}.
+     */
+    @Parameter(property = "graphql.interfaceResults", defaultValue = "plain")
+    String interfaceResults = "plain";
+
+    /**
      * The directory of the generated sources.
      */
     @Parameter(property = "graphql.outputDirectory", defaultValue = "${project.build.directory}/generated-sources/graphql")
@@ -150,7 +184,8 @@ public class GenerateClientMojo extends AbstractGraphQLMojo {
         try {
             result = ClientGenerator.generate(new ClientGeneratorConfig(schema, List.of(operationsDirectory.toPath()),
                 outputDirectory.toPath(), packageName, serdeable, scalars == null ? Map.of() : scalars, baseDirectory(),
-                NullabilityMode.parse(nullability), failOnUnmappedScalars, style));
+                NullabilityMode.parse(nullability), failOnUnmappedScalars, style, inputValues,
+                ClientGeneratorConfig.ClientInterface.of(interfaceName, clientId, interfaceSchema, interfaceResults)));
         } catch (GraphQLSourceException e) {
             throw new MojoFailureException(e.getMessage(), e);
         }

@@ -1,5 +1,8 @@
 package io.micronaut.graphql.maven;
 
+import java.util.ArrayList;
+import org.apache.maven.plugin.logging.SystemStreamLog;
+import org.apache.maven.plugin.logging.Log;
 import org.apache.maven.model.Build;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.MojoFailureException;
@@ -71,6 +74,28 @@ class GraphQLMojoTest {
     }
 
     @Test
+    void anUnusedFragmentIsAWarningOfValidationAndGeneration() throws Exception {
+        write("src/main/graphql/book.graphql", "query GetBook { book(id: 1) { id } }\nfragment Unused on Book { id }");
+        List<String> warnings = new ArrayList<>();
+        Log log = new SystemStreamLog() {
+            @Override
+            public void warn(CharSequence content) {
+                warnings.add(content.toString());
+            }
+        };
+        ValidateMojo validate = validate();
+        validate.setLog(log);
+        GenerateClientMojo generate = generateClient();
+        generate.setLog(log);
+
+        validate.execute();
+        generate.execute();
+
+        assertEquals(2, warnings.size(), warnings.toString());
+        warnings.forEach(warning -> assertTrue(warning.startsWith("src/main/graphql/book.graphql:2:1: "), warning));
+    }
+
+    @Test
     void validateFailsWithTheLocationOfEachProblem() throws Exception {
         write("src/main/graphql/book.graphql", "query GetBook {\n  book(id: 1) {\n    isbn\n  }\n}\n");
 
@@ -120,6 +145,25 @@ class GraphQLMojoTest {
                 assertTrue(e.getMessage().contains("No GraphQL schema files found in [" + missing + "]"), e.getMessage());
             }
         }
+    }
+
+    @Test
+    void generatesInputValuesByOption() throws Exception {
+        write("remote/books.graphqls", "type Query { books(title: String): [String] }");
+        write("src/main/graphql/books.graphql", "query Books($title: String) { books(title: $title) }");
+        GenerateClientMojo mojo = generateClient();
+        mojo.clientSchemaFiles = List.of(dir.resolve("remote").toFile());
+        mojo.inputValues = true;
+        mojo.serdeable = true;
+        mojo.interfaceName = "BooksClient";
+        mojo.clientId = "books";
+
+        mojo.execute();
+
+        String query = Files.readString(dir.resolve("target/generated-sources/graphql/example/client/BooksQuery.java"));
+        assertTrue(query.contains("InputValue<String> title"), query);
+        String client = Files.readString(dir.resolve("target/generated-sources/graphql/example/client/BooksClient.java"));
+        assertTrue(client.contains("@GraphQLClient("), client);
     }
 
     @Test
@@ -362,7 +406,8 @@ class GraphQLMojoTest {
     @Test
     void generateClientAddsTheCompileSourceRoot() throws Exception {
         GenerateClientMojo mojo = generateClient();
-        mojo.scalars = Map.of("Date", "java.time.LocalDate");
+        mojo.scalars = Map.of("Stamp", "java.time.LocalDate");
+        write("src/main/resources/graphql/schema.graphqls", SCHEMA.replace("Date", "Stamp"));
         mojo.execute();
         assertTrue(project.getCompileSourceRoots().isEmpty(), "skipped without operations");
 

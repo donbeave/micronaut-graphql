@@ -17,6 +17,7 @@ package io.micronaut.graphql.generator.client;
 
 import graphql.Scalars;
 import io.micronaut.graphql.generator.model.NullabilityMode;
+import io.micronaut.graphql.generator.model.ResultKind;
 import io.micronaut.graphql.generator.model.SourceEmitter;
 import org.jspecify.annotations.Nullable;
 
@@ -53,6 +54,11 @@ import java.util.TreeMap;
  * @param failOnUnmappedScalars whether an unmapped custom scalar causes generation to fail instead of
  *                              generating {@code Object} with a warning
  * @param style                 the {@link SourceEmitter#name()} style to use, defaulting to {@value #DEFAULT_STYLE}
+ * @param inputValues           whether the nullable variables and fields of input objects are generated as
+ *                              {@code io.micronaut.graphql.InputValue}, which tells a value that is left out from a
+ *                              {@code null}, except the fields of {@code @oneOf} inputs; {@code false} by default
+ * @param clientInterface       the {@code @GraphQLClient} interface to write for the operations, or {@code null}
+ *                              for none
  * @since 6.0.0
  */
 public record ClientGeneratorConfig(
@@ -65,18 +71,28 @@ public record ClientGeneratorConfig(
     @Nullable Path baseDir,
     NullabilityMode nullability,
     boolean failOnUnmappedScalars,
-    String style
+    String style,
+    boolean inputValues,
+    @Nullable ClientInterface clientInterface
 ) {
 
     /**
-     * The Java types of the built-in scalars.
+     * The Java types of the scalars of the GraphQL specification, and of the scalars that Micronaut GraphQL
+     * provides to code-first schemas. A {@code Time} can have an offset or not, so it is a {@code String}.
      */
-    public static final Map<String, String> DEFAULT_SCALARS = Map.of(
-        Scalars.GraphQLID.getName(), "String",
-        Scalars.GraphQLInt.getName(), "Integer",
-        Scalars.GraphQLFloat.getName(), "Double",
-        Scalars.GraphQLBoolean.getName(), "Boolean",
-        Scalars.GraphQLString.getName(), "String"
+    public static final Map<String, String> DEFAULT_SCALARS = Map.ofEntries(
+        Map.entry(Scalars.GraphQLID.getName(), "String"),
+        Map.entry(Scalars.GraphQLInt.getName(), "Integer"),
+        Map.entry(Scalars.GraphQLFloat.getName(), "Double"),
+        Map.entry(Scalars.GraphQLBoolean.getName(), "Boolean"),
+        Map.entry(Scalars.GraphQLString.getName(), "String"),
+        Map.entry("Long", "java.lang.Long"),
+        Map.entry("BigInteger", "java.math.BigInteger"),
+        Map.entry("BigDecimal", "java.math.BigDecimal"),
+        Map.entry("Date", "java.time.LocalDate"),
+        Map.entry("Time", "String"),
+        Map.entry("LocalDateTime", "java.time.LocalDateTime"),
+        Map.entry("DateTime", "java.time.OffsetDateTime")
     );
 
     /**
@@ -113,6 +129,11 @@ public record ClientGeneratorConfig(
         scalars = Map.copyOf(new LinkedHashMap<>(scalars));
         nullability = nullability == null ? NullabilityMode.JSPECIFY : nullability;
         style = (style == null || style.isBlank()) ? DEFAULT_STYLE : style.strip();
+        // the client reads its results with Micronaut Serialization
+        if (clientInterface != null && !serdeable) {
+            throw new IllegalArgumentException("The client interface " + clientInterface.name()
+                + " needs serdeable: enable it, or remove the interface name");
+        }
     }
 
     /**
@@ -137,7 +158,7 @@ public record ClientGeneratorConfig(
         @Nullable Path baseDir
     ) {
         this(schemaSources, operationSources, outputDirectory, packageName, serdeable, scalars, baseDir,
-            NullabilityMode.JSPECIFY, false, DEFAULT_STYLE);
+            NullabilityMode.JSPECIFY, false, DEFAULT_STYLE, false, null);
     }
 
     /**
@@ -258,5 +279,53 @@ public record ClientGeneratorConfig(
                 + ": '" + entry + "'. Expected fully.qualified.Type=ScalarName");
         }
         scalars.putIfAbsent(scalarName, javaType);
+    }
+
+    /**
+     * The interface to write for the operations: a {@code @GraphQLClient} of
+     * {@code io.micronaut.graphql:micronaut-graphql-client} with a method per operation.
+     *
+     * @param name     the simple name of the interface, in the package of the generated types
+     * @param clientId the URL or the id of the service
+     * @param schema   the schema file that the annotation processor checks the operations against, in its client
+     *                 directory, or an empty string for none, as the generator checks them already
+     * @param results  how queries and mutations give their result
+     */
+    public record ClientInterface(String name, String clientId, String schema, ResultKind results) {
+
+        /**
+         * Canonical compact constructor.
+         */
+        public ClientInterface {
+            if (!SourceVersion.isIdentifier(name) || SourceVersion.isKeyword(name)) {
+                throw new IllegalArgumentException("Invalid name of the GraphQL client interface: " + name);
+            }
+            if (clientId.isBlank()) {
+                throw new IllegalArgumentException("The client interface " + name + " needs the id of its client");
+            }
+        }
+
+        /**
+         * The interface of the options of a build, which has one when it names it and its client.
+         *
+         * @param name     the name, or {@code null}
+         * @param clientId the URL or the id of the service, or {@code null}
+         * @param schema   the schema file, or {@code null} for none
+         * @param results  {@code plain}, {@code CompletionStage} or {@code Publisher}, or {@code null} for {@code plain}
+         * @return the interface, or {@code null} without a name and a client id
+         * @throws IllegalArgumentException if only one of the two is given, or a value is invalid
+         */
+        public static @Nullable ClientInterface of(@Nullable String name, @Nullable String clientId,
+                                                   @Nullable String schema, @Nullable String results) {
+            String interfaceName = name == null ? "" : name.strip();
+            String id = clientId == null ? "" : clientId.strip();
+            if (interfaceName.isEmpty() && id.isEmpty()) {
+                return null;
+            }
+            if (interfaceName.isEmpty()) {
+                throw new IllegalArgumentException("The GraphQL client " + id + " needs the name of its interface");
+            }
+            return new ClientInterface(interfaceName, id, schema == null ? "" : schema.strip(), ResultKind.parse(results));
+        }
     }
 }

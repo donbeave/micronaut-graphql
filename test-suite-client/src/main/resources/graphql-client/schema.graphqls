@@ -9,6 +9,7 @@ union Item = Book | Film
 type Mutation {
     addBook(input: BookInput!): Book!
     updateBook(id: ID!, patch: BookPatch!): String!
+    editBook(edit: BookEdit!, note: String): String!
 }
 
 type Subscription {
@@ -23,6 +24,13 @@ type Book {
 
 type Film {
     minutes: Int!
+}
+
+input BookEdit {
+    must: Int!
+    title: String
+    tags: [String!]
+    next: BookEdit
 }
 
 input BookPatch {

@@ -16,6 +16,7 @@
 package io.micronaut.graphql.generator.client;
 
 import io.micronaut.graphql.generator.JavaText;
+import io.micronaut.graphql.generator.model.ClientInterfaceModel;
 import io.micronaut.graphql.generator.model.ClientModel;
 import io.micronaut.graphql.generator.model.EnumModel;
 import io.micronaut.graphql.generator.model.EnumModel.EnumValueModel;
@@ -26,6 +27,7 @@ import io.micronaut.graphql.generator.model.InputFieldModel.Presence;
 import io.micronaut.graphql.generator.model.InputModel;
 import io.micronaut.graphql.generator.model.NullabilityMode;
 import io.micronaut.graphql.generator.model.OperationModel;
+import io.micronaut.graphql.generator.model.ResultKind;
 import io.micronaut.graphql.generator.model.SelectionModel;
 import io.micronaut.graphql.generator.model.SelectionModel.SelectedField;
 import io.micronaut.graphql.generator.model.SourceEmitter;
@@ -36,7 +38,10 @@ import io.micronaut.sourcegen.JavaPoetSourceGenerator;
 import io.micronaut.sourcegen.model.AnnotationDef;
 import io.micronaut.sourcegen.model.ClassTypeDef;
 import io.micronaut.sourcegen.model.EnumDef;
+import io.micronaut.sourcegen.model.InterfaceDef;
+import io.micronaut.sourcegen.model.MethodDef;
 import io.micronaut.sourcegen.model.ObjectDef;
+import io.micronaut.sourcegen.model.ParameterDef;
 import io.micronaut.sourcegen.model.PropertyDef;
 import io.micronaut.sourcegen.model.RecordDef;
 import io.micronaut.sourcegen.model.TypeDef;
@@ -46,9 +51,11 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -65,10 +72,14 @@ public final class SourceGenClientEmitter implements SourceEmitter {
     private static final String JSON_PROPERTY_ANNOTATION = "com.fasterxml.jackson.annotation.JsonProperty";
     private static final String JSON_INCLUDE_ANNOTATION = "com.fasterxml.jackson.annotation.JsonInclude";
     private static final String NULLABLE_ANNOTATION = "org.jspecify.annotations.Nullable";
+    private static final String INPUT_VALUE = "io.micronaut.graphql.InputValue";
+    private static final String CLIENT_ANNOTATIONS = "io.micronaut.graphql.client.annotation.";
     private static final String STRING = "String";
     private static final Set<String> LANG_TYPES = Set.of(
         STRING, "Object", "Boolean", "Byte", "Short", "Character", "Integer", "Long", "Float", "Double"
     );
+    // the bytes of a string constant in a class file
+    private static final int MAX_CONSTANT_LENGTH = 65_535;
     // the characters of a string literal, of up to 3 bytes each in the modified UTF-8 of a class file
     private static final int MAX_LITERAL_CHARS = 65_535 / 3;
     private static final String INDENT = "  ";
@@ -78,10 +89,9 @@ public final class SourceGenClientEmitter implements SourceEmitter {
     private static final AnnotationDef NULLABLE_DEF =
         AnnotationDef.builder(ClassTypeDef.of(NULLABLE_ANNOTATION)).build();
     private static final ClassTypeDef INCLUDE_TYPE = ClassTypeDef.of(JSON_INCLUDE_ANNOTATION + "$Include", true);
-    private static final AnnotationDef INCLUDE_NON_NULL_DEF =
-        AnnotationDef.builder(ClassTypeDef.of(JSON_INCLUDE_ANNOTATION))
-            .addMember("value", INCLUDE_TYPE.getStaticField("NON_NULL", INCLUDE_TYPE))
-            .build();
+    private static final AnnotationDef INCLUDE_NON_NULL_DEF = include("NON_NULL");
+    // an InputValue is absent when it is omitted, whatever the inclusion of the mapper, and not when it is null
+    private static final AnnotationDef INCLUDE_NON_ABSENT_DEF = include("NON_ABSENT");
 
     private final JavaPoetSourceGenerator generator = new JavaPoetSourceGenerator();
 
@@ -90,6 +100,12 @@ public final class SourceGenClientEmitter implements SourceEmitter {
      */
     public SourceGenClientEmitter() {
         // for the service loader, which needs a public constructor
+    }
+
+    private static AnnotationDef include(String value) {
+        return AnnotationDef.builder(ClassTypeDef.of(JSON_INCLUDE_ANNOTATION))
+            .addMember("value", INCLUDE_TYPE.getStaticField(value, INCLUDE_TYPE))
+            .build();
     }
 
     @Override
@@ -137,7 +153,71 @@ public final class SourceGenClientEmitter implements SourceEmitter {
             rendered = injectEnumConstantJsonProperties(rendered, enumModel, model.client().serdeable());
             files.add(new SourceFile(packageName, fileName(enumModel.javaName()), rendered));
         }
+        ClientInterfaceModel clientInterface = client.clientInterface();
+        if (clientInterface != null) {
+            files.add(new SourceFile(packageName, fileName(clientInterface.javaName()),
+                renderInterface(clientInterface, client.operations(), model, packageTypeNames)));
+        }
         return files;
+    }
+
+    private String renderInterface(ClientInterfaceModel client, List<OperationModel> operations, GeneratorModel model,
+                                   Set<String> packageTypeNames) {
+        String packageName = model.packageName();
+        Map<String, OperationModel> byName = new HashMap<>();
+        operations.forEach(operation -> byName.put(operation.graphQLName(), operation));
+        InterfaceDef.InterfaceDefBuilder builder = InterfaceDef.builder(packageName + "." + client.javaName())
+            .addModifiers(Modifier.PUBLIC)
+            .addAnnotation(AnnotationDef.builder(ClassTypeDef.of(CLIENT_ANNOTATIONS + "GraphQLClient"))
+                .addMember("value", client.clientId())
+                .addMember("schema", client.schema())
+                .build())
+            .addJavadoc(JavaText.javadoc("The operations of the GraphQL client {@code " + client.clientId() + "}."));
+        Set<String> refs = new HashSet<>();
+        for (ClientInterfaceModel.MethodModel method : client.methods()) {
+            OperationModel operation = byName.get(method.operationName());
+            ClassTypeDef operationType = ClassTypeDef.of(packageName + "." + operation.data().javaName());
+            MethodDef.MethodDefBuilder methodBuilder = MethodDef.builder(method.javaName())
+                .addModifiers(Modifier.PUBLIC, Modifier.ABSTRACT)
+                .addJavadoc(JavaText.javadoc("The {@code " + operation.graphQLName() + "} "
+                    + operation.kind().name().toLowerCase(Locale.ROOT) + "."))
+                .addAnnotation(AnnotationDef.builder(ClassTypeDef.of(CLIENT_ANNOTATIONS + "GraphQLOperation"))
+                    .addMember("value", operationType.getStaticField("DOCUMENT", TypeDef.STRING))
+                    .build());
+            for (InputFieldModel variable : operation.variables()) {
+                ParameterDef.ParameterDefBuilder parameter = ParameterDef.builder(variable.field().javaName(),
+                    componentType(variable, model));
+                if (!variable.field().javaName().equals(variable.field().graphQLName())) {
+                    parameter.addAnnotation(AnnotationDef.builder(ClassTypeDef.of(CLIENT_ANNOTATIONS + "GraphQLVariable"))
+                        .addMember("value", variable.field().graphQLName())
+                        .build());
+                }
+                methodBuilder.addParameter(parameter.build());
+                collectReferencedTypes(variable.field().type(), refs);
+            }
+            collectReferencedTypes(method.resultType(), refs);
+            builder.addMethod(methodBuilder.returns(returnType(method, model.client().nullability())).build());
+        }
+        return qualifyShadowedLangTypes(write(builder.build()), refs, Set.of(), packageName, packageTypeNames);
+    }
+
+    private TypeDef returnType(ClientInterfaceModel.MethodModel method, NullabilityMode nullability) {
+        TypeDef type = toTypeDef(method.resultType(), nullability, nullability);
+        if (method.resultKind() == ResultKind.PLAIN) {
+            return type;
+        }
+        // a type argument is never a primitive
+        TypeDef argument = type instanceof TypeDef.Primitive primitive ? primitive.wrapperType() : type;
+        return TypeDef.parameterized(ClassTypeDef.of(method.resultKind() == ResultKind.PUBLISHER
+            ? "org.reactivestreams.Publisher" : "java.util.concurrent.CompletionStage"), argument);
+    }
+
+    private TypeDef componentType(InputFieldModel component, GeneratorModel model) {
+        TypeRef type = component.field().type();
+        // the InputValue is never null, and neither is the type argument: it holds the null itself
+        return component.presence() == Presence.OMITTABLE
+            ? TypeDef.parameterized(ClassTypeDef.of(INPUT_VALUE), toTypeDef(type, NullabilityMode.NONE, model.client().nullability()))
+            : toTypeDef(type, model.client().nullability(), model.client().nullability());
     }
 
     private static RecordModel operationRecord(OperationModel operation) {
@@ -165,8 +245,13 @@ public final class SourceGenClientEmitter implements SourceEmitter {
     }
 
     private String renderRecord(RecordModel recordModel, GeneratorModel model, Set<String> packageTypeNames) {
-        String rendered = write(buildRecordDef(model.packageName() + "." + recordModel.name(), recordModel, model));
-        return qualifyShadowedLangTypes(rendered, recordModel, model.packageName(), packageTypeNames);
+        String rendered = injectNullChecks(write(buildRecordDef(model.packageName() + "." + recordModel.name(), recordModel, model)),
+            recordModel);
+        Set<String> refs = new HashSet<>();
+        collectReferencedTypes(recordModel, refs);
+        Set<String> nestedNames = new HashSet<>();
+        collectNestedNames(recordModel, nestedNames);
+        return qualifyShadowedLangTypes(rendered, refs, nestedNames, model.packageName(), packageTypeNames);
     }
 
     private static String fileName(String typeName) {
@@ -183,14 +268,15 @@ public final class SourceGenClientEmitter implements SourceEmitter {
         for (InputFieldModel recordComponent : record.components()) {
             FieldModel component = recordComponent.field();
             PropertyDef.PropertyDefBuilder propBuilder = PropertyDef.builder(component.javaName())
-                .ofType(toTypeDef(component.type(), model.client().nullability()));
+                .ofType(componentType(recordComponent, model));
             if (model.client().serdeable() && !component.javaName().equals(component.graphQLName())) {
                 propBuilder.addAnnotation(AnnotationDef.builder(ClassTypeDef.of(JSON_PROPERTY_ANNOTATION))
                     .addMember("value", component.graphQLName())
                     .build());
             }
-            if (model.client().serdeable() && recordComponent.presence() == Presence.OMIT_NULL) {
-                propBuilder.addAnnotation(INCLUDE_NON_NULL_DEF);
+            if (model.client().serdeable() && recordComponent.presence() != Presence.WRITE) {
+                propBuilder.addAnnotation(recordComponent.presence() == Presence.OMITTABLE
+                    ? INCLUDE_NON_ABSENT_DEF : INCLUDE_NON_NULL_DEF);
             }
             builder.addProperty(propBuilder.build());
         }
@@ -219,19 +305,24 @@ public final class SourceGenClientEmitter implements SourceEmitter {
         return builder.build();
     }
 
-    private TypeDef toTypeDef(TypeRef typeRef, NullabilityMode nullability) {
+    /**
+     * @param typeRef  the type
+     * @param outer    the annotations of the type itself
+     * @param elements the annotations of the elements of a list
+     */
+    private TypeDef toTypeDef(TypeRef typeRef, NullabilityMode outer, NullabilityMode elements) {
         return switch (typeRef) {
             case TypeRef.Primitive primitive -> toPrimitive(primitive.name());
             case TypeRef.ClassRef classRef -> {
                 ClassTypeDef raw = ClassTypeDef.of(classRef.qualifiedName(), classRef.nested());
-                yield classRef.nullable() && nullability == NullabilityMode.JSPECIFY
+                yield classRef.nullable() && outer == NullabilityMode.JSPECIFY
                     ? raw.annotated(NULLABLE_DEF)
                     : raw;
             }
             case TypeRef.ListRef listRef -> {
-                TypeDef element = toTypeDef(listRef.element(), nullability);
+                TypeDef element = toTypeDef(listRef.element(), elements, elements);
                 TypeDef parameterized = TypeDef.parameterized(ClassTypeDef.of(List.class), element);
-                yield listRef.nullable() && nullability == NullabilityMode.JSPECIFY
+                yield listRef.nullable() && outer == NullabilityMode.JSPECIFY
                     ? parameterized.annotated(NULLABLE_DEF)
                     : parameterized;
             }
@@ -298,15 +389,55 @@ public final class SourceGenClientEmitter implements SourceEmitter {
         return rendered.substring(0, afterBrace) + "\n" + block + rendered.substring(afterBrace);
     }
 
+    /**
+     * Inserts a compact constructor that rejects {@code null} for the {@code InputValue} components of a record and
+     * of its nested records: the {@code InputValue} holds the {@code null}.
+     *
+     * <p>TODO: replace once Micronaut SourceGen supports compact constructors (not present in 2.2.4).</p>
+     */
+    private static String injectNullChecks(String rendered, RecordModel record) {
+        String result = rendered;
+        for (RecordModel nested : record.nested()) {
+            result = injectNullChecks(result, nested);
+        }
+        List<String> omittable = record.components().stream()
+            .filter(component -> component.presence() == Presence.OMITTABLE)
+            .map(component -> component.field().javaName())
+            .toList();
+        if (omittable.isEmpty()) {
+            return result;
+        }
+        Matcher matcher = Pattern.compile("(?m)^( *)public record " + Pattern.quote(record.name()) + "\\(").matcher(result);
+        if (!matcher.find()) {
+            throw new IllegalStateException("No record " + record.name() + " in the generated source");
+        }
+        String indent = matcher.group(1) + INDENT;
+        StringBuilder constructor = new StringBuilder("\n")
+            .append(indent).append("public ").append(record.name()).append(" {\n");
+        for (String name : omittable) {
+            constructor.append(indent).append(INDENT).append("if (").append(name).append(" == null) {\n")
+                .append(indent).append(INDENT).append(INDENT).append("throw new NullPointerException(")
+                .append(JavaText.literal(name + " is null: use InputValue.omitted() to leave it out, "
+                    + "or InputValue.nullValue() to send null"))
+                .append(");\n")
+                .append(indent).append(INDENT).append("}\n");
+        }
+        constructor.append(indent).append("}\n");
+        int afterBrace = openingBrace(result, matcher.start()) + 1;
+        return result.substring(0, afterBrace) + constructor + result.substring(afterBrace);
+    }
+
     private static int findTopLevelRecordOpeningBrace(String rendered) {
         Matcher matcher = Pattern.compile("(?m)^public record\\b").matcher(rendered);
-        if (!matcher.find()) {
-            return -1;
-        }
+        return matcher.find() ? openingBrace(rendered, matcher.start()) : -1;
+    }
+
+    // the brace that opens the body of the record declared at a position
+    private static int openingBrace(String rendered, int declaration) {
         int parenDepth = 0;
         boolean inString = false;
         boolean escaped = false;
-        for (int i = matcher.start(); i < rendered.length(); i++) {
+        for (int i = declaration; i < rendered.length(); i++) {
             char c = rendered.charAt(i);
             if (inString) {
                 if (escaped) {
@@ -362,13 +493,9 @@ public final class SourceGenClientEmitter implements SourceEmitter {
      * {@code java.lang.} when the sibling type is not itself referenced in the same file, or writes a
      * bare {@code Long} next to a nested {@code record Long}).
      */
-    private static String qualifyShadowedLangTypes(String source, RecordModel root, String packageName,
-                                                   Set<String> packageTypeNames) {
+    private static String qualifyShadowedLangTypes(String source, Set<String> refs, Set<String> nestedNames,
+                                                   String packageName, Set<String> packageTypeNames) {
         String result = source;
-        Set<String> refs = new HashSet<>();
-        collectReferencedTypes(root, refs);
-        Set<String> nestedNames = new HashSet<>();
-        collectNestedNames(root, nestedNames);
         for (String langType : LANG_TYPES) {
             String langFqn = "java.lang." + langType;
             String pkgFqn = packageName + "." + langType;
@@ -377,7 +504,8 @@ public final class SourceGenClientEmitter implements SourceEmitter {
             if (!refs.contains(langFqn) || (!shadowedByNested && !shadowedBySibling)) {
                 continue;
             }
-            int bodyStart = result.indexOf("\npublic record ");
+            Matcher declaration = Pattern.compile("\npublic (?:record|interface) ").matcher(result);
+            int bodyStart = declaration.find() ? declaration.start() : -1;
             if (bodyStart < 0) {
                 continue;
             }
@@ -589,6 +717,10 @@ public final class SourceGenClientEmitter implements SourceEmitter {
      * with {@link String#concat} in a balanced tree so that each chunk fits the class-file constant-pool limit.
      */
     private static String constantValue(String value) {
+        // a constant expression, which the value of an annotation has to be, where the class file can hold it
+        if (JavaText.constantLength(value) <= MAX_CONSTANT_LENGTH) {
+            return JavaText.literal(value);
+        }
         List<String> chunks = new ArrayList<>();
         for (int start = 0; start < value.length() || start == 0; start += MAX_LITERAL_CHARS) {
             chunks.add(JavaText.literal(value.substring(start, Math.min(value.length(), start + MAX_LITERAL_CHARS))));

@@ -57,12 +57,12 @@ class GeneratorMainTest {
 
     @Test
     void generateClient() {
-        Fixtures.write(dir, "schema.graphqls", Fixtures.SCHEMA);
+        Fixtures.write(dir, "schema.graphqls", Fixtures.SCHEMA.replace("Date", "Stamp"));
         Fixtures.write(dir, "ops/a.graphql", "query A { book(id: 1) { id published } }");
 
         assertEquals(GeneratorMain.OK, run("generate-client", "--schema", dir.resolve("schema.graphqls").toString(),
             "--operations", dir.resolve("ops").toString(), "--output-dir", dir.resolve("out").toString(),
-            "--package", "com.example", "--scalar", "Date=java.time.LocalDate", "--serdeable"));
+            "--package", "com.example", "--scalar", "Stamp=java.time.LocalDate", "--serdeable"));
         String source = Fixtures.read(dir.resolve("out/com/example/AQuery.java"));
         assertTrue(source.contains("@Nullable LocalDate published"), source);
         assertTrue(source.contains("@Serdeable"), source);

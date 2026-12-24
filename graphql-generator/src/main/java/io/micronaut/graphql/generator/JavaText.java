@@ -125,6 +125,19 @@ public final class JavaText {
     }
 
     /**
+     * @param value a string
+     * @return the bytes of the value as a class file constant, in modified UTF-8, which holds at most 65,535
+     */
+    public static int constantLength(String value) {
+        int length = 0;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            length += c > 0 && c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
+        }
+        return length;
+    }
+
+    /**
      * Inserts an annotation before an enum constant of a rendered source, which Micronaut SourceGen 2.2.4
      * cannot write.
      *

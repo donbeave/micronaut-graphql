@@ -16,6 +16,10 @@ dependencies {
     testRuntimeOnly(mnTest.junit.platform.launcher)
     // the tests compile the generated client sources, which use @Serdeable, @JsonProperty and @JsonInclude
     testImplementation(mnSerde.micronaut.serde.api)
+    // the annotations and the Publisher of the client interface, which they have by option
+    testImplementation(projects.micronautGraphqlClient)
+    // InputValue, which they use by option
+    testImplementation(projects.micronautGraphqlAnnotations)
     testRuntimeOnly(mn.jackson.annotations)
     // and the generated server sources, which use @GraphQLName and InputValue
     testImplementation(projects.micronautGraphqlAnnotations)
