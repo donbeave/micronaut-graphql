@@ -17,19 +17,22 @@ package io.micronaut.graphql.processor
 
 import io.micronaut.annotation.processing.test.AbstractTypeElementSpec
 import io.micronaut.annotation.processing.test.JavaParser
+import io.micronaut.inject.BeanDefinition
 import spock.lang.TempDir
 import spock.lang.Unroll
 
 import javax.tools.Diagnostic
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 
 class ClientPolymorphismSpec extends AbstractTypeElementSpec {
 
     static final String SCHEMA = '''
-        type Query { node: Node thing: Thing things: [Thing!]! book: Book }
+        type Query { node: Node thing: Thing things: [Thing!]! book: Book find(q: String): Node shelf: Shelf }
+        type Shelf { item: Node }
         interface Node { id: ID! }
-        type Book implements Node { id: ID! title: String }
+        type Book implements Node { id: ID! title: String related: [Thing!] }
         type Film implements Node { id: ID! minutes: Int }
         union Thing = Book | Film
         '''
@@ -56,6 +59,14 @@ class ClientPolymorphismSpec extends AbstractTypeElementSpec {
         @Serdeable record DB(String id) implements Named {}
         @Serdeable record Other(String id) implements Named {}
         '''
+
+    static final String NESTED = INFO + '''
+        @Serdeable sealed interface Named permits SB, SF {}
+        @Serdeable @JsonTypeName("Book") record SB(String id, java.util.@Nullable List<Named> related) implements Named {}
+        @Serdeable @JsonTypeName("Film") record SF(String id) implements Named {}
+        '''
+
+    static final String PREPARED = "io.micronaut.graphql.client.interceptor.PreparedOperation"
 
     @TempDir
     Path clientDir
@@ -97,9 +108,107 @@ class ClientPolymorphismSpec extends AbstractTypeElementSpec {
 
         where:
         description | types | method | message | types_missing
-        "none" | NAMED | '@GraphQLOperation("{ node { id ... on Book { title } ... on Film { minutes } } }") @Nullable Named named();' | "The field Query.node is the interface Node in the schema, but the return type of PolyClient.named is test.Named" | "Book, Film"
-        "one of them" | SEALED | '@GraphQLOperation("{ thing { ... on Book { __typename id } ... on Film { id } } }") @Nullable Named named();' | "The field Query.thing is the union Thing" | "Film."
         "skipped" | SEALED | '@GraphQLOperation("query ($a: Boolean!) { node { __typename @include(if: $a) id } }") @Nullable Named named(boolean a);' | "The field Query.node" | "Book, Film"
+        "a field written in a fragment" | SEALED + '@Serdeable record Shelf(@Nullable Named item) {}' | '@GraphQLOperation("{ shelf { ...S } } fragment S on Shelf { item { id } }") @Nullable Shelf named();' | "The field Shelf.item" | "Book, Film"
+    }
+
+    @Unroll
+    void "__typename is added where the result cannot be read without it: #description"() {
+        when:
+        def operation = compile(types, returnType, document)
+
+        then:
+        operation.stringValue(PREPARED, "document").get() == sent
+        operation.stringValue(PREPARED, "sha256").get() == sha256(sent)
+
+        where:
+        description << [
+            "listed subtypes", "no spaces", "a list of a union", "a type that lacks it", "beside a spread fragment",
+            "comments, tabs and CRLF", "CR line ends", "characters outside the basic plane", "a block string of several lines",
+            "nested in a list of a subtype", "nested in a concrete class", "only the chosen operation"
+        ]
+        types << [
+            NAMED, SEALED, SEALED, SEALED, SEALED,
+            SEALED, SEALED, SEALED, SEALED,
+            NESTED, SEALED + '@Serdeable record Shelf(@Nullable Named item) {}', SEALED
+        ]
+        returnType << [
+            "Named", "Named", "java.util.List<Named>", "Named", "Named",
+            "Named", "Named", "Named", "Named",
+            "java.util.List<Named>", "Shelf", "Named"
+        ]
+        document << [
+            "{ node { id ... on Book { title } ... on Film { minutes } } }",
+            "{node{id}}",
+            "{ things { ... on Book { id } ... on Film { id } } }",
+            "{ thing { ... on Book { __typename id } ... on Film { id } } }",
+            "{ node { ...N } }\nfragment N on Node { id }\n",
+            "# the node {\r\nquery {\r\n\tnode # {\r\n\t{\r\n\t\tid # keep\r\n\t}\r\n}\r\n",
+            "query {\r  node {\r    id\r  }\r}\r",
+            '{ find(q: "\uD83D\uDE00\uD83D\uDE00") { id } }',
+            '{ find(q: """\n\uD83D\uDE00\n""") { id } }',
+            "{ things { ... on Book { id related { ... on Book { id } ... on Film { id } } } ... on Film { id } } }",
+            "{ shelf { item { id } } }",
+            "query A { node { id } }\nquery B { node { id } }"
+        ]
+        sent << [
+            "{ node { __typename id ... on Book { title } ... on Film { minutes } } }",
+            "{node{__typename id}}",
+            "{ things { __typename ... on Book { id } ... on Film { id } } }",
+            "{ thing { __typename ... on Book { __typename id } ... on Film { id } } }",
+            "{ node { __typename ...N } }\nfragment N on Node { id }\n",
+            "# the node {\r\nquery {\r\n\tnode # {\r\n\t{ __typename\r\n\t\tid # keep\r\n\t}\r\n}\r\n",
+            "query {\r  node { __typename\r    id\r  }\r}\r",
+            '{ find(q: "\uD83D\uDE00\uD83D\uDE00") { __typename id } }',
+            '{ find(q: """\n\uD83D\uDE00\n""") { __typename id } }',
+            "{ things { __typename ... on Book { id related { __typename ... on Book { id } ... on Film { id } } } ... on Film { id } } }",
+            "{ shelf { item { __typename id } } }",
+            "query A { node { __typename id } }\nquery B { node { id } }"
+        ]
+    }
+
+    @Unroll
+    void "a document that needs nothing is sent byte for byte as written: #description"() {
+        when:
+        def operation = compile(types, "Named", document)
+
+        then:
+        operation.stringValue(PREPARED, "document").get() == document
+        operation.stringValue(PREPARED, "sha256").get() == sha256(document)
+
+        where:
+        description           | types   | document
+        "already selected"    | SEALED  | "# c\r\n{  node{ __typename,id }  }\n\n"
+        "from a fragment"     | SEALED  | "{ node { ...N } } fragment N on Node { __typename id }"
+        "a defaultImpl"       | PARTIAL | "{ node { id } }"
+        "a deduced subtype"   | '@JsonTypeInfo(use = JsonTypeInfo.Id.DEDUCTION) @Serdeable sealed interface Named permits X {} @Serdeable record X(String id) implements Named {}' | "{ node { id } }"
+        "a concrete class"    | '@Serdeable record Named(String id) {}' | "{ node { id } }"
+    }
+
+    @Unroll
+    void "another field cannot take the alias __typename: #document"() {
+        when:
+        compile(SEALED, "Named", document)
+
+        then:
+        def e = thrown(RuntimeException)
+        e.message.contains("The operation of PolyClient.named gives the field id the alias __typename, which is the name of the type of an object in a response. Use another alias")
+
+        where:
+        document << [
+            "{ node { __typename: id } }",
+            "{ node { ... on Book { __typename: id } } }",
+            "{ node { ...N } } fragment N on Node { __typename: id }"
+        ]
+    }
+
+    void "a property other than __typename is not added"() {
+        when:
+        compile(SEALED.replace('property = "__typename"', 'property = "id"'), "Named", "{ node { __typename } }")
+
+        then:
+        def e = thrown(RuntimeException)
+        e.message.contains("does not always select for Book, Film. Select id")
     }
 
     void "with a defaultImpl, a missing __typename is a warning"() {
@@ -211,7 +320,19 @@ class ClientPolymorphismSpec extends AbstractTypeElementSpec {
         return lastParser
     }
 
-    private void build(String types, String method) {
+    private def compile(String types, String returnType, String document) {
+        Files.writeString(clientDir.resolve("op.graphql"), document)
+        String operationName = document.startsWith("query A") ? ', operationName = "A"' : ""
+        String nullable = returnType.startsWith("java.") ? "" : "@Nullable "
+        build(types, "@GraphQLOperation(documentName = \"op\"$operationName) $nullable$returnType named();")
+            .getRequiredMethod("named")
+    }
+
+    private static String sha256(String text) {
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes("UTF-8")))
+    }
+
+    private BeanDefinition<?> build(String types, String method) {
         buildBeanDefinition('test.PolyClient$Intercepted', '''
             package test;
 

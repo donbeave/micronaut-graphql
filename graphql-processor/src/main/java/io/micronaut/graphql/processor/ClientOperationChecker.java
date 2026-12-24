@@ -20,6 +20,7 @@ import graphql.language.FragmentDefinition;
 import graphql.language.ListType;
 import graphql.language.NonNullType;
 import graphql.language.OperationDefinition;
+import graphql.language.SourceLocation;
 import graphql.language.Type;
 import graphql.language.TypeName;
 import graphql.language.VariableDefinition;
@@ -126,12 +127,14 @@ final class ClientOperationChecker {
         if (schema == null) {
             selectionChecker.checkFragmentCycles();
         }
+        selectionChecker.checkTypenameAliases();
         Variables variables = checkVariables();
         List<String> path = selectionChecker.checkResult();
         if (failed || path == null) {
             return null;
         }
-        return new Result(variables.names(), variables.defaulted(), variables.headerParameters(), path, selectionChecker.isElements());
+        return new Result(variables.names(), variables.defaulted(), variables.headerParameters(), path, selectionChecker.isElements(),
+            selectionChecker.typenames());
     }
 
     private Variables checkVariables() {
@@ -814,8 +817,10 @@ final class ClientOperationChecker {
      * @param headerParameters header names bound from parameters, or empty strings
      * @param path             the response keys of the value the method returns
      * @param elements         whether the method returns a publisher of list elements
+     * @param typenames        where each selection set begins that needs {@code __typename} added
      */
-    record Result(List<String> variables, List<String> defaulted, List<String> headerParameters, List<String> path, boolean elements) {
+    record Result(List<String> variables, List<String> defaulted, List<String> headerParameters, List<String> path, boolean elements,
+                  List<SourceLocation> typenames) {
     }
 
     /**

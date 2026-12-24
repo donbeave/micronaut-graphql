@@ -58,7 +58,8 @@ import java.util.stream.Collectors;
 /**
  * Compiles the methods of {@code @GraphQLClient} interfaces: reads the document of each method,
  * validates it against the schema of the service, checks the parameters of the method against the
- * variables of the operation and its return type against the fields the operation selects, and
+ * variables of the operation and its return type against the fields the operation selects, adds
+ * {@code __typename} to the document where the return type cannot be read without it, and
  * records what the client needs at runtime in the method's {@code @PreparedOperation}, so that
  * nothing is parsed when the application runs. Every mismatch fails the build, reported on the
  * method.
@@ -235,14 +236,24 @@ public final class GraphQLClientVisitor implements TypeElementVisitor<Object, Ob
         if (result == null) {
             return;
         }
+        String text = document;
+        if (!result.typenames().isEmpty()) {
+            text = TypenameInjector.inject(document, result.typenames());
+            if (text == null) {
+                context.fail(documentOf(method) + " needs __typename, which could not be added to its text. Select it in the document", method);
+                return;
+            }
+        }
+        // what is sent, and so hashed
+        String sent = text;
         // a document of several operations names the one to run
         String sentName = operations.size() > 1 ? operation.getName() : null;
         List<String> allHeaders = mergeHeaders(classHeaders, collectHeaders(method));
-        String sha256 = sha256(document);
+        String sha256 = sha256(sent);
         boolean defer = hasIncrementalDirective(parsed, operation, List.of());
         boolean streamsElements = defer && result.elements() && !hasIncrementalDirective(parsed, operation, result.path());
         method.annotate(PREPARED_OPERATION, builder -> {
-            builder.member("document", document);
+            builder.member("document", sent);
             if (sentName != null) {
                 builder.member("operationName", sentName);
             }
