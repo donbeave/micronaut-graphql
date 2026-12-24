@@ -19,7 +19,18 @@ Every `DataLoaderRegistrar` bean is invoked once before each operation starts, p
 [[late-loads]]
 == Loads that start later
 
-By default GraphQL Java dispatches the loads of one level of the response together. A load that starts later, such as one made with `thenCompose` on the value of another load, or by a resolver that runs on another thread, can then stay undispatched, and the operation does not complete. For such loads turn on the data loader chaining of GraphQL Java, which also dispatches them: call `GraphQL.unusualConfiguration(input).dataloaderConfig().enableDataLoaderChaining(true)` for the `ExecutionInput.Builder` of the request, for every request from a api:graphql.GraphQLInterceptor[] bean with `request.configureExecutionInput(input -> ...)`. `enableDataLoaderExhaustedDispatching(true)` is the other mode of GraphQL Java that dispatches them; turn on only one of the two. `@Batched` fields work in each mode. With chaining, the objects of one level can be split into more than one batch, so a `@Batched` method may get only some of them in a call.
+By default GraphQL Java dispatches the loads of one level of the response together. A load that starts later, such as one made with `thenCompose` on the value of another load, or by a resolver that runs on another thread, can then stay undispatched, and the operation does not complete. Turn chaining on if any resolver makes such a load:
+
+[configuration]
+----
+graphql:
+  execution:
+    data-loaders:
+      dispatch: chaining # <1>
+----
+<1> The default is `level`.
+
+This turns on the data loader chaining of GraphQL Java. `@Batched` fields work with it, but the objects of one level can be split into more than one batch, so a `@Batched` method may get only some of them in a call. Loads that start at different times are dispatched as they are made, so check the batch sizes of the loaders that make such loads. A request that turns chaining or exhausted dispatching on or off itself, with `GraphQL.unusualConfiguration(input).dataloaderConfig()` in an api:graphql.GraphQLInterceptor[] bean, keeps its choice.
 
 == Supplying a custom `DataLoaderRegistry` bean
 

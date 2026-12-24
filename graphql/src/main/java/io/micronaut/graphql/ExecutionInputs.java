@@ -18,6 +18,8 @@ package io.micronaut.graphql;
 import graphql.ExecutionInput;
 import graphql.ExperimentalApi;
 import graphql.GraphQLContext;
+import graphql.execution.instrumentation.dataloader.DataLoaderDispatchingContextKeys;
+import graphql.execution.instrumentation.dataloader.EmptyDataLoaderRegistryInstance;
 import graphql.introspection.Introspection;
 import graphql.language.OperationDefinition;
 import graphql.parser.ParserOptions;
@@ -103,6 +105,23 @@ final class ExecutionInputs {
                 executionInput.getGraphQLContext().put(ExperimentalApi.ENABLE_INCREMENTAL_SUPPORT, false);
                 executionInput.getGraphQLContext().put(OperationTypeInstrumentation.INCREMENTAL_NOT_ACCEPTED_KEY, true);
             }
+        }
+    }
+
+    /**
+     * Turns data loader chaining on, if configured, for an input that has data loaders and has not
+     * chosen a dispatch mode itself. GraphQL Java rejects an input with both modes on, and looks at
+     * neither without data loaders.
+     */
+    void applyDataLoaderDispatch(ExecutionInput executionInput) {
+        if (configuration.getDataLoaders().getDispatch() != DataLoaderDispatch.CHAINING
+                || executionInput.getDataLoaderRegistry() == EmptyDataLoaderRegistryInstance.EMPTY_DATALOADER_REGISTRY) {
+            return;
+        }
+        GraphQLContext context = executionInput.getGraphQLContext();
+        if (!context.hasKey(DataLoaderDispatchingContextKeys.ENABLE_DATA_LOADER_CHAINING)
+                && !context.hasKey(DataLoaderDispatchingContextKeys.ENABLE_DATA_LOADER_EXHAUSTED_DISPATCHING)) {
+            context.put(DataLoaderDispatchingContextKeys.ENABLE_DATA_LOADER_CHAINING, true);
         }
     }
 

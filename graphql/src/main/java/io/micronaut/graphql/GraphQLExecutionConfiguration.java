@@ -44,6 +44,7 @@ public class GraphQLExecutionConfiguration {
     private ErrorsConfiguration errors = new ErrorsConfiguration();
     private IntrospectionConfiguration introspection = new IntrospectionConfiguration();
     private IncrementalConfiguration incremental = new IncrementalConfiguration();
+    private DataLoadersConfiguration dataLoaders = new DataLoadersConfiguration();
 
     /**
      * @return how long an operation may run before it is cancelled, or {@code null} for no limit
@@ -148,6 +149,22 @@ public class GraphQLExecutionConfiguration {
      */
     public void setIncremental(IncrementalConfiguration incremental) {
         this.incremental = incremental;
+    }
+
+    /**
+     * @return the configuration of the data loaders
+     * @since 6.0.0
+     */
+    public DataLoadersConfiguration getDataLoaders() {
+        return dataLoaders;
+    }
+
+    /**
+     * @param dataLoaders the configuration of the data loaders
+     * @since 6.0.0
+     */
+    public void setDataLoaders(DataLoadersConfiguration dataLoaders) {
+        this.dataLoaders = dataLoaders;
     }
 
     /**
@@ -694,6 +711,44 @@ public class GraphQLExecutionConfiguration {
          */
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+    }
+
+    /**
+     * Configuration of the data loaders of an operation.
+     *
+     * @since 6.0.0
+     */
+    @ConfigurationProperties(DataLoadersConfiguration.PREFIX)
+    @RequiresGraphQL
+    public static class DataLoadersConfiguration {
+
+        /**
+         * The prefix of the data loader configuration properties.
+         */
+        public static final String PREFIX = "data-loaders";
+
+        private DataLoaderDispatch dispatch = DataLoaderDispatch.LEVEL;
+
+        /**
+         * @return when GraphQL Java dispatches the loads of the data loaders
+         */
+        public DataLoaderDispatch getDispatch() {
+            return dispatch;
+        }
+
+        /**
+         * Sets when GraphQL Java dispatches the loads of the data loaders. With {@code level}, the
+         * loads of one level of the response are dispatched together, and a load that starts later
+         * is never dispatched, so its operation does not complete. {@code chaining} turns on the
+         * data loader chaining of GraphQL Java, which dispatches those too, and can split a level
+         * into more than one batch. An execution input that already turns chaining or exhausted
+         * dispatching on or off keeps its choice. Default {@code level}.
+         *
+         * @param dispatch when the loads are dispatched
+         */
+        public void setDispatch(DataLoaderDispatch dispatch) {
+            this.dispatch = Objects.requireNonNull(dispatch, "dispatch");
         }
     }
 }
