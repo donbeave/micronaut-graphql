@@ -1,0 +1,50 @@
+plugins {
+    id("io.micronaut.build.internal.graphql.test-suite-serialization")
+}
+
+description = "Binds the generated names of a schema whose own names Java does not accept"
+
+application {
+    mainClass = "example.names.app.Application"
+}
+
+configurations {
+    serverGenerator
+}
+
+dependencies {
+    serverGenerator(projects.micronautGraphqlGenerator)
+    annotationProcessor(projects.micronautGraphqlProcessor)
+    implementation(mnReactor.micronaut.reactor)
+}
+
+// the schema of the golden files, which the processor finds in the application only in a resources directory
+def resources = layout.buildDirectory.dir("schema/src/main/resources")
+def copySchema = tasks.register("copySchema", Sync) {
+    from(rootProject.file("graphql-generator/src/test/resources/golden/server/names.graphqls"))
+    into(resources.map { it.dir("graphql") })
+}
+def generated = layout.buildDirectory.dir("generated/sources/graphql-server")
+def generateServer = tasks.register("generateGraphQLServer", JavaExec) {
+    classpath = configurations.serverGenerator
+    mainClass = "io.micronaut.graphql.generator.GeneratorMain"
+    inputs.files(copySchema).withPropertyName("schema").withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(generated).withPropertyName("generated")
+    args("generate-server",
+        "--schema", resources.get().dir("graphql").asFile.absolutePath,
+        "--output-dir", generated.get().asFile.absolutePath,
+        "--package", "example.names",
+        "--resolver-directive", "resolved",
+        "--input-value-field", "Defaults.price", "--input-value-field", "Defaults.names",
+        "--scalar", "Money=java.math.BigDecimal", "--scalar", "Price.display=java.lang.String")
+}
+
+sourceSets.main {
+    java.srcDir(files(generated).builtBy(generateServer))
+    it.resources.srcDir(files(resources).builtBy(copySchema))
+}
+
+tasks.named("compileJava") {
+    inputs.files(copySchema).withPropertyName("graphqlSchema").withPathSensitivity(PathSensitivity.RELATIVE)
+    options.compilerArgs.add("-Amicronaut.graphql.schema.dir=" + resources.get().dir("graphql").asFile.absolutePath)
+}

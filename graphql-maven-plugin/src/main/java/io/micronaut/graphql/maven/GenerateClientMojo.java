@@ -19,7 +19,7 @@ import io.micronaut.graphql.generator.GraphQLSourceException;
 import io.micronaut.graphql.generator.SourceFiles;
 import io.micronaut.graphql.generator.client.ClientGenerator;
 import io.micronaut.graphql.generator.client.ClientGeneratorConfig;
-import io.micronaut.graphql.generator.client.NullabilityMode;
+import io.micronaut.graphql.generator.model.NullabilityMode;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.plugins.annotations.LifecyclePhase;
@@ -102,7 +102,7 @@ public class GenerateClientMojo extends AbstractGraphQLMojo {
     boolean failOnUnmappedScalars;
 
     /**
-     * The {@code ClientEmitter} style name.
+     * The {@code SourceEmitter} style name.
      */
     @Parameter(property = "graphql.style", defaultValue = ClientGeneratorConfig.DEFAULT_STYLE)
     String style = ClientGeneratorConfig.DEFAULT_STYLE;
@@ -286,7 +286,7 @@ public class GenerateClientMojo extends AbstractGraphQLMojo {
     }
 
     /**
-     * @return the {@code ClientEmitter} style name
+     * @return the {@code SourceEmitter} style name
      */
     public String getStyle() {
         return style;

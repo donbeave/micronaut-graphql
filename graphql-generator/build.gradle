@@ -17,4 +17,6 @@ dependencies {
     // the tests compile the generated client sources, which use @Serdeable, @JsonProperty and @JsonInclude
     testImplementation(mnSerde.micronaut.serde.api)
     testRuntimeOnly(mn.jackson.annotations)
+    // and the generated server sources, which use @GraphQLName and InputValue
+    testImplementation(projects.micronautGraphqlAnnotations)
 }

@@ -16,6 +16,8 @@
 package io.micronaut.graphql.generator.client;
 
 import graphql.Scalars;
+import io.micronaut.graphql.generator.model.NullabilityMode;
+import io.micronaut.graphql.generator.model.SourceEmitter;
 import org.jspecify.annotations.Nullable;
 
 import javax.lang.model.SourceVersion;
@@ -50,7 +52,7 @@ import java.util.TreeMap;
  * @param nullability           the nullability annotation mode, defaulting to {@link NullabilityMode#JSPECIFY}
  * @param failOnUnmappedScalars whether an unmapped custom scalar causes generation to fail instead of
  *                              generating {@code Object} with a warning
- * @param style                 the {@link ClientEmitter#name()} style to use, defaulting to {@value #DEFAULT_STYLE}
+ * @param style                 the {@link SourceEmitter#name()} style to use, defaulting to {@value #DEFAULT_STYLE}
  * @since 6.0.0
  */
 public record ClientGeneratorConfig(
@@ -83,7 +85,7 @@ public record ClientGeneratorConfig(
     public static final String DEFAULT_PACKAGE = "graphql.client";
 
     /**
-     * The default {@link ClientEmitter} style backed by Micronaut SourceGen.
+     * The default {@link SourceEmitter} style backed by Micronaut SourceGen.
      */
     public static final String DEFAULT_STYLE = "records";
 

@@ -1,0 +1,143 @@
+"Marks a field that a method resolves."
+directive @resolved on FIELD_DEFINITION
+
+schema {
+    query: Root
+    mutation: Changes
+    subscription: Events
+}
+
+"Not a root type: the schema names others."
+type Query {
+    id: ID!
+}
+
+"""
+A price like $5 & up, <b>not</b> a tag */ or @param.
+"""
+type Price {
+    amount: Money!
+    display: Money!
+    class: String
+    class_: String
+    hashCode: Int!
+    "The rate of {@code EUR}"
+    rate: Float!
+    flags: [[Boolean!]]!
+}
+
+type record implements Shape & Sized {
+    area(unit: Unit = CM): Float!
+    label: String!
+    size: Int!
+    tags: [String]
+    parent: record
+    "An argument with the name of the parameter of the object, for $1"
+    scaled("The $1 factor" source: Float!, source_: Float): record!
+    owner: String @resolved
+}
+
+type String_ {
+    "An interface can be a type of a field"
+    shape: Shape!
+    any: Anything
+}
+
+type List implements Sized {
+    size: Int
+    tags: [String]
+    label: String!
+}
+
+"An object of the name of an annotation in the sources"
+type Nullable implements Sized {
+    size: Int
+    tags: [String]
+    other: Nullable
+}
+
+"A payload with a root type"
+type Saved {
+    root: Root!
+    "A price"
+    price: Price
+}
+
+"An interface with a field that has arguments, for $1"
+interface Shape {
+    area(unit: Unit = CM): Float!
+    label: String!
+}
+
+interface Sized {
+    size: Int
+    "The $1 tags"
+    tags: [String]
+}
+
+"No type implements it"
+interface Unused implements Sized {
+    size: Int
+    tags: [String]
+}
+
+interface Ranked {
+    rank: Int
+}
+
+interface AlwaysRanked implements Ranked {
+    rank: Int!
+}
+
+"Anything for $1"
+union Anything = record | List | Price | Nullable | Root
+
+"The units, for $1"
+enum Unit {
+    "A centimetre, for $1"
+    CM
+    new
+    new_
+}
+
+enum java {
+    A
+}
+
+input Defaults {
+    """
+    A number,
+    or none
+    """
+    int: Int = 1
+    unit: Unit! = CM
+    names: [String!] = ["a"]
+    nested: Defaults
+    price: Money
+}
+
+"One of them"
+input Choice @oneOf {
+    byId: ID
+    byDefaults: Defaults
+}
+
+scalar Money
+
+type Root {
+    price: Price
+    shape("Which one" choice: Choice, java: java): Shape
+    anything: [Anything!]!
+    string(default: String): String_
+}
+
+type Changes {
+    save(defaults: Defaults!): Query
+    saveAll: Saved!
+}
+
+type Events {
+    "Values that are no objects"
+    ticks(every: Int! = 1): Int!
+    new: String
+}
