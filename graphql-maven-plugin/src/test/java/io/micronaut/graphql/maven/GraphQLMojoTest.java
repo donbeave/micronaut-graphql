@@ -153,11 +153,16 @@ class GraphQLMojoTest {
         GenerateClientMojo mojo = generateClient();
         mojo.clientSchemaFiles = List.of(dir.resolve("remote").toFile());
         mojo.inputValues = true;
+        mojo.serdeable = true;
+        mojo.interfaceName = "BooksClient";
+        mojo.clientId = "books";
 
         mojo.execute();
 
         String query = Files.readString(dir.resolve("target/generated-sources/graphql/example/client/BooksQuery.java"));
         assertTrue(query.contains("InputValue<String> title"), query);
+        String client = Files.readString(dir.resolve("target/generated-sources/graphql/example/client/BooksClient.java"));
+        assertTrue(client.contains("@GraphQLClient("), client);
     }
 
     @Test

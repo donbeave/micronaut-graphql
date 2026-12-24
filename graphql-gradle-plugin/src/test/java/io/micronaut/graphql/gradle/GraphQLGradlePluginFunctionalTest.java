@@ -118,6 +118,23 @@ class GraphQLGradlePluginFunctionalTest {
     }
 
     @Test
+    void generatesTheClientInterfaceByOption() {
+        String options = "graphql { client { interfaceName = 'BooksClient'; clientId = 'books'; interfaceResults = 'CompletionStage'";
+        write("build.gradle", BUILD + "\n" + options + " } }\n");
+        write("src/main/resources/graphql/schema.graphqls", SCHEMA);
+        write("src/main/graphql/books.graphql", "query Books($genre: Genre) { books(genre: $genre) { id } }");
+
+        BuildResult result = runAndFail("graphqlGenerateClient");
+        assertTrue(result.getOutput().contains("needs serdeable"), result.getOutput());
+
+        write("build.gradle", BUILD + "\n" + options + "; serdeable = true } }\n");
+        run("graphqlGenerateClient");
+
+        String client = read("build/generated/sources/graphql-client/graphql/client/BooksClient.java");
+        assertTrue(client.contains("CompletionStage<List<BooksQuery.Books>> books("), client);
+    }
+
+    @Test
     void validateFailsWithTheLocationOfEachProblem() {
         write("build.gradle", BUILD);
         write("src/main/resources/graphql/schema.graphqls", SCHEMA);

@@ -1,5 +1,7 @@
 The `micronaut-graphql-client` module provides a declarative GraphQL client backed by interfaces annotated with api:graphql.client.annotation.GraphQLClient[]. Each method declares a GraphQL operation. The annotation processor validates every document against your service schema at build time, verifies variable bindings against method parameters, and checks that your return types match the selected fields — failing the build on any mismatch.
 
+The <<build-plugins-client-interface, build plugins>> can generate such an interface, with its records, from `.graphql` files.
+
 At runtime, the client sends the precompiled document and reads responses with Micronaut Serialization without parsing or reflection, making it fully compatible with GraalVM native images.
 
 NOTE: In a GraalVM native image, Jackson Databind reads the components of a record by reflection. When the client uses it rather than Micronaut Serialization, annotate the records of your variables and results with `@ReflectiveAccess`.

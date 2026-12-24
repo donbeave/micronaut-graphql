@@ -5,6 +5,8 @@ import io.micronaut.graphql.generator.GoldenFiles;
 import io.micronaut.graphql.generator.model.NullabilityMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -39,10 +41,25 @@ class ClientGoldenFilesTest {
         assertEquals(List.of(), Fixtures.compile(dir.resolve("out"), dir.resolve("classes")));
     }
 
+    @ParameterizedTest
+    @CsvSource({"plain, interface", "CompletionStage, interface-completion-stage"})
+    void clientInterface(String results, String name) {
+        ClientGenerator.generate(new ClientGeneratorConfig(
+            List.of(SOURCES.resolve("schema.graphqls")), List.of(SOURCES.resolve("interface.graphql")),
+            dir.resolve("out"), "example.client", true, Map.of("Date", "java.time.LocalDate", "Long", "long"), null,
+            NullabilityMode.JSPECIFY, false, ClientGeneratorConfig.DEFAULT_STYLE, true,
+            ClientGeneratorConfig.ClientInterface.of("LibraryClient", "library", null, results)));
+
+        assertEquals(List.of(), Fixtures.compile(dir.resolve("out"), dir.resolve("classes")));
+        Path only = dir.resolve("interface");
+        Fixtures.write(only, "LibraryClient.java", Fixtures.read(dir.resolve("out/example/client/LibraryClient.java")));
+        GoldenFiles.assertMatches("client/" + name, only);
+    }
+
     private void generate(boolean serdeable, Map<String, String> scalars, NullabilityMode nullability) {
         ClientGenerator.generate(new ClientGeneratorConfig(
             List.of(SOURCES.resolve("schema.graphqls")), List.of(SOURCES.resolve("operations.graphql")),
             dir.resolve("out"), "example.client", serdeable, scalars, null, nullability, false,
-            ClientGeneratorConfig.DEFAULT_STYLE, false));
+            ClientGeneratorConfig.DEFAULT_STYLE, false, null));
     }
 }

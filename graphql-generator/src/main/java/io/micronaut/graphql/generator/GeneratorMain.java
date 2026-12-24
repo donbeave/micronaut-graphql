@@ -46,6 +46,8 @@ import java.util.Map;
  * generate-client --schema &lt;path&gt;... --operations &lt;path&gt;... --output-dir &lt;dir&gt; [--package &lt;name&gt;]
  *                 [--serdeable] [--scalar &lt;Scalar|Type.field&gt;=&lt;Java type&gt;...]
  *                 [--nullability &lt;JSPECIFY|NONE&gt;] [--fail-on-unmapped-scalars] [--style &lt;name&gt;] [--input-values]
+ *                 [--interface-name &lt;name&gt; --client-id &lt;id&gt; [--interface-schema &lt;file&gt;]
+ *                  [--interface-results &lt;plain|CompletionStage|Publisher&gt;]]
  * </pre>
  *
  * <p>Each {@code --schema} and {@code --operations} option takes a file or a directory to scan, and can be
@@ -90,6 +92,8 @@ public final class GeneratorMain {
           generate-client --schema <path>... --operations <path>... --output-dir <dir> [--package <name>]
                           [--serdeable] [--scalar <Scalar|Type.field>=<Java type>...]
                           [--nullability <JSPECIFY|NONE>] [--fail-on-unmapped-scalars] [--style <name>] [--input-values]
+                          [--interface-name <name> --client-id <id> [--interface-schema <file>]
+                           [--interface-results <plain|CompletionStage|Publisher>]]
         """;
 
     private static final String SCHEMA = "--schema";
@@ -239,7 +243,9 @@ public final class GeneratorMain {
             NullabilityMode.parse(nullabilities.isEmpty() ? null : nullabilities.get(nullabilities.size() - 1)),
             options.flag("--fail-on-unmapped-scalars"),
             styles.isEmpty() ? ClientGeneratorConfig.DEFAULT_STYLE : styles.get(styles.size() - 1),
-            options.flag("--input-values")
+            options.flag("--input-values"),
+            ClientGeneratorConfig.ClientInterface.of(options.last("--interface-name"), options.last("--client-id"),
+                options.last("--interface-schema"), options.last("--interface-results"))
         ));
         result.warnings().forEach(warning -> err.println("warning: " + warning));
         out.println("Generated " + result.files().size() + " GraphQL client source file(s)");
@@ -251,7 +257,8 @@ public final class GeneratorMain {
         private static final List<String> FLAGS = List.of("--allow-breaking", WRITE_BASELINE, "--serdeable",
             "--fail-on-unmapped-scalars", "--input-values");
         private static final List<String> VALUED = List.of(SCHEMA, OPERATIONS, "--base-dir", BASELINE,
-            "--report-dir", "--output-dir", "--package", "--scalar", "--nullability", "--style");
+            "--report-dir", "--output-dir", "--package", "--scalar", "--nullability", "--style",
+            "--interface-name", "--client-id", "--interface-schema", "--interface-results");
 
         static Options parse(String[] args) {
             Map<String, List<String>> values = new LinkedHashMap<>();
@@ -284,6 +291,11 @@ public final class GeneratorMain {
 
         List<String> values(String name) {
             return values.getOrDefault(name, List.of());
+        }
+
+        @Nullable String last(String name) {
+            List<String> list = values(name);
+            return list.isEmpty() ? null : list.get(list.size() - 1);
         }
 
         List<Path> paths(String name) {

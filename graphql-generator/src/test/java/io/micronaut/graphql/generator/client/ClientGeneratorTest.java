@@ -27,6 +27,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -74,7 +75,7 @@ class ClientGeneratorTest {
 
         GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(new ClientGeneratorConfig(
             List.of(schema, mistyped), List.of(operations), dir.resolve("out"), "example.client", false, Map.of(), dir,
-            NullabilityMode.JSPECIFY, false, ClientGeneratorConfig.DEFAULT_STYLE, false)));
+            NullabilityMode.JSPECIFY, false, ClientGeneratorConfig.DEFAULT_STYLE, false, null)));
 
         assertTrue(e.getMessage().contains("No GraphQL schema files found in [" + mistyped + "]"), e.getMessage());
         assertFalse(Files.exists(dir.resolve("out")));
@@ -873,7 +874,7 @@ class ClientGeneratorTest {
         ClientGeneratorConfig config = new ClientGeneratorConfig(
             List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops/send.graphql"), dir.resolve("ops/at.graphql")),
             dir.resolve("out"), "example.client", false, Map.of(), dir, NullabilityMode.JSPECIFY, true,
-            ClientGeneratorConfig.DEFAULT_STYLE, false);
+            ClientGeneratorConfig.DEFAULT_STYLE, false, null);
 
         GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(config));
 
@@ -908,7 +909,7 @@ class ClientGeneratorTest {
 
         ClientGenerator.generate(new ClientGeneratorConfig(List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
             dir.resolve("out"), "example.client", true, Map.of(), dir, NullabilityMode.JSPECIFY, false,
-            ClientGeneratorConfig.DEFAULT_STYLE, true));
+            ClientGeneratorConfig.DEFAULT_STYLE, true, null));
 
         String input = Fixtures.read(dir.resolve("out/example/client/BookEdit.java"));
         for (String component : List.of("InputValue<String> title", "InputValue<Integer> limit", "InputValue<List<String>> tags",
@@ -945,7 +946,7 @@ class ClientGeneratorTest {
         ClientGeneratorConfig config = new ClientGeneratorConfig(
             List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
             dir.resolve("out"), "example.client", false, Map.of(), dir, NullabilityMode.JSPECIFY, true,
-            ClientGeneratorConfig.DEFAULT_STYLE, false);
+            ClientGeneratorConfig.DEFAULT_STYLE, false, null);
 
         GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(config));
 
@@ -953,6 +954,52 @@ class ClientGeneratorTest {
         assertTrue(e.getMessage().contains("ops/at.graphql:1:1: Anonymous operation"), e.getMessage());
         assertTrue(e.getMessage().contains("The scalar Stamp has no Java type mapping"), e.getMessage());
         assertTrue(e.getMessage().startsWith("warning: ops/unused.graphql:1:1: "), e.getMessage());
+    }
+
+    @Test
+    void theClientInterfaceReportsItsClashes() {
+        Fixtures.write(dir, "schema.graphqls", """
+            type Query { a: String }
+            input Client { a: String }
+            """);
+        Fixtures.write(dir, "ops/ops.graphql", "query getA { a } query GetA_ { a } query toString { a } query ToString_ { a }");
+
+        GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(
+            interfaceConfig(true, ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null))));
+
+        assertTrue(e.getMessage().contains("The client interface Client has the name of a type"), e.getMessage());
+        assertTrue(e.getMessage().contains("would both be the method toString_ of Client"), e.getMessage());
+        assertFalse(Files.exists(dir.resolve("out")));
+    }
+
+    @Test
+    void theClientInterfaceNeedsItsNameItsClientIdAndSerdeable() {
+        assertNull(ClientGeneratorConfig.ClientInterface.of(null, " ", "schema.graphqls", "Publisher"));
+        for (String[] options : new String[][] {{"Client", null, null}, {null, "service", null}, {"a.Client", "service", null},
+            {"Client", "service", "Mono"}}) {
+            assertThrows(IllegalArgumentException.class,
+                () -> ClientGeneratorConfig.ClientInterface.of(options[0], options[1], null, options[2]));
+        }
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+            () -> interfaceConfig(false, ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null)));
+        assertTrue(e.getMessage().contains("needs serdeable"), e.getMessage());
+    }
+
+    @Test
+    void aDocumentThatNoAnnotationCanHoldFailsTheClientInterface() {
+        Fixtures.write(dir, "schema.graphqls", "type Query { a(text: String): String }");
+        Fixtures.write(dir, "ops/ops.graphql", "query Long { a(text: \"" + "x".repeat(65_536) + "\") }");
+
+        GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(
+            interfaceConfig(true, ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null))));
+
+        assertTrue(e.getMessage().contains("longer than the 65,535 bytes"), e.getMessage());
+    }
+
+    private ClientGeneratorConfig interfaceConfig(boolean serdeable, ClientGeneratorConfig.ClientInterface clientInterface) {
+        return new ClientGeneratorConfig(List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
+            dir.resolve("out"), "example.client", serdeable, Map.of(), dir, NullabilityMode.JSPECIFY, false,
+            ClientGeneratorConfig.DEFAULT_STYLE, false, clientInterface);
     }
 
     @Test
@@ -1061,7 +1108,7 @@ class ClientGeneratorTest {
         ClientGeneratorConfig cfg = new ClientGeneratorConfig(
             List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
             dir.resolve("out"), "example.client", false, Map.of(), dir,
-            NullabilityMode.NONE, false, ClientGeneratorConfig.DEFAULT_STYLE, false
+            NullabilityMode.NONE, false, ClientGeneratorConfig.DEFAULT_STYLE, false, null
         );
         ClientGenerator.Result result = ClientGenerator.generate(cfg);
 
@@ -1173,7 +1220,7 @@ class ClientGeneratorTest {
         ClientGeneratorConfig cfg = new ClientGeneratorConfig(
             List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
             dir.resolve("out"), "example.client", false, Map.of(), dir,
-            NullabilityMode.JSPECIFY, true, ClientGeneratorConfig.DEFAULT_STYLE, false
+            NullabilityMode.JSPECIFY, true, ClientGeneratorConfig.DEFAULT_STYLE, false, null
         );
         GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(cfg));
 
@@ -1198,7 +1245,7 @@ class ClientGeneratorTest {
         ClientGenerator.Result result = ClientGenerator.generate(new ClientGeneratorConfig(
             List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
             dir.resolve("out"), "example.client", false, Map.of("Book.published", "java.time.Instant"), dir,
-            NullabilityMode.JSPECIFY, true, ClientGeneratorConfig.DEFAULT_STYLE, false));
+            NullabilityMode.JSPECIFY, true, ClientGeneratorConfig.DEFAULT_STYLE, false, null));
 
         assertEquals(List.of(), result.warnings());
         assertTrue(Fixtures.read(dir.resolve("out/example/client/GetBookQuery.java")).contains("@Nullable Instant published"));
@@ -1272,7 +1319,7 @@ class ClientGeneratorTest {
         ClientGeneratorConfig badStyle = new ClientGeneratorConfig(
             List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
             dir.resolve("out"), "example.client", false, Map.of(), dir,
-            NullabilityMode.JSPECIFY, false, "nonexistent", false
+            NullabilityMode.JSPECIFY, false, "nonexistent", false, null
         );
         IllegalArgumentException iae = assertThrows(IllegalArgumentException.class, () -> ClientGenerator.generate(badStyle));
         assertTrue(iae.getMessage().contains("Unknown GraphQL client style 'nonexistent'"), iae.getMessage());
@@ -1286,7 +1333,7 @@ class ClientGeneratorTest {
             ClientGeneratorConfig custom = new ClientGeneratorConfig(
                 List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
                 dir.resolve("out"), "example.client", false, Map.of(), dir,
-                NullabilityMode.JSPECIFY, false, "stub", false
+                NullabilityMode.JSPECIFY, false, "stub", false, null
             );
             ClientGenerator.Result result = ClientGenerator.generate(custom);
             assertEquals(List.of("Stub.java"), result.files().stream().map(f -> f.getFileName().toString()).toList());
@@ -1551,7 +1598,7 @@ class ClientGeneratorTest {
 
     private ClientGeneratorConfig stubConfig(Map<String, String> scalars, boolean failOnUnmappedScalars) {
         return new ClientGeneratorConfig(List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
-            dir.resolve("out"), "example.client", false, scalars, dir, NullabilityMode.JSPECIFY, failOnUnmappedScalars, "stub", false);
+            dir.resolve("out"), "example.client", false, scalars, dir, NullabilityMode.JSPECIFY, failOnUnmappedScalars, "stub", false, null);
     }
 
     private ClientGenerator.Result generateWith(Class<? extends SourceEmitter> emitter, ClientGeneratorConfig config) throws Exception {

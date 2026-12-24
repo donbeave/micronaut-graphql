@@ -1,0 +1,24 @@
+query GetBook($id: ID!) {
+  book(id: $id) { title }
+}
+
+query FindBooks($genre: Genre = SCIENCE, $default: Int) {
+  books(genre: $genre, first: $default) { id }
+}
+
+query Shelf($default: ID!, $wait: ID!) {
+  first: book(id: $default) { title }
+  second: book(id: $wait) { title }
+}
+
+query ShadowCount {
+  count: __typename
+}
+
+mutation AddBook($input: BookInput!) {
+  addBook(input: $input) { id }
+}
+
+subscription Wait($genre: Genre) {
+  bookAdded(genre: $genre) { id }
+}

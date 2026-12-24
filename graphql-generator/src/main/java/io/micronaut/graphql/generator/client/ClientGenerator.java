@@ -54,9 +54,11 @@ import graphql.schema.GraphQLTypeUtil;
 import graphql.schema.GraphQLUnionType;
 import io.micronaut.graphql.generator.GeneratedSources;
 import io.micronaut.graphql.generator.GraphQLSourceException;
+import io.micronaut.graphql.generator.JavaText;
 import io.micronaut.graphql.generator.OperationLoader;
 import io.micronaut.graphql.generator.Problem;
 import io.micronaut.graphql.generator.SchemaLoader;
+import io.micronaut.graphql.generator.model.ClientInterfaceModel;
 import io.micronaut.graphql.generator.model.ClientModel;
 import io.micronaut.graphql.generator.model.EnumModel;
 import io.micronaut.graphql.generator.model.EnumModel.EnumValueModel;
@@ -69,6 +71,7 @@ import io.micronaut.graphql.generator.model.InputModel;
 import io.micronaut.graphql.generator.model.NullabilityMode;
 import io.micronaut.graphql.generator.model.OperationKind;
 import io.micronaut.graphql.generator.model.OperationModel;
+import io.micronaut.graphql.generator.model.ResultKind;
 import io.micronaut.graphql.generator.model.SelectionModel;
 import io.micronaut.graphql.generator.model.SelectionModel.FragmentSpreadModel;
 import io.micronaut.graphql.generator.model.SelectionModel.SelectedField;
@@ -158,6 +161,11 @@ public final class ClientGenerator {
     );
     private static final Set<String> OPERATION_CONSTANTS = Set.of("OPERATION_NAME", "DOCUMENT");
     private static final String VARIABLES = "Variables";
+    // the types that the client interface imports
+    private static final Set<String> INTERFACE_IMPORTS = Set.of(
+        "GraphQLClient", "GraphQLOperation", "GraphQLVariable", "Publisher", "CompletionStage");
+    // a class file holds a string constant of up to this many bytes, and an annotation takes a constant
+    private static final int MAX_CONSTANT_LENGTH = 65_535;
     // the parameter slots of a method are at most 255 (JVMS 4.3.3), one of them this for a constructor
     private static final int MAX_CONSTRUCTOR_SLOTS = 254;
     // the first identifier of a qualified name, which a type of the same simple name obscures (JLS 6.4.2)
@@ -197,6 +205,9 @@ public final class ClientGenerator {
         }
         if (config.inputValues()) {
             imported.add("InputValue");
+        }
+        if (config.clientInterface() != null) {
+            imported.addAll(INTERFACE_IMPORTS);
         }
         reservedNames.addAll(imported);
         ClientGeneratorConfig.DEFAULT_SCALARS.values().forEach(reservedNames::add);
@@ -362,6 +373,7 @@ public final class ClientGenerator {
             EnumModel enumModel = lowerEnum((GraphQLEnumType) schema.getType(enumName));
             enumModels.put(enumModel.javaName(), enumModel);
         }
+        ClientInterfaceModel clientInterface = lowerInterface(operations, operationModels, problems);
         problems.addAll(unmappedScalars);
         problems.addAll(oversized);
         failOnProblems(problems);
@@ -372,7 +384,7 @@ public final class ClientGenerator {
             config.nullability(),
             List.copyOf(enumModels.values()),
             List.copyOf(inputModels.values()),
-            new ClientModel(List.copyOf(operationModels.values()), fragmentModels)
+            new ClientModel(List.copyOf(operationModels.values()), fragmentModels, clientInterface)
         ));
         try {
             return new Result(SOURCES.write(config.outputDirectory(), config.packageName(), config.style(), sources, config.baseDir()),
@@ -380,6 +392,50 @@ public final class ClientGenerator {
         } catch (GraphQLSourceException e) {
             throw new GraphQLSourceException(withWarnings(GENERATION_FAILED, warnings), e.getProblems());
         }
+    }
+
+    /**
+     * The methods of the client interface. An operation that selects one root field returns the value of that field,
+     * which is what the client does without a path, and one that selects several returns the record of the data.
+     */
+    private @Nullable ClientInterfaceModel lowerInterface(List<OperationDefinition> operations,
+                                                          Map<String, OperationModel> operationModels,
+                                                          List<Problem> problems) {
+        ClientGeneratorConfig.ClientInterface options = config.clientInterface();
+        if (options == null) {
+            return null;
+        }
+        if (reservedNames.contains(options.name()) || operationModels.containsKey(options.name())) {
+            problems.add(new Problem(null, 0, 0, "The client interface " + options.name()
+                + " has the name of a type that the generated sources use: choose another name"));
+        }
+        Map<String, SourceLocation> locations = new HashMap<>();
+        operations.forEach(operation -> locations.put(operation.getName(), operation.getSourceLocation()));
+        Map<String, String> methodNames = new HashMap<>();
+        List<ClientInterfaceModel.MethodModel> methods = new ArrayList<>();
+        for (Map.Entry<String, OperationModel> entry : operationModels.entrySet()) {
+            OperationModel operation = entry.getValue();
+            String name = operation.graphQLName();
+            String methodName = Character.toLowerCase(name.charAt(0)) + name.substring(1);
+            if (SourceVersion.isKeyword(methodName) || FORBIDDEN_COMPONENTS.contains(methodName)) {
+                methodName = methodName + "_";
+            }
+            String other = methodNames.put(methodName, name);
+            if (other != null) {
+                problems.add(Problem.of(locations.get(name), null, "The operations " + other + " and " + name
+                    + " would both be the method " + methodName + " of " + options.name() + ": rename one"));
+            }
+            if (JavaText.constantLength(operation.document()) > MAX_CONSTANT_LENGTH) {
+                problems.add(Problem.of(locations.get(name), null, "The document of the operation " + name
+                    + " is longer than the 65,535 bytes that an annotation of " + options.name() + " can hold"));
+            }
+            List<SelectedField> fields = operation.data().fields();
+            TypeRef result = fields.size() == 1 ? fields.get(0).field().type()
+                : new TypeRef.ClassRef(config.packageName() + "." + entry.getKey(), false, false);
+            methods.add(new ClientInterfaceModel.MethodModel(methodName, name, result,
+                operation.kind() == OperationKind.SUBSCRIPTION ? ResultKind.PUBLISHER : options.results()));
+        }
+        return new ClientInterfaceModel(options.name(), options.clientId(), options.schema(), methods);
     }
 
     private void failOnProblems(List<Problem> problems) {

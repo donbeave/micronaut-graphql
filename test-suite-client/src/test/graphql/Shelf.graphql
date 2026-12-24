@@ -1,0 +1,12 @@
+query Shelf($default: ID!, $other: ID!) {
+    first: book(id: $default) {
+        title
+    }
+    second: book(id: $other) {
+        title
+    }
+}
+
+subscription Ticks($count: Int!) {
+    ticks(count: $count)
+}

@@ -15,8 +15,12 @@
  */
 package example.client;
 
+import example.client.async.AsyncStoreClient;
 import example.client.generated.BookEdit;
 import example.client.generated.EditBookMutation;
+import example.client.generated.FindBookQuery;
+import example.client.generated.GeneratedStoreClient;
+import example.client.generated.ShelfQuery;
 import io.micronaut.core.reflect.ClassUtils;
 import io.micronaut.graphql.InputValue;
 import io.micronaut.graphql.client.GraphQLClientException;
@@ -25,6 +29,7 @@ import io.micronaut.json.JsonMapper;
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
 
 import java.io.File;
 import java.io.IOException;
@@ -49,6 +54,12 @@ class ClientOnlyTest {
 
     @Inject
     StoreClient.Sse sseClient;
+
+    @Inject
+    GeneratedStoreClient generated;
+
+    @Inject
+    AsyncStoreClient async;
 
     @Inject
     JsonMapper jsonMapper;
@@ -101,6 +112,31 @@ class ClientOnlyTest {
 
         assertEquals("{\"edit\":{\"must\":1,\"tags\":null}}",
             jsonMapper.writeValueAsString(new EditBookMutation.Variables(mustOnly, InputValue.omitted())));
+    }
+
+    @Test
+    void theGeneratedInterfaceRunsItsOperations() {
+        FindBookQuery.Book found = generated.findBook("1");
+        assertEquals(new FindBookQuery.Book("1", "Excession", List.of("sf")), found);
+        assertNull(generated.findBook("42"));
+
+        assertEquals("Matter", generated.addBook(new example.client.generated.BookInput("Matter", List.of("culture"), InputValue.omitted()))
+            .title());
+
+        ShelfQuery shelf = generated.shelf("7", "8");
+        assertEquals("7", shelf.first().title());
+        assertNull(shelf.second());
+
+        assertEquals("{\"edit\":{\"must\":1}}",
+            generated.editBook(new BookEdit(1, InputValue.omitted(), InputValue.omitted(), InputValue.omitted()), InputValue.omitted()));
+
+        assertEquals(List.of(1, 2, 3), Flux.from(generated.ticks(3)).collectList().block(Duration.ofSeconds(10)));
+    }
+
+    @Test
+    void theGeneratedInterfaceWithStagesRunsItsOperations() {
+        assertEquals("Excession", async.findBook("1").toCompletableFuture().join().title());
+        assertNull(async.findBook("42").toCompletableFuture().join());
     }
 
     @Test
