@@ -16,6 +16,7 @@
 package example.shop;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledInNativeImage;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.charset.StandardCharsets;
@@ -29,8 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Compiles the module again without one of its resolvers.
+ * Compiles the module again without one of its resolvers. A native image has no compiler.
  */
+@DisabledInNativeImage
 class MissingResolverTest {
 
     @TempDir
