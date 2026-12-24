@@ -960,15 +960,18 @@ class ClientGeneratorTest {
     void theClientInterfaceReportsItsClashes() {
         Fixtures.write(dir, "schema.graphqls", """
             type Query { a: String }
+            type Mutation { a: String }
             input Client { a: String }
             """);
-        Fixtures.write(dir, "ops/ops.graphql", "query getA { a } query GetA_ { a } query toString { a } query ToString_ { a }");
+        Fixtures.write(dir, "ops/ops.graphql", "query toString { a } mutation ToString { a } query toString_ { a }");
 
         GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(
             interfaceConfig(true, ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null))));
 
         assertTrue(e.getMessage().contains("The client interface Client has the name of a type"), e.getMessage());
         assertTrue(e.getMessage().contains("would both be the method toString_ of Client"), e.getMessage());
+        // a name that already ends in _ stays apart, as the names of the generated types and members do
+        assertFalse(e.getMessage().contains("toString__"), e.getMessage());
         assertFalse(Files.exists(dir.resolve("out")));
     }
 
