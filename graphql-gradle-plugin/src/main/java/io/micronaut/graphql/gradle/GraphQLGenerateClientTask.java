@@ -136,6 +136,19 @@ public abstract class GraphQLGenerateClientTask extends AbstractGraphQLTask {
     public abstract Property<String> getInterfaceWebSocketPath();
 
     /**
+     * @return whether the methods of the interface give a {@code GraphQLResponse}
+     */
+    @Input
+    public abstract Property<Boolean> getInterfaceResponses();
+
+    /**
+     * @return how the interface runs subscriptions, or none for the default
+     */
+    @Input
+    @Optional
+    public abstract Property<String> getInterfaceSubscriptionTransport();
+
+    /**
      * @return the directory of the generated sources
      */
     @OutputDirectory
@@ -180,6 +193,8 @@ public abstract class GraphQLGenerateClientTask extends AbstractGraphQLTask {
             parameters.getInterfaceResults().set(getInterfaceResults());
             parameters.getInterfacePath().set(getInterfacePath());
             parameters.getInterfaceWebSocketPath().set(getInterfaceWebSocketPath());
+            parameters.getInterfaceResponses().set(getInterfaceResponses());
+            parameters.getInterfaceSubscriptionTransport().set(getInterfaceSubscriptionTransport());
             parameters.getBaseDirectory().set(getBaseDirectory());
         });
     }

@@ -120,7 +120,7 @@ class GraphQLGradlePluginFunctionalTest {
 
     @Test
     void generatesTheClientInterfaceByOption() {
-        String options = "graphql { client { interfaceName = 'BooksClient'; clientId = 'books'; interfaceResults = 'CompletionStage'; interfacePath = '/api'";
+        String options = "graphql { client { interfaceName = 'BooksClient'; clientId = 'books'; interfaceResults = 'CompletionStage'; interfacePath = '/api'; interfaceResponses = true; interfaceSubscriptionTransport = 'sse'";
         write("build.gradle", BUILD + "\n" + options + " } }\n");
         write("src/main/resources/graphql/schema.graphqls", SCHEMA);
         write("src/main/graphql/books.graphql", "query Books($genre: Genre) { books(genre: $genre) { id } }");
@@ -132,7 +132,8 @@ class GraphQLGradlePluginFunctionalTest {
         run("graphqlGenerateClient");
 
         String client = read("build/generated/sources/graphql-client/graphql/client/BooksClient.java");
-        assertTrue(client.contains("CompletionStage<List<BooksQuery.Books>> books("), client);
+        assertTrue(client.contains("CompletionStage<GraphQLResponse<List<BooksQuery.Books>>> books("), client);
+        assertTrue(client.contains("SubscriptionTransport.SSE"), client);
         assertTrue(client.contains("path = \"/api\""), client);
     }
 
@@ -156,6 +157,7 @@ class GraphQLGradlePluginFunctionalTest {
                 clientId = "admin"
                 interfaceSchema = ""
                 interfaceResults = "plain"
+                interfaceResponses = false
             }
             sourceSets.main.java.srcDir(generateAdminClient.flatMap { it.outputDirectory })
             """);

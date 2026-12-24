@@ -185,8 +185,12 @@ public final class ClientGenerator {
         if (config.inputValues()) {
             imported.add("InputValue");
         }
-        if (config.clientInterface() != null) {
+        ClientGeneratorConfig.ClientInterface clientInterface = config.clientInterface();
+        if (clientInterface != null) {
             imported.addAll(INTERFACE_IMPORTS);
+            if (clientInterface.responses()) {
+                imported.add("GraphQLResponse");
+            }
         }
         reservedNames.addAll(imported);
         ClientGeneratorConfig.DEFAULT_SCALARS.values().forEach(reservedNames::add);
@@ -349,10 +353,11 @@ public final class ClientGenerator {
             TypeRef result = fields.size() == 1 ? fields.get(0).field().type()
                 : new TypeRef.ClassRef(config.packageName() + "." + entry.getKey(), false, false);
             methods.add(new ClientInterfaceModel.MethodModel(methodName, name, result,
-                operation.kind() == OperationKind.SUBSCRIPTION ? ResultKind.PUBLISHER : options.results()));
+                operation.kind() == OperationKind.SUBSCRIPTION ? ResultKind.PUBLISHER : options.results(),
+                options.responses()));
         }
         return new ClientInterfaceModel(options.name(), options.clientId(), options.schema(), options.path(),
-            options.webSocketPath(), methods);
+            options.webSocketPath(), options.subscriptionTransport(), methods);
     }
 
     // a method equals(Object) of an interface clashes with the one of Object unless it returns a boolean
@@ -438,12 +443,21 @@ public final class ClientGenerator {
             new ArrayDeque<>(), Set.of(VARIABLES), OPERATION_CONSTANTS);
         List<InputFieldModel> variables = new ArrayList<>();
         for (VariableDefinition variable : operation.getVariableDefinitions()) {
+            Type<?> type = variable.getType();
+            Presence presence = config.inputValues() ? Presence.OMITTABLE : Presence.WRITE;
+            if (type instanceof NonNullType nonNull) {
+                presence = Presence.WRITE;
+                // the default applies when the variable is not sent, so the value may be null, which is not sent
+                if (variable.getDefaultValue() != null) {
+                    type = nonNull.getType();
+                    presence = Presence.OMIT_NULL;
+                }
+            }
             variables.add(new InputFieldModel(new FieldModel(
                 JavaNames.member(variable.getName()),
                 variable.getName(),
-                variableTypeRef(variable.getType()),
-                null), config.inputValues() && !(variable.getType() instanceof NonNullType)
-                    ? Presence.OMITTABLE : Presence.WRITE));
+                variableTypeRef(type),
+                null), presence));
         }
         checkConstructorSize(inputFields(variables), className + "." + VARIABLES,
             "declare fewer variables in the operation, for example with an input object", operation.getSourceLocation());

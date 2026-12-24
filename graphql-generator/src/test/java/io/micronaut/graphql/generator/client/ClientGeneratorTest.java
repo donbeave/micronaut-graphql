@@ -968,7 +968,7 @@ class ClientGeneratorTest {
         Fixtures.write(dir, "ops/ops.graphql", "query toString { a } mutation ToString { a } query toString_ { a }");
 
         GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(
-            interfaceConfig(true, ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null, null, null))));
+            interfaceConfig(true, ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null, null, null, false, null))));
 
         assertTrue(e.getMessage().contains("The client interface Client has the name of a type"), e.getMessage());
         assertTrue(e.getMessage().contains("would both be the method toString_ of Client"), e.getMessage());
@@ -979,16 +979,18 @@ class ClientGeneratorTest {
 
     @Test
     void theClientInterfaceNeedsItsNameItsClientIdAndSerdeable() {
-        assertNull(ClientGeneratorConfig.ClientInterface.of(null, " ", "schema.graphqls", "Publisher", null, null));
+        assertNull(ClientGeneratorConfig.ClientInterface.of(null, " ", "schema.graphqls", "Publisher", null, null, false, null));
         for (String[] options : new String[][] {{"Client", null, null}, {null, "service", null}, {"a.Client", "service", null},
             {"Client", "service", "Mono"}, {"record", "service", null}, {"var", "service", null},
             {"yield", "service", null}, {"sealed", "service", null}, {"permits", "service", null}}) {
             assertThrows(IllegalArgumentException.class,
-                () -> ClientGeneratorConfig.ClientInterface.of(options[0], options[1], null, options[2], null, null));
+                () -> ClientGeneratorConfig.ClientInterface.of(options[0], options[1], null, options[2], null, null, false, null));
         }
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-            () -> interfaceConfig(false, ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null, null, null)));
+            () -> interfaceConfig(false, ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null, null, null, false, null)));
         assertTrue(e.getMessage().contains("needs serdeable"), e.getMessage());
+        assertThrows(IllegalArgumentException.class,
+            () -> ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null, null, null, false, "HTTP"));
     }
 
     // javac refuses a constant of 65,535 characters, or of more than 65,535 bytes of modified UTF-8
@@ -1003,7 +1005,7 @@ class ClientGeneratorTest {
         String text = pad.repeat((size - rest) / width) + "x".repeat((size - rest) % width);
         Fixtures.write(dir, "ops/ops.graphql", "query Long { a(text: \"" + text + "\") }");
         ClientGeneratorConfig config = interfaceConfig(true,
-            ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null, null, null));
+            ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null, null, null, false, null));
 
         if (constant) {
             ClientGenerator.generate(config);
@@ -1022,7 +1024,7 @@ class ClientGeneratorTest {
         Fixtures.write(dir, "ops/ops.graphql", "query Equals($value: Any!) { a(value: $value) }");
 
         ClientGenerator.generate(interfaceConfig(true,
-            ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null, "/api", "/api-ws")));
+            ClientGeneratorConfig.ClientInterface.of("Client", "service", null, null, "/api", "/api-ws", false, null)));
 
         String client = Fixtures.read(dir.resolve("out/example/client/Client.java"));
         assertTrue(client.contains(" equals_("), client);

@@ -100,6 +100,14 @@ public class StubGraphQLApi {
         if (query.contains("fail")) {
             return graphql(HttpStatus.OK, "{\"errors\":[{\"message\":\"Boom\",\"path\":[\"fail\"]}],\"data\":{\"fail\":null}}");
         }
+        if (query.contains("recent")) {
+            // the JSON of the variables, as a text
+            return graphql(HttpStatus.OK, "{\"data\":{\"recent\":" + write(write(variables)) + "}}");
+        }
+        if (query.contains("second:") && "timeout".equals(variables.get("other"))) {
+            return graphql(HttpStatus.OK, "{\"data\":{\"first\":{\"title\":\"Excession\"},\"second\":null},"
+                + "\"errors\":[{\"message\":\"Timeout\",\"path\":[\"second\"]}]}");
+        }
         if (query.contains("second:")) {
             // the titles are the ids that were asked for
             return graphql(HttpStatus.OK, "{\"data\":{\"first\":{\"title\":" + write(variables.get("default"))
