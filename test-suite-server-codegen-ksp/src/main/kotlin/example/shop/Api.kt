@@ -32,16 +32,21 @@ import example.shop.gql.resolver.BookQueryResolver
 import example.shop.gql.resolver.BookResolver
 import example.shop.gql.resolver.BooksQueryResolver
 import example.shop.gql.resolver.CountQueryResolver
-import example.shop.gql.resolver.DefaultQueryResolver
 import example.shop.gql.resolver.FindBookMutationResolver
 import example.shop.gql.resolver.NodeQueryResolver
 import example.shop.gql.resolver.SearchQueryResolver
 import example.shop.gql.resolver.UpdateBookMutationResolver
+import graphql.GraphQLError
+import graphql.execution.DataFetcherResult
+import graphql.schema.DataFetchingEnvironment
 import io.micronaut.graphql.annotation.GraphQLApi
+import io.micronaut.graphql.annotation.Query
 import jakarta.inject.Singleton
 import org.reactivestreams.Publisher
 import reactor.core.publisher.Flux
 import java.net.URI
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 
 @Singleton
 class Catalog {
@@ -56,7 +61,7 @@ class Catalog {
 
 @GraphQLApi
 class QueryApi(private val catalog: Catalog) : BookQueryResolver, BooksQueryResolver, SearchQueryResolver,
-    NodeQueryResolver, DefaultQueryResolver, CountQueryResolver {
+    NodeQueryResolver, CountQueryResolver {
 
     override fun book(id: String): Book = catalog.book(id)
 
@@ -64,13 +69,20 @@ class QueryApi(private val catalog: Catalog) : BookQueryResolver, BooksQueryReso
         .filter { filter?.genre == null || filter.genre == it.genre }
         .take(first ?: Int.MAX_VALUE)
 
-    override fun search(text: String): List<SearchResult> = catalog.books + catalog.authors
+    override fun search(text: String): List<DataFetcherResult<SearchResult>> = (catalog.books + catalog.authors).map {
+        val result = DataFetcherResult.newResult<SearchResult>().data(it)
+        if (text == "stale") {
+            result.error(GraphQLError.newError().message("stale ${it.javaClass.simpleName}").build())
+        }
+        result.build()
+    }
 
     override fun node(id: String): Node? = (catalog.books + catalog.authors).firstOrNull { it.id() == id }
 
-    override fun default_(): String = "d"
+    @Query("default")
+    fun hello(): String = "d"
 
-    override fun count(): Int = catalog.books.size
+    override fun count(): CompletionStage<Int> = CompletableFuture.completedFuture(catalog.books.size)
 }
 
 @GraphQLApi
@@ -96,9 +108,13 @@ class CommandApi(private val catalog: Catalog) : AddBookMutationResolver, Update
 @GraphQLApi
 class TypeApi(private val catalog: Catalog) : BookResolver, AuthorResolver {
 
-    override fun author(source: Book): Author = catalog.authors.first()
+    override fun author(sources: List<Book>): Map<Book, Author> = sources.associateWith { catalog.authors.first() }
 
-    override fun reviews(source: Book, last: Int?): List<Review> = listOf(Review(5, "good of ${source.id}"), Review(4, null))
+    override fun reviews(source: Book, last: Int?, environment: DataFetchingEnvironment): List<Review> =
+        listOf(Review(5, "good of ${source.id}"), Review(4, environment.field.name))
 
-    override fun books(source: Author): List<Book> = catalog.books
+    override fun books(sources: List<Author>): CompletionStage<Map<Author, List<DataFetcherResult<Book>>>> {
+        val books = catalog.books.map { DataFetcherResult.newResult<Book>().data(it).build() }
+        return CompletableFuture.completedFuture(sources.associateWith { books })
+    }
 }
