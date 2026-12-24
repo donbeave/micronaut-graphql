@@ -15,6 +15,7 @@
  */
 package example.client;
 
+import example.client.generated.BookEdit;
 import io.micronaut.graphql.InputValue;
 import io.micronaut.graphql.client.GraphQLResponse;
 import io.micronaut.graphql.client.annotation.GraphQLClient;
@@ -40,6 +41,9 @@ public interface StoreClient {
 
     @GraphQLOperation("mutation ($id: ID!, $patch: BookPatch!) { updateBook(id: $id, patch: $patch) }")
     String updateBook(String id, BookPatch patch);
+
+    @GraphQLOperation("mutation ($edit: BookEdit!, $note: String) { editBook(edit: $edit, note: $note) }")
+    String editBook(BookEdit edit, InputValue<String> note);
 
     @GraphQLOperation("{ fail }")
     @Nullable String fail();

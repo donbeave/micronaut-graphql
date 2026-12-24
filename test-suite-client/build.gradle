@@ -12,7 +12,30 @@ micronaut {
     testRuntime "junit5"
 }
 
+// records of the client generator, as the build plugins write them, for the test client to send
+configurations.create("clientGenerator") {
+    canBeConsumed = false
+    attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+}
+def generateClient = tasks.register("generateClient", JavaExec) {
+    def schema = file("src/main/resources/graphql-client/schema.graphqls")
+    def operations = file("src/test/graphql")
+    def output = layout.buildDirectory.dir("generated/sources/graphql-client")
+    inputs.file(schema)
+    inputs.dir(operations)
+    outputs.dir(output)
+    classpath = configurations.clientGenerator
+    mainClass = "io.micronaut.graphql.generator.GeneratorMain"
+    argumentProviders.add({
+        ["generate-client", "--schema", schema.path, "--operations", operations.path,
+         "--output-dir", output.get().asFile.path, "--package", "example.client.generated",
+         "--serdeable", "--input-values"]
+    } as CommandLineArgumentProvider)
+}
+sourceSets.test.java.srcDir(generateClient)
+
 dependencies {
+    clientGenerator(projects.micronautGraphqlGenerator)
     testAnnotationProcessor(projects.micronautGraphqlProcessor)
     testAnnotationProcessor(mnSerde.micronaut.serde.processor)
 

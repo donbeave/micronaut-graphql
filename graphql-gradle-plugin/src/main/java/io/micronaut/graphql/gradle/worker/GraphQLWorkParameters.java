@@ -103,4 +103,9 @@ public interface GraphQLWorkParameters extends WorkParameters {
      * @return the client emitter style name
      */
     Property<String> getStyle();
+
+    /**
+     * @return whether to generate {@code InputValue} types
+     */
+    Property<Boolean> getInputValues();
 }

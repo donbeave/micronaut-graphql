@@ -162,4 +162,31 @@ class GraphQLValidatorTest {
         assertFalse(result.isValid());
         assertTrue(result.problems().get(0).message().contains("No GraphQL schema files"));
     }
+
+    @Test
+    void reportsWhatTheClientCannotHaveAndWarnsOfUnusedFragments() {
+        Fixtures.write(dir, "schema.graphqls", """
+            scalar Upload
+            type Query { a: String }
+            type Mutation { send(input: Input!): String }
+            input Input { nested: [Input!], file: Upload }
+            """);
+        Fixtures.write(dir, "ops/fragment.graphql", "fragment Unused on Query { a }");
+        Fixtures.write(dir, "ops/query.graphql", "{ a }");
+        List<Path> schema = List.of(dir.resolve("schema.graphqls"));
+        List<Path> operations = List.of(dir.resolve("ops"));
+
+        GraphQLValidator.Result result = GraphQLValidator.validate(schema, operations, dir);
+
+        assertEquals(1, result.problems().size(), result.toReport());
+        assertEquals(1, result.warnings().size(), result.toReport());
+        assertTrue(result.toReport().contains("warning: ops/fragment.graphql:1:1: "), result.toReport());
+
+        Fixtures.write(dir, "ops/query.graphql", "mutation Send($input: Input!) { send(input: $input) }");
+        result = GraphQLValidator.validate(schema, operations, dir);
+
+        assertEquals(1, result.problems().size(), result.toReport());
+        assertTrue(result.toReport().contains("ops/query.graphql:1:15: The variable $input of the operation Send takes an"
+            + " Upload in Input.file"), result.toReport());
+    }
 }

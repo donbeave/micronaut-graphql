@@ -13,17 +13,19 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.micronaut.graphql.generator.client;
+package io.micronaut.graphql.generator.model;
 
+import io.micronaut.core.annotation.Experimental;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Locale;
 
 /**
- * Controls which nullability annotations the client generator emits on generated Java sources.
+ * Controls which nullability annotations a generator emits on generated Java sources.
  *
  * @since 6.0.0
  */
+@Experimental
 public enum NullabilityMode {
 
     /**
@@ -54,7 +56,7 @@ public enum NullabilityMode {
             case "JSPECIFY" -> JSPECIFY;
             case "NONE" -> NONE;
             default -> throw new IllegalArgumentException(
-                "Invalid GraphQL client nullability mode '" + value + "'. Expected one of: JSPECIFY, NONE");
+                "Invalid GraphQL nullability mode '" + value + "'. Expected one of: JSPECIFY, NONE");
         };
     }
 }
