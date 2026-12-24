@@ -104,9 +104,9 @@ public sealed interface Item permits Book, Film {
 List<Item> items();
 ----
 
-The client sends this as `{ items { __typename ... on Book { title } ... on Film { minutes } } }`. The field is added only with a schema, and only where `@JsonTypeInfo` has no `defaultImpl` and a value could not be read without it. It is inserted into the text of the document, so comments and layout stay, and a document that needs nothing is sent as written. A fragment definition is not changed, and a `__typename` that the operation selects under `@skip`, `@include` or `@defer` is left as it is: in those cases, select it yourself, or the build fails. No other field can take the alias `__typename`.
+The client sends this as `{ items { __typename ... on Book { title } ... on Film { minutes } } }`. The field is added only with a schema, and only where `@JsonTypeInfo` has no `defaultImpl` and a value could not be read without it. It is inserted into the text of the document, so comments and layout stay, and a document that needs nothing is sent as written. It is added inside the fragments of the document too, in the copy that this method sends. A `__typename` that the operation selects under `@skip`, `@include` or `@defer` is left as it is, and a subscription cannot select it on its root: the build fails in both cases. It is not added when `@JsonTypeInfo` reads class names.
 
-Adding the field changes the hash of the document, which Automatic Persisted Queries take from the text that is sent. For <<persisted-documents, trusted documents>>, the manifest needs the sent text, with `__typename`, not the text of your file, so write `__typename` yourself to keep the two the same.
+Adding the field changes the hash of the document, which Automatic Persisted Queries take from the text that is sent. The compiler reports each changed document in a note with the method and the text sent. For <<persisted-documents, trusted documents>>, the manifest needs that text, not the text of your file, so write `__typename` yourself to keep the two the same.
 
 With a schema, the processor checks that:
 

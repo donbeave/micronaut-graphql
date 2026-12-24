@@ -128,7 +128,6 @@ final class ClientOperationChecker {
         if (schema == null) {
             selectionChecker.checkFragmentCycles();
         }
-        selectionChecker.checkTypenameAliases();
         Variables variables = checkVariables();
         List<String> path = selectionChecker.checkResult();
         if (failed || path == null) {

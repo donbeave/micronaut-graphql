@@ -20,6 +20,7 @@ import graphql.language.Directive;
 import graphql.language.DirectivesContainer;
 import graphql.language.Document;
 import graphql.language.OperationDefinition;
+import graphql.language.SourceLocation;
 import graphql.language.Selection;
 import graphql.language.SelectionSet;
 import graphql.language.Field;
@@ -236,16 +237,12 @@ public final class GraphQLClientVisitor implements TypeElementVisitor<Object, Ob
         if (result == null) {
             return;
         }
-        String text = document;
-        if (!result.typenames().isEmpty()) {
-            text = TypenameInjector.inject(document, result.typenames());
-            if (text == null) {
-                context.fail(documentOf(method) + " needs __typename, which could not be added to its text. Select it in the document", method);
-                return;
-            }
-        }
         // what is sent, and so hashed
-        String sent = text;
+        String sent = schema == null || result.typenames().isEmpty() ? document
+            : withTypenames(method, document, result.typenames(), schema, context);
+        if (sent == null) {
+            return;
+        }
         // a document of several operations names the one to run
         String sentName = operations.size() > 1 ? operation.getName() : null;
         List<String> allHeaders = mergeHeaders(classHeaders, collectHeaders(method));
@@ -271,6 +268,28 @@ public final class GraphQLClientVisitor implements TypeElementVisitor<Object, Ob
             }
             builder.member("headerParameters", result.headerParameters().toArray(String[]::new));
         });
+    }
+
+    /**
+     * Adds {@code __typename} to the text of a document, which must stay valid: a subscription
+     * cannot select it on its root, for one.
+     *
+     * @return the text to send, or null if it cannot be sent
+     */
+    private static @Nullable String withTypenames(MethodElement method, String document, List<SourceLocation> selectionSets,
+                                                  GraphQLSchema schema, VisitorContext context) {
+        String text = TypenameInjector.inject(document, selectionSets);
+        List<ValidationError> errors = text == null ? List.of()
+            : ParseAndValidate.validate(schema, ClientDocuments.parse(text), Locale.ENGLISH);
+        if (text == null || !errors.isEmpty()) {
+            context.fail(documentOf(method) + " needs __typename, which cannot be added to it"
+                + (errors.isEmpty() ? "" : ": " + errors.stream().map(GraphQLClientVisitor::message).collect(Collectors.joining("; ")))
+                + ". Read the value into a type that does not need it, or select it in the document", method);
+            return null;
+        }
+        // a server that accepts only known documents needs this text
+        context.info(GraphQLClientVisitor.describe(method) + " sends its document with __typename added:\n" + text, method);
+        return text;
     }
 
     /**

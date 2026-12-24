@@ -35,6 +35,8 @@ class ClientPolymorphismSpec extends AbstractTypeElementSpec {
         type Book implements Node { id: ID! title: String related: [Thing!] }
         type Film implements Node { id: ID! minutes: Int }
         union Thing = Book | Film
+        type Subscription { changed: Node }
+        directive @defer(if: Boolean = true, label: String) on FRAGMENT_SPREAD | INLINE_FRAGMENT
         '''
 
     static final String INFO = '@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "__typename") '
@@ -67,6 +69,74 @@ class ClientPolymorphismSpec extends AbstractTypeElementSpec {
         '''
 
     static final String PREPARED = "io.micronaut.graphql.client.interceptor.PreparedOperation"
+
+    static final String LIST = "java.util.List<Named>"
+
+    static final String SHELF = SEALED + '@Serdeable record Shelf(@Nullable Named item) {}'
+
+    // description, types, return type, document, the document sent
+    static final List<List<String>> TYPENAME_ADDED = [
+        ["listed subtypes",
+            NAMED, "Named",
+            "{ node { id ... on Book { title } ... on Film { minutes } } }",
+            "{ node { __typename id ... on Book { title } ... on Film { minutes } } }"],
+        ["no spaces",
+            SEALED, "Named",
+            "{node{id}}",
+            "{node{__typename id}}"],
+        ["a list of a union",
+            SEALED, LIST,
+            "{ things { ... on Book { id } ... on Film { id } } }",
+            "{ things { __typename ... on Book { id } ... on Film { id } } }"],
+        ["a type that lacks it",
+            SEALED, "Named",
+            "{ thing { ... on Book { __typename id } ... on Film { id } } }",
+            "{ thing { __typename ... on Book { __typename id } ... on Film { id } } }"],
+        ["beside a spread fragment",
+            SEALED, "Named",
+            "{ node { ...N } }\nfragment N on Node { id }\n",
+            "{ node { __typename ...N } }\nfragment N on Node { id }\n"],
+        ["inside a fragment",
+            SHELF, "Shelf",
+            "{ shelf { ...S } } fragment S on Shelf { item { id } }",
+            "{ shelf { ...S } } fragment S on Shelf { item { __typename id } }"],
+        ["a field selected twice",
+            NAMED, "Named",
+            "{ node { id } node { ... on Book { title } } }",
+            "{ node { __typename id } node { __typename ... on Book { title } } }"],
+        ["beside a deferred fragment",
+            NAMED, "Named",
+            "{ node { id ... @defer { ... on Book { title } } } }",
+            "{ node { __typename id ... @defer { ... on Book { title } } } }"],
+        ["comments, tabs and CRLF",
+            SEALED, "Named",
+            "# the node {\r\nquery {\r\n\tnode # {\r\n\t{\r\n\t\tid # keep\r\n\t}\r\n}\r\n",
+            "# the node {\r\nquery {\r\n\tnode # {\r\n\t{ __typename\r\n\t\tid # keep\r\n\t}\r\n}\r\n"],
+        ["CR line ends",
+            SEALED, "Named",
+            "query {\r  node {\r    id\r  }\r}\r",
+            "query {\r  node { __typename\r    id\r  }\r}\r"],
+        ["characters outside the basic plane",
+            SEALED, "Named",
+            '{ find(q: "\uD83D\uDE00\uD83D\uDE00") { id } }',
+            '{ find(q: "\uD83D\uDE00\uD83D\uDE00") { __typename id } }'],
+        ["a block string of several lines",
+            SEALED, "Named",
+            '{ find(q: """\n\uD83D\uDE00\n""") { id } }',
+            '{ find(q: """\n\uD83D\uDE00\n""") { __typename id } }'],
+        ["nested in a list of a subtype",
+            NESTED, LIST,
+            "{ things { ... on Book { id related { ... on Book { id } ... on Film { id } } } ... on Film { id } } }",
+            "{ things { __typename ... on Book { id related { __typename ... on Book { id } ... on Film { id } } } ... on Film { id } } }"],
+        ["nested in a concrete class",
+            SHELF, "Shelf",
+            "{ shelf { item { id } } }",
+            "{ shelf { item { __typename id } } }"],
+        ["only the chosen operation",
+            SEALED, "Named",
+            "query A { node { id } }\nquery B { node { id } }",
+            "query A { node { __typename id } }\nquery B { node { id } }"]
+    ]
 
     @TempDir
     Path clientDir
@@ -111,7 +181,6 @@ class ClientPolymorphismSpec extends AbstractTypeElementSpec {
         where:
         description | types | method | message | types_missing
         "skipped" | SEALED | '@GraphQLOperation("query ($a: Boolean!) { node { __typename @include(if: $a) id } }") @Nullable Named named(boolean a);' | "The field Query.node" | "Book, Film"
-        "a field written in a fragment" | SEALED + '@Serdeable record Shelf(@Nullable Named item) {}' | '@GraphQLOperation("{ shelf { ...S } } fragment S on Shelf { item { id } }") @Nullable Shelf named();' | "The field Shelf.item" | "Book, Film"
     }
 
     @Unroll
@@ -122,51 +191,19 @@ class ClientPolymorphismSpec extends AbstractTypeElementSpec {
         then:
         operation.stringValue(PREPARED, "document").get() == sent
         operation.stringValue(PREPARED, "sha256").get() == sha256(sent)
+        lastParser.diagnosticCollector.diagnostics.any {
+            // javac puts the source of the method after the first line of a message
+            String note = it.getMessage(Locale.ROOT)
+            it.kind == Diagnostic.Kind.NOTE && note.contains("PolyClient.named sends its document with __typename added:")
+                && sent.readLines().every { line -> note.contains(line) }
+        }
 
         where:
-        description << [
-            "listed subtypes", "no spaces", "a list of a union", "a type that lacks it", "beside a spread fragment",
-            "comments, tabs and CRLF", "CR line ends", "characters outside the basic plane", "a block string of several lines",
-            "nested in a list of a subtype", "nested in a concrete class", "only the chosen operation"
-        ]
-        types << [
-            NAMED, SEALED, SEALED, SEALED, SEALED,
-            SEALED, SEALED, SEALED, SEALED,
-            NESTED, SEALED + '@Serdeable record Shelf(@Nullable Named item) {}', SEALED
-        ]
-        returnType << [
-            "Named", "Named", "java.util.List<Named>", "Named", "Named",
-            "Named", "Named", "Named", "Named",
-            "java.util.List<Named>", "Shelf", "Named"
-        ]
-        document << [
-            "{ node { id ... on Book { title } ... on Film { minutes } } }",
-            "{node{id}}",
-            "{ things { ... on Book { id } ... on Film { id } } }",
-            "{ thing { ... on Book { __typename id } ... on Film { id } } }",
-            "{ node { ...N } }\nfragment N on Node { id }\n",
-            "# the node {\r\nquery {\r\n\tnode # {\r\n\t{\r\n\t\tid # keep\r\n\t}\r\n}\r\n",
-            "query {\r  node {\r    id\r  }\r}\r",
-            '{ find(q: "\uD83D\uDE00\uD83D\uDE00") { id } }',
-            '{ find(q: """\n\uD83D\uDE00\n""") { id } }',
-            "{ things { ... on Book { id related { ... on Book { id } ... on Film { id } } } ... on Film { id } } }",
-            "{ shelf { item { id } } }",
-            "query A { node { id } }\nquery B { node { id } }"
-        ]
-        sent << [
-            "{ node { __typename id ... on Book { title } ... on Film { minutes } } }",
-            "{node{__typename id}}",
-            "{ things { __typename ... on Book { id } ... on Film { id } } }",
-            "{ thing { __typename ... on Book { __typename id } ... on Film { id } } }",
-            "{ node { __typename ...N } }\nfragment N on Node { id }\n",
-            "# the node {\r\nquery {\r\n\tnode # {\r\n\t{ __typename\r\n\t\tid # keep\r\n\t}\r\n}\r\n",
-            "query {\r  node { __typename\r    id\r  }\r}\r",
-            '{ find(q: "\uD83D\uDE00\uD83D\uDE00") { __typename id } }',
-            '{ find(q: """\n\uD83D\uDE00\n""") { __typename id } }',
-            "{ things { __typename ... on Book { id related { __typename ... on Book { id } ... on Film { id } } } ... on Film { id } } }",
-            "{ shelf { item { __typename id } } }",
-            "query A { node { __typename id } }\nquery B { node { id } }"
-        ]
+        description << TYPENAME_ADDED*.get(0)
+        types << TYPENAME_ADDED*.get(1)
+        returnType << TYPENAME_ADDED*.get(2)
+        document << TYPENAME_ADDED*.get(3)
+        sent << TYPENAME_ADDED*.get(4)
     }
 
     @Unroll
@@ -188,13 +225,13 @@ class ClientPolymorphismSpec extends AbstractTypeElementSpec {
     }
 
     @Unroll
-    void "another field cannot take the alias __typename: #document"() {
+    void "another field cannot take the alias __typename that a result is read by: #document"() {
         when:
         compile(SEALED, "Named", document)
 
         then:
         def e = thrown(RuntimeException)
-        e.message.contains("The operation of PolyClient.named gives the field id the alias __typename, which is the name of the type of an object in a response. Use another alias")
+        e.message.contains("but the operation of PolyClient.named gives that key to the field id. Select __typename without an alias")
 
         where:
         document << [
@@ -202,6 +239,74 @@ class ClientPolymorphismSpec extends AbstractTypeElementSpec {
             "{ node { ... on Book { __typename: id } } }",
             "{ node { ...N } } fragment N on Node { __typename: id }"
         ]
+    }
+
+    @Unroll
+    void "the alias __typename in a value that no type name is read from is left alone: #returnType"() {
+        when:
+        def operation = compile(types, returnType, "{ node { __typename: id } }")
+
+        then:
+        operation.stringValue(PREPARED, "document").get() == "{ node { __typename: id } }"
+
+        where:
+        returnType                        | types
+        "java.util.Map<String, Object>"   | ""
+        "Named"                           | '@Serdeable record Named(@Nullable String __typename) {}'
+    }
+
+    void "__typename is not added for a @JsonTypeInfo that reads class names"() {
+        when:
+        compile(SEALED.replace("Id.NAME", "Id.CLASS"), "Named", "{ node { id } }")
+
+        then:
+        def e = thrown(RuntimeException)
+        e.message.contains("__typename gives the name of a type, not of a class: use JsonTypeInfo.Id.NAME")
+    }
+
+    void "__typename is not added to the root of a subscription"() {
+        when:
+        build(INFO + '@Serdeable sealed interface Named permits SS {} @Serdeable record SS(@Nullable Changed changed) implements Named {} '
+            + '@Serdeable record Changed(String id) {}',
+            '@GraphQLOperation("subscription { changed { id } }") @GraphQLPath("") reactor.core.publisher.Flux<Named> named();')
+
+        then:
+        def e = thrown(RuntimeException)
+        e.message.contains("needs __typename, which cannot be added to it: ")
+    }
+
+    void "__typename is added below the root of a subscription"() {
+        when:
+        def operation = build(SEALED,
+            '@GraphQLOperation("subscription { changed { id } }") reactor.core.publisher.Flux<Named> named();')
+            .getRequiredMethod("named")
+
+        then:
+        operation.stringValue(PREPARED, "document").get() == "subscription { changed { __typename id } }"
+    }
+
+    void "__typename is added along a @GraphQLPath"() {
+        when:
+        def operation = build(SEALED,
+            '@GraphQLOperation("{ shelf { item { id } } }") @GraphQLPath("shelf.item") @Nullable Named named();')
+            .getRequiredMethod("named")
+
+        then:
+        operation.stringValue(PREPARED, "document").get() == "{ shelf { item { __typename id } } }"
+    }
+
+    void "a file that two methods use is changed only for the one that needs it"() {
+        given:
+        Files.writeString(clientDir.resolve("op.graphql"), "{ node { ...N } } fragment N on Node { id }")
+
+        when:
+        def definition = build(SEALED + '@Serdeable record Plain(String id) {}',
+            '@GraphQLOperation(documentName = "op") @Nullable Named named(); '
+                + '@GraphQLOperation(documentName = "op") @Nullable Plain plain();')
+
+        then:
+        definition.getRequiredMethod("named").stringValue(PREPARED, "document").get() == "{ node { __typename ...N } } fragment N on Node { id }"
+        definition.getRequiredMethod("plain").stringValue(PREPARED, "document").get() == "{ node { ...N } } fragment N on Node { id }"
     }
 
     void "a property other than __typename is not added"() {

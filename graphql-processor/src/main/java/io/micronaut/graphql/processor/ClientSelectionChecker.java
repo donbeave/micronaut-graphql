@@ -54,10 +54,8 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -109,37 +107,6 @@ final class ClientSelectionChecker {
      */
     List<SourceLocation> typenames() {
         return List.copyOf(typenames);
-    }
-
-    /**
-     * Fails for a field that takes the response key of {@code __typename}, which is read as the type
-     * of its object.
-     */
-    void checkTypenameAliases() {
-        checkTypenameAliases(operation.getSelectionSet(), new HashSet<>());
-    }
-
-    private void checkTypenameAliases(SelectionSet selectionSet, Set<String> spread) {
-        for (graphql.language.Selection<?> selection : selectionSet.getSelections()) {
-            switch (selection) {
-                case Field field -> {
-                    if (TYPENAME.equals(field.getAlias()) && !TYPENAME.equals(field.getName())) {
-                        parent.fail("The operation of " + parent.describe() + " gives the field " + field.getName() + " the alias "
-                            + TYPENAME + ", which is the name of the type of an object in a response. Use another alias");
-                    }
-                    if (field.getSelectionSet() != null) {
-                        checkTypenameAliases(field.getSelectionSet(), spread);
-                    }
-                }
-                case InlineFragment inline -> checkTypenameAliases(inline.getSelectionSet(), spread);
-                case FragmentSpread fragmentSpread when fragments.containsKey(fragmentSpread.getName())
-                    && spread.add(fragmentSpread.getName()) ->
-                    checkTypenameAliases(fragments.get(fragmentSpread.getName()).getSelectionSet(), spread);
-                default -> {
-                    // a spread of a fragment that is unknown or already walked
-                }
-            }
-        }
     }
 
     void checkFragmentCycles() {
@@ -436,8 +403,10 @@ final class ClientSelectionChecker {
         String property = polymorphic.property();
         Map<GraphQLObjectType, Map<String, Selection>> selected = selectedByObject(schemaType, selections);
         List<String> missing = missing(polymorphic, selected);
-        // only where the value cannot be read otherwise, so that no other document changes
-        if (!missing.isEmpty() && polymorphic.defaultImpl() == null && property.equals(TYPENAME)) {
+        checkTypeNameAlias(polymorphic, selected.values(), mismatch);
+        // only where the value cannot be read otherwise, so that no other document changes.
+        // A class name is not what __typename gives
+        if (!missing.isEmpty() && polymorphic.defaultImpl() == null && polymorphic.byName() && property.equals(TYPENAME)) {
             Map<GraphQLObjectType, Map<String, Selection>> added = addTypename(schemaType, selections, selected, missing, polymorphic);
             if (added != null) {
                 selected = added;
@@ -450,15 +419,15 @@ final class ClientSelectionChecker {
             if (polymorphic.defaultImpl() != null) {
                 parent.warn(message + ", so such a value is read as "
                     + (polymorphic.defaultImpl().equals(Void.class.getName()) ? "null" : polymorphic.defaultImpl()));
+            } else if (property.equals(TYPENAME) && polymorphic.byName()) {
+                parent.fail(message + ". Select " + TYPENAME + ": it is not added beside a " + TYPENAME + " under a condition");
             } else if (property.equals(TYPENAME)) {
-                parent.fail(message + ". Select " + TYPENAME + ": it is added only to a selection that the operation writes itself,"
-                    + " outside its fragments, and never beside a " + TYPENAME + " under a condition");
+                parent.fail(message + ". __typename gives the name of a type, not of a class: use JsonTypeInfo.Id.NAME");
             } else {
                 parent.fail(message + ". Select " + (property.startsWith("@") ? "__typename, and set it as the property of @JsonTypeInfo"
                     : property));
             }
         }
-        checkTypeNameAlias(polymorphic, selected.values(), mismatch);
         if (polymorphic.byName()) {
             checkSubtypes(polymorphic, selected, type, what, javaWhat);
         }
@@ -490,9 +459,9 @@ final class ClientSelectionChecker {
     }
 
     /**
-     * Adds {@code __typename} to the selection sets of a value that the operation writes itself:
-     * a fragment definition, which other operations may spread, is not changed. A
-     * {@code __typename} that the operation selects under a condition is left as it is.
+     * Adds {@code __typename} to the selection sets of a value, those in fragment definitions of
+     * the document included: only what this method sends changes. A {@code __typename} that the
+     * operation selects under a condition is left as it is.
      *
      * @return the fields of each object type with {@code __typename} added, or null if adding it
      * does not give it to each of the missing types
@@ -505,13 +474,11 @@ final class ClientSelectionChecker {
         if (conditional) {
             return null;
         }
-        Set<SelectionSet> written = Collections.newSetFromMap(new IdentityHashMap<>());
-        addWritten(operation.getSelectionSet(), written);
         List<SourceLocation> locations = new ArrayList<>();
         List<Occurrence> occurrences = new ArrayList<>();
         for (Occurrence occurrence : selections.occurrences()) {
             SelectionSet selectionSet = occurrence.selectionSet();
-            if (written.contains(selectionSet) && selectionSet.getSelections().stream().noneMatch(ClientSelectionChecker::isTypename)) {
+            if (selectionSet.getSelections().stream().noneMatch(ClientSelectionChecker::isTypename)) {
                 locations.add(selectionSet.getSourceLocation());
                 List<graphql.language.Selection> added = new ArrayList<>(selectionSet.getSelections());
                 added.add(new Field(TYPENAME));
@@ -529,17 +496,6 @@ final class ClientSelectionChecker {
         return result;
     }
 
-    private static void addWritten(SelectionSet selectionSet, Set<SelectionSet> written) {
-        written.add(selectionSet);
-        for (graphql.language.Selection<?> selection : selectionSet.getSelections()) {
-            if (selection instanceof Field field && field.getSelectionSet() != null) {
-                addWritten(field.getSelectionSet(), written);
-            } else if (selection instanceof InlineFragment inline) {
-                addWritten(inline.getSelectionSet(), written);
-            }
-        }
-    }
-
     private static boolean isTypename(graphql.language.Selection<?> selection) {
         return selection instanceof Field field && field.getResultKey().equals(TYPENAME) && field.getDirectives().isEmpty();
     }
@@ -548,16 +504,15 @@ final class ClientSelectionChecker {
      * Another field under the alias {@code __typename} does not give the name of the type.
      */
     private void checkTypeNameAlias(PolymorphicType polymorphic, Collection<Map<String, Selection>> selected, String mismatch) {
-        String typeName = Introspection.TypeNameMetaFieldDef.getName();
-        if (!polymorphic.property().equals(typeName)) {
+        if (!polymorphic.property().equals(TYPENAME)) {
             return;
         }
         selected.stream()
-            .map(fields -> fields.get(typeName))
-            .filter(selection -> selection != null && !selection.name().equals(typeName))
+            .map(fields -> fields.get(TYPENAME))
+            .filter(selection -> selection != null && !selection.name().equals(TYPENAME))
             .findFirst()
             .ifPresent(selection -> {
-                String message = mismatch + ", whose @JsonTypeInfo reads the class of a value from the property " + typeName
+                String message = mismatch + ", whose @JsonTypeInfo reads the class of a value from the property " + TYPENAME
                     + ", but the operation of " + parent.describe() + " gives that key to the field " + selection.name();
                 if (polymorphic.byName() && polymorphic.defaultImpl() == null) {
                     parent.fail(message + ". Select __typename without an alias");
