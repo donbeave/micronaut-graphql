@@ -53,6 +53,7 @@ import io.micronaut.inject.ast.PropertyElement;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -378,7 +379,10 @@ final class ClientSelectionChecker {
                                   String javaWhat) {
         String mismatch = what + " is the " + kind(schemaType) + " " + schemaType.getName() + " in the schema, but " + javaWhat
             + " is " + type.getName();
-        PolymorphicType polymorphic = PolymorphicType.of(type, parent::classElement).orElse(null);
+        if (parent.replacesTypeInfo(type)) {
+            return;
+        }
+        PolymorphicType polymorphic = PolymorphicType.of(type, parent::classElement, parent.serde).orElse(null);
         if (polymorphic == null) {
             if (!PolymorphicType.isAnnotated(type) && !ClientOperationChecker.hasOwnDeserialization(type)) {
                 parent.warn(mismatch + ", an " + (type.isInterface() ? "interface" : "abstract class") + " without a @JsonTypeInfo"
@@ -408,12 +412,37 @@ final class ClientSelectionChecker {
                 parent.fail(message + ". Select " + (property.startsWith("@") ? "__typename, and set it as the property of @JsonTypeInfo"
                     : property));
             } else {
-                parent.warn(message + ", so such a value is read as " + polymorphic.defaultImpl());
+                parent.warn(message + ", so such a value is read as "
+                    + (polymorphic.defaultImpl().equals(Void.class.getName()) ? "null" : polymorphic.defaultImpl()));
             }
         }
+        checkTypeNameAlias(polymorphic, selected.values(), mismatch);
         if (polymorphic.byName()) {
             checkSubtypes(polymorphic, selected, type, what, javaWhat);
         }
+    }
+
+    /**
+     * Another field under the alias {@code __typename} does not give the name of the type.
+     */
+    private void checkTypeNameAlias(PolymorphicType polymorphic, Collection<Map<String, Selection>> selected, String mismatch) {
+        String typeName = Introspection.TypeNameMetaFieldDef.getName();
+        if (!polymorphic.property().equals(typeName)) {
+            return;
+        }
+        selected.stream()
+            .map(fields -> fields.get(typeName))
+            .filter(selection -> selection != null && !selection.name().equals(typeName))
+            .findFirst()
+            .ifPresent(selection -> {
+                String message = mismatch + ", whose @JsonTypeInfo reads the class of a value from the property " + typeName
+                    + ", but the operation of " + parent.describe() + " gives that key to the field " + selection.name();
+                if (polymorphic.byName() && polymorphic.defaultImpl() == null) {
+                    parent.fail(message + ". Select __typename without an alias");
+                } else {
+                    parent.warn(message);
+                }
+            });
     }
 
     /**
@@ -438,7 +467,9 @@ final class ClientSelectionChecker {
                 }
             } else if (fields.containsKey(polymorphic.property())) {
                 requireDeserializable(object, subtype, what);
-                checkProperties(object, fields, subtype, what, true);
+                if (!parent.replacesTypeInfo(subtype)) {
+                    checkProperties(object, fields, subtype, what, true);
+                }
             }
         });
         // a hierarchy may serve several fields, so only a name that no object has is likely a mistake

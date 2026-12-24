@@ -28,7 +28,8 @@ import java.util.function.Function;
 
 /**
  * How {@code @JsonTypeInfo} has the JSON mapper pick the class of a value of an interface or
- * abstract class from a property of its object.
+ * abstract class from a property of its object. The subtypes are those that the mapper of the
+ * client finds: Micronaut Serialization and Jackson Databind differ.
  *
  * @param property    the property that names the class
  * @param defaultImpl the class of a value whose property is missing or names no subtype, if any
@@ -55,10 +56,12 @@ record PolymorphicType(String property, @Nullable String defaultImpl, boolean by
     /**
      * @param type    an interface or abstract class
      * @param classes finds a class by its name
+     * @param serde   whether the client reads with Micronaut Serialization, else Jackson Databind
      * @return how its subtype is read from a property, or empty if it has no {@code @JsonTypeInfo}
      * that reads one, as one that deduces the subtype from the properties does not
      */
-    static Optional<PolymorphicType> of(ClassElement type, Function<String, Optional<ClassElement>> classes) {
+    static Optional<PolymorphicType> of(ClassElement type, Function<String, Optional<ClassElement>> classes,
+                                        boolean serde) {
         String use = type.stringValue(TYPE_INFO, "use").orElse(null);
         String include = type.stringValue(TYPE_INFO, "include").orElse("PROPERTY");
         if (use == null || use.equals("NONE") || use.equals("DEDUCTION") || include.startsWith("WRAPPER_")) {
@@ -70,23 +73,30 @@ record PolymorphicType(String property, @Nullable String defaultImpl, boolean by
             default -> "@type";
         });
         String defaultImpl = type.stringValue(TYPE_INFO, "defaultImpl").filter(name -> !name.equals(TYPE_INFO)).orElse(null);
-        boolean byName = use.equals("NAME") || use.equals("SIMPLE_NAME");
+        // only Jackson Databind knows SIMPLE_NAME, whose names leave an outer class out
+        boolean simpleName = use.equals("SIMPLE_NAME");
+        boolean byName = use.equals("NAME") || simpleName;
         Map<String, ClassElement> subtypes = new LinkedHashMap<>();
-        boolean open = byName && collect(type, classes, subtypes, new ArrayList<>());
+        boolean open = byName && collect(type, classes, serde, subtypes, new ArrayList<>());
+        if (simpleName) {
+            subtypes = withoutOuterClasses(subtypes);
+        }
         return Optional.of(new PolymorphicType(property, defaultImpl, byName, subtypes, open));
     }
 
     /**
      * Adds the subtypes that {@code @JsonSubTypes} lists, and those that a sealed type permits.
+     * Jackson Databind looks for the permitted ones only where no list is. Micronaut Serialization
+     * always finds them, and also the implementations of a type that is not sealed.
      *
      * @return whether the type may have other subtypes
      */
-    private static boolean collect(ClassElement type, Function<String, Optional<ClassElement>> classes,
+    private static boolean collect(ClassElement type, Function<String, Optional<ClassElement>> classes, boolean serde,
                                    Map<String, ClassElement> subtypes, List<String> visited) {
         visited.add(type.getName());
         List<AnnotationValue<java.lang.annotation.Annotation>> listed = type.findAnnotation(SUB_TYPES)
             .map(annotation -> annotation.getAnnotations("value")).orElse(List.of());
-        boolean open = listed.isEmpty() && !type.isSealed();
+        boolean open = !type.isSealed() && (serde || listed.isEmpty());
         for (AnnotationValue<?> entry : listed) {
             ClassElement subtype = entry.stringValue().flatMap(classes).orElse(null);
             if (subtype == null) {
@@ -95,13 +105,13 @@ record PolymorphicType(String property, @Nullable String defaultImpl, boolean by
             }
             List<String> names = new ArrayList<>(List.of(entry.stringValues("names")));
             entry.stringValue("name").filter(name -> !name.isEmpty()).ifPresent(names::add);
-            open |= add(subtype, names, classes, subtypes, visited);
+            open |= add(subtype, names, classes, serde, subtypes, visited);
         }
-        if (type.isSealed()) {
+        if (type.isSealed() && (serde || listed.isEmpty())) {
             for (ClassElement subtype : type.getPermittedSubclasses()) {
                 // a subtype that @JsonSubTypes lists has the names it gives there
                 if (subtypes.values().stream().noneMatch(known -> known.getName().equals(subtype.getName()))) {
-                    open |= add(subtype, List.of(), classes, subtypes, visited);
+                    open |= add(subtype, List.of(), classes, serde, subtypes, visited);
                 }
             }
         }
@@ -109,21 +119,31 @@ record PolymorphicType(String property, @Nullable String defaultImpl, boolean by
     }
 
     private static boolean add(ClassElement subtype, List<String> names, Function<String, Optional<ClassElement>> classes,
-                               Map<String, ClassElement> subtypes, List<String> visited) {
+                               boolean serde, Map<String, ClassElement> subtypes, List<String> visited) {
         boolean isAbstract = subtype.isInterface() || subtype.isAbstract();
         if (!isAbstract) {
             for (String name : names.isEmpty() ? List.of(defaultName(subtype)) : names) {
                 subtypes.putIfAbsent(name, subtype);
             }
         }
-        return (isAbstract || subtype.isSealed()) && !visited.contains(subtype.getName())
-            && collect(subtype, classes, subtypes, visited) && isAbstract;
+        // a concrete subtype may list or permit subtypes of its own
+        return !visited.contains(subtype.getName()) && collect(subtype, classes, serde, subtypes, visited) && isAbstract;
+    }
+
+    /**
+     * A name with a {@code $} is one that no {@code @JsonSubTypes} or {@code @JsonTypeName} gave.
+     */
+    private static Map<String, ClassElement> withoutOuterClasses(Map<String, ClassElement> subtypes) {
+        Map<String, ClassElement> simple = new LinkedHashMap<>();
+        subtypes.forEach((name, subtype) -> simple.putIfAbsent(name.substring(name.lastIndexOf('$') + 1), subtype));
+        return simple;
     }
 
     private static String defaultName(ClassElement type) {
         return type.stringValue(TYPE_NAME).filter(name -> !name.isEmpty()).orElseGet(() -> {
+            // by NAME, both mappers name a nested class with its outer class, as in Outer$Book
             String name = type.getName();
-            return name.substring(Math.max(name.lastIndexOf('.'), name.lastIndexOf('$')) + 1);
+            return name.substring(name.lastIndexOf('.') + 1);
         });
     }
 }

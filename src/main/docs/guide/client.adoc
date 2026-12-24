@@ -106,12 +106,15 @@ List<Item> items();
 
 With a schema, the processor checks that:
 
-* the property is selected for every object type that the field can give, without `@skip` or `@include`. It is an error, or a warning when `@JsonTypeInfo` has a `defaultImpl`, which such a value is then read as;
-* each of those object types has a subtype, named by `@JsonSubTypes`, `@JsonTypeName` or its simple class name, unless there is a `defaultImpl`. A missing one is a warning, as only a response with that type fails;
+* the property is selected, without `@skip` or `@include`, for every object type that the field can give and that has a subtype, or for every one that the field can give when none has. It is an error, or a warning when `@JsonTypeInfo` has a `defaultImpl`, which such a value is then read as;
+* no other field takes the alias `__typename` when that is the property;
+* each object type that the field can give has a subtype, named by `@JsonSubTypes`, `@JsonTypeName` or its class name without the package, which for a nested class is `Outer$Book` (`Book` with `SIMPLE_NAME`), unless there is a `defaultImpl`. A missing one is a warning, as only a response with that type fails;
 * the properties of each subtype match the fields that the operation selects on its object type, those of fragments on other types left out. A nullable property that is not selected is a warning, a non-null one an error;
 * each subtype name is an object type of the schema, else it is a warning.
 
-The names and properties of subtypes are checked only when the property is `__typename`, as the values of another field are not known at build time. A `@JsonTypeInfo` that deduces the subtype is not checked, and an interface or abstract class without one is a warning.
+The names and properties of subtypes are checked only when the property is `__typename`, as the values of another field are not known at build time. A `@JsonTypeInfo` that deduces the subtype is not checked, nor is a type whose deserializer is named by `using`, or with Micronaut Serialization by `as`. An interface or abstract class without `@JsonTypeInfo` and without a deserializer or `@JsonCreator` of its own is a warning.
+
+The subtypes are those that the JSON mapper finds. Micronaut Serialization finds the classes that a sealed type permits and every `@Serdeable` implementation of another interface or abstract class, so no subtype is reported missing for one that is not sealed. Jackson Databind looks for permitted classes only where there is no `@JsonSubTypes`, and finds no other class that is not listed.
 
 == Documents and variables
 
