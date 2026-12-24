@@ -46,6 +46,30 @@ class LibraryClientTest {
     }
 // end::clazz[]
 
+    @Inject
+    BranchLibraryClient branchClient;
+
+    @Inject
+    BranchFilter branchFilter;
+
+    @Test
+    void filterOfOneClient() {
+        int before = branchFilter.requests.get();
+        client.books();
+        branchClient.books();
+        assertEquals(before + 1, branchFilter.requests.get());
+    }
+
+    @Inject
+    OperationFilter operationFilter;
+
+    @Test
+    void filterReadsTheOperation() {
+        operationFilter.operations.clear();
+        branchClient.books();
+        assertEquals(List.of("query anonymous"), operationFilter.operations);
+    }
+
     @Test
     void bookById() {
         assertEquals("Excession", client.bookById("1").title());
