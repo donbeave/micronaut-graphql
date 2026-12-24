@@ -88,12 +88,12 @@ final class ClientOperationChecker {
     private static final String JSON_NODE = "io.micronaut.json.tree.JsonNode";
     private static final int MAX_GENERIC_DEPTH = 2;
 
+    final boolean serde;
     private final VisitorContext context;
     private final @Nullable GraphQLSchema schema;
     private final OperationDefinition operation;
     private final MethodElement method;
     private final SerdeImports serdeImports;
-    final boolean serde;
     private final Set<String> checkedInputs = new HashSet<>();
     /**
      * The list depths of the input types, computed once for all the input objects that the operation's
