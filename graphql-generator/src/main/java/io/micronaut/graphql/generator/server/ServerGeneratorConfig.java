@@ -16,6 +16,7 @@
 package io.micronaut.graphql.generator.server;
 
 import io.micronaut.core.annotation.Experimental;
+import io.micronaut.graphql.generator.JavaNames;
 import io.micronaut.graphql.generator.model.SourceEmitter;
 import org.jspecify.annotations.Nullable;
 

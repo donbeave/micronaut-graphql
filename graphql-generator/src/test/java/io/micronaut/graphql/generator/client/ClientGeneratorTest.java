@@ -233,15 +233,15 @@ class ClientGeneratorTest {
             result.files().stream().map(f -> f.getFileName().toString()).toList());
         String var = Fixtures.read(dir.resolve("out/example/client/var_.java"));
         assertTrue(var.contains("public enum var_ {"), var);
-        assertTrue(var.contains("  yield,\n  record,\n  @com.fasterxml.jackson.annotation.JsonProperty(\"class\")\n  class__,\n  class_\n"), var);
+        assertTrue(var.contains("  yield,\n  record,\n  @com.fasterxml.jackson.annotation.JsonProperty(\"class\")\n  class_,\n  @com.fasterxml.jackson.annotation.JsonProperty(\"class_\")\n  class__\n"), var);
         Path classes = dir.resolve("classes");
         assertEquals(List.of(), Fixtures.compile(dir.resolve("out"), classes));
         try (URLClassLoader loader = new URLClassLoader(new URL[] {classes.toUri().toURL()}, getClass().getClassLoader())) {
             Class<?> variables = loader.loadClass("example.client.FindQuery$Variables");
-            assertEquals(List.of("example.client.class__", "example.client.class_", "example.client.record_", "example.client.var_", "example.client.Kind"),
+            assertEquals(List.of("example.client.class_", "example.client.class__", "example.client.record_", "example.client.var_", "example.client.Kind"),
                 Arrays.stream(variables.getRecordComponents()).map(c -> c.getType().getName()).toList());
-            assertEquals(List.of("value"), componentNames(loader.loadClass("example.client.class__")));
-            assertEquals(List.of("other"), componentNames(loader.loadClass("example.client.class_")));
+            assertEquals(List.of("value"), componentNames(loader.loadClass("example.client.class_")));
+            assertEquals(List.of("other"), componentNames(loader.loadClass("example.client.class__")));
             assertEquals(List.of("yield", "record", "var", "permits", "sealed"), componentNames(loader.loadClass("example.client.FindQuery$Find")));
         }
     }

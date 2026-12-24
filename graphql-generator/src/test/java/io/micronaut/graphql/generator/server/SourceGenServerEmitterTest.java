@@ -2,7 +2,6 @@ package io.micronaut.graphql.generator.server;
 
 import io.micronaut.graphql.generator.model.FieldModel;
 import io.micronaut.graphql.generator.model.GeneratorModel;
-import io.micronaut.graphql.generator.model.NullabilityMode;
 import io.micronaut.graphql.generator.model.ServerModel;
 import io.micronaut.graphql.generator.model.ServerModel.AbstractModel;
 import io.micronaut.graphql.generator.model.ServerModel.ObjectModel;
@@ -42,6 +41,6 @@ class SourceGenServerEmitterTest {
     }
 
     private static GeneratorModel model(ServerModel server) {
-        return new GeneratorModel("example", false, NullabilityMode.JSPECIFY, List.of(), List.of(), null, server);
+        return new GeneratorModel("example", List.of(), List.of(), null, server);
     }
 }

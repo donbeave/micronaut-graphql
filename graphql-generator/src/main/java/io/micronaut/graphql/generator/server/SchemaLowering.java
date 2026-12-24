@@ -32,6 +32,7 @@ import graphql.schema.GraphQLType;
 import graphql.schema.GraphQLTypeUtil;
 import graphql.schema.GraphQLUnionType;
 import io.micronaut.graphql.generator.GraphQLSourceException;
+import io.micronaut.graphql.generator.JavaNames;
 import io.micronaut.graphql.generator.Problem;
 import io.micronaut.graphql.generator.model.EnumModel;
 import io.micronaut.graphql.generator.model.EnumModel.EnumValueModel;
@@ -40,7 +41,6 @@ import io.micronaut.graphql.generator.model.GeneratorModel;
 import io.micronaut.graphql.generator.model.InputFieldModel;
 import io.micronaut.graphql.generator.model.InputFieldModel.Presence;
 import io.micronaut.graphql.generator.model.InputModel;
-import io.micronaut.graphql.generator.model.NullabilityMode;
 import io.micronaut.graphql.generator.model.ServerModel;
 import io.micronaut.graphql.generator.model.ServerModel.AbstractModel;
 import io.micronaut.graphql.generator.model.ServerModel.ObjectModel;
@@ -114,7 +114,7 @@ final class SchemaLowering {
         if (!problems.isEmpty()) {
             throw new GraphQLSourceException("Unable to generate the GraphQL server:", problems);
         }
-        return new GeneratorModel(modelPackage, false, NullabilityMode.JSPECIFY, enums, inputs, null,
+        return new GeneratorModel(modelPackage, enums, inputs, null,
             new ServerModel(objects, abstracts));
     }
 

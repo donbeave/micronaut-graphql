@@ -30,8 +30,6 @@ import java.util.List;
  * names. The descriptions are the ones of the schema, not escaped.</p>
  *
  * @param packageName the package of the enums, the input objects and the types of the operations
- * @param serdeable   whether to annotate the types with {@code @Serdeable}
- * @param nullability the nullability annotations to write
  * @param enums       the enums, sorted by Java name
  * @param inputs      the input objects, sorted by Java name
  * @param client      the operations of a client, or {@code null} if the sources are not those of a client
@@ -41,8 +39,6 @@ import java.util.List;
 @Experimental
 public record GeneratorModel(
     String packageName,
-    boolean serdeable,
-    NullabilityMode nullability,
     List<EnumModel> enums,
     List<InputModel> inputs,
     @Nullable ClientModel client,

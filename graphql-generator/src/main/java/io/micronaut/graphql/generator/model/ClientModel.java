@@ -26,12 +26,19 @@ import java.util.List;
  * merged into them, and tell which fields and fragments they select themselves. So a style can write one type per
  * selection, or one per fragment.</p>
  *
- * @param operations the operations, sorted by Java name
- * @param fragments  the named fragments that the operations use, sorted by GraphQL name
+ * @param serdeable   whether to annotate the types with {@code @Serdeable}
+ * @param nullability the nullability annotations to write
+ * @param operations  the operations, sorted by Java name
+ * @param fragments   the named fragments that the operations use, sorted by GraphQL name
  * @since 6.0.0
  */
 @Experimental
-public record ClientModel(List<OperationModel> operations, List<FragmentModel> fragments) {
+public record ClientModel(
+    boolean serdeable,
+    NullabilityMode nullability,
+    List<OperationModel> operations,
+    List<FragmentModel> fragments
+) {
 
     /**
      * Copies the lists.

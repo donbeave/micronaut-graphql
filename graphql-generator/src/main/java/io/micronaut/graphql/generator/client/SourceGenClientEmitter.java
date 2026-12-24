@@ -52,6 +52,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * The default {@link SourceEmitter} of clients, backed by Micronaut SourceGen ({@link JavaPoetSourceGenerator}).
@@ -113,7 +114,7 @@ public final class SourceGenClientEmitter implements SourceEmitter {
         model.inputs().forEach(input -> packageTypeNames.add(input.javaName()));
         model.enums().forEach(enumModel -> packageTypeNames.add(enumModel.javaName()));
         List<SourceFile> files = new ArrayList<>();
-        if (model.nullability() == NullabilityMode.JSPECIFY) {
+        if (model.client().nullability() == NullabilityMode.JSPECIFY) {
             files.add(new SourceFile(packageName, "package-info.java", JavaText.nullMarkedPackage(packageName)));
         }
         for (OperationModel operation : client.operations()) {
@@ -133,7 +134,7 @@ public final class SourceGenClientEmitter implements SourceEmitter {
         }
         for (EnumModel enumModel : model.enums()) {
             String rendered = write(buildEnumDef(packageName + "." + enumModel.javaName(), enumModel, model));
-            rendered = injectEnumConstantJsonProperties(rendered, enumModel, model.serdeable());
+            rendered = injectEnumConstantJsonProperties(rendered, enumModel, model.client().serdeable());
             files.add(new SourceFile(packageName, fileName(enumModel.javaName()), rendered));
         }
         return files;
@@ -175,20 +176,20 @@ public final class SourceGenClientEmitter implements SourceEmitter {
     private RecordDef buildRecordDef(String fqn, RecordModel record, GeneratorModel model) {
         RecordDef.RecordDefBuilder builder = RecordDef.builder(fqn)
             .addModifiers(Modifier.PUBLIC);
-        if (model.serdeable()) {
+        if (model.client().serdeable()) {
             builder.addAnnotation(SERDEABLE_DEF);
         }
         builder.addJavadoc(formatRecordJavadoc(record));
         for (InputFieldModel recordComponent : record.components()) {
             FieldModel component = recordComponent.field();
             PropertyDef.PropertyDefBuilder propBuilder = PropertyDef.builder(component.javaName())
-                .ofType(toTypeDef(component.type(), model.nullability()));
-            if (model.serdeable() && !component.javaName().equals(component.graphQLName())) {
+                .ofType(toTypeDef(component.type(), model.client().nullability()));
+            if (model.client().serdeable() && !component.javaName().equals(component.graphQLName())) {
                 propBuilder.addAnnotation(AnnotationDef.builder(ClassTypeDef.of(JSON_PROPERTY_ANNOTATION))
                     .addMember("value", component.graphQLName())
                     .build());
             }
-            if (model.serdeable() && recordComponent.presence() == Presence.OMIT_NULL) {
+            if (model.client().serdeable() && recordComponent.presence() == Presence.OMIT_NULL) {
                 propBuilder.addAnnotation(INCLUDE_NON_NULL_DEF);
             }
             builder.addProperty(propBuilder.build());
@@ -203,7 +204,7 @@ public final class SourceGenClientEmitter implements SourceEmitter {
     private EnumDef buildEnumDef(String fqn, EnumModel enumModel, GeneratorModel model) {
         EnumDef.EnumDefBuilder builder = EnumDef.builder(fqn)
             .addModifiers(Modifier.PUBLIC);
-        if (model.serdeable()) {
+        if (model.client().serdeable()) {
             builder.addAnnotation(SERDEABLE_DEF);
         }
         builder.addJavadoc(JavaText.javadoc(enumModel.description() == null
@@ -568,25 +569,11 @@ public final class SourceGenClientEmitter implements SourceEmitter {
     }
 
     private static String formatRecordJavadoc(RecordModel record) {
-        StringBuilder sb = new StringBuilder(JavaText.javadoc(record.javadoc()));
-        if (!record.components().isEmpty()) {
-            sb.append("\n\n");
-            for (int i = 0; i < record.components().size(); i++) {
-                FieldModel component = record.components().get(i).field();
-                String desc = component.description() == null
-                    ? "The {@code " + component.graphQLName() + "} field."
-                    : component.description();
-                String[] lines = JavaText.escapeJavadoc(desc).split("\\R", -1);
-                sb.append("@param ").append(component.javaName()).append(' ').append(JavaText.escapeForJavaPoet(lines[0]));
-                for (int j = 1; j < lines.length; j++) {
-                    sb.append("\n       ").append(JavaText.escapeForJavaPoet(lines[j]));
-                }
-                if (i < record.components().size() - 1) {
-                    sb.append('\n');
-                }
-            }
-        }
-        return sb.toString();
+        String params = record.components().stream().map(InputFieldModel::field)
+            .map(field -> JavaText.param(field.javaName(),
+                field.description() == null ? "The {@code " + field.graphQLName() + "} field." : field.description()))
+            .collect(Collectors.joining("\n"));
+        return JavaText.javadoc(record.javadoc()) + (params.isEmpty() ? "" : "\n\n" + JavaText.escapeForJavaPoet(params));
     }
 
     private static void appendJavadoc(StringBuilder sb, String indent, String text) {
