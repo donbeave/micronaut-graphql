@@ -53,8 +53,9 @@ class SubtypeResolutionTest {
         assertInstanceOf(Simple.class, read(BySimpleName.class, "Simple"));
     }
 
+    // Jackson Databind does not find permitted subclasses in a native image without reflection metadata
     @Test
-    @DisabledInNativeImage(reason = "Jackson Databind does not find permitted subclasses without reflection metadata")
+    @DisabledInNativeImage
     void aSealedTypeNeedsNoList() throws Exception {
         assertEquals(new Permitted("1"), read(Sealed.class, "Book"));
     }
