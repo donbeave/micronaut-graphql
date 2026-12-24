@@ -54,6 +54,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Writes the Java types of a server as records, sealed interfaces and enums, and its contracts as interfaces, with Micronaut SourceGen.
@@ -146,13 +147,17 @@ final class SourceGenServerEmitter implements SourceEmitter {
 
     private static RecordDef.RecordDefBuilder recordBuilder(String packageName, String javaName, String graphQLName,
                                                             @Nullable String description, String kind, List<FieldModel> components) {
-        String params = components.stream().filter(field -> field.description() != null)
-            .map(field -> JavaText.param(field.javaName(), field.description())).collect(Collectors.joining("\n"));
+        String params = params(components);
         return RecordDef.builder(packageName + "." + javaName)
             .addModifiers(Modifier.PUBLIC)
             .addAnnotation(INTROSPECTED)
             .addAnnotations(graphQLName(javaName, graphQLName))
             .addJavadoc(javadoc(description, graphQLName, kind) + (params.isEmpty() ? "" : "\n\n" + params));
+    }
+
+    private static String params(List<FieldModel> fields) {
+        return fields.stream().filter(field -> field.description() != null)
+            .map(field -> JavaText.param(field.javaName(), field.description())).collect(Collectors.joining("\n"));
     }
 
     private static PropertyDef component(FieldModel field, TypeDef type) {
@@ -200,11 +205,11 @@ final class SourceGenServerEmitter implements SourceEmitter {
             .addJavadoc(first.root() == null
                 ? "The resolvers of the fields of {@code " + contract.graphQLType() + "}."
                 : "The resolver of {@code " + contract.graphQLType() + "." + first.field().graphQLName() + "}.");
-        contract.resolvers().forEach(resolver -> builder.addMethod(resolverMethod(resolver)));
+        contract.resolvers().forEach(resolver -> builder.addMethod(resolverMethod(contract.source(), resolver)));
         return render(builder.build());
     }
 
-    private static MethodDef resolverMethod(ResolverModel resolver) {
+    private static MethodDef resolverMethod(@Nullable TypeRef source, ResolverModel resolver) {
         FieldModel field = resolver.field();
         AnnotationDef.AnnotationDefBuilder annotation = AnnotationDef.builder(ClassTypeDef.of(ANNOTATIONS + switch (resolver.root()) {
             case QUERY -> "Query";
@@ -220,16 +225,19 @@ final class SourceGenServerEmitter implements SourceEmitter {
             .addModifiers(Modifier.PUBLIC, Modifier.ABSTRACT)
             .addAnnotation(annotation.build())
             .returns(resolver.root() == OperationKind.SUBSCRIPTION ? TypeDef.parameterized(PUBLISHER, type) : type);
-        if (field.description() != null) {
+        String javadoc = Stream.of(field.description() == null ? "" : JavaText.escapeJavadoc(field.description()),
+                params(resolver.arguments().stream().map(InputFieldModel::field).toList()))
+            .filter(text -> !text.isEmpty()).collect(Collectors.joining("\n\n"));
+        if (!javadoc.isEmpty()) {
             // the Javadoc of a method is a format to SourceGen, that of a type is not
-            method.addJavadoc(JavaText.javadoc(field.description()));
+            method.addJavadoc(JavaText.escapeForJavaPoet(javadoc));
         }
-        if (resolver.source() != null) {
+        if (source != null) {
             String name = "source";
             while (isArgument(resolver, name)) {
                 name += "_";
             }
-            method.addParameter(ParameterDef.builder(name, typeDef(resolver.source())).addAnnotation(annotation(ANNOTATIONS + "Source")).build());
+            method.addParameter(ParameterDef.builder(name, typeDef(source)).addAnnotation(annotation(ANNOTATIONS + "Source")).build());
         }
         for (InputFieldModel argument : resolver.arguments()) {
             // always with the name, so that neither the compiler option -parameters nor the implementation matters

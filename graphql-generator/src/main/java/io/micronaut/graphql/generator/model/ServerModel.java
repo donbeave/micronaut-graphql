@@ -104,9 +104,16 @@ public record ServerModel(List<ObjectModel> objects, List<AbstractModel> abstrac
      * @param packageName the package of the interface
      * @param javaName    the simple name of the interface
      * @param graphQLType the name of the type that has the fields, which is a root type for a root field
+     * @param source      the type of the object that has the fields, or {@code null} for a root field
      * @param resolvers   the methods, at least one
      */
-    public record ContractModel(String packageName, String javaName, String graphQLType, List<ResolverModel> resolvers) {
+    public record ContractModel(
+        String packageName,
+        String javaName,
+        String graphQLType,
+        @Nullable TypeRef source,
+        List<ResolverModel> resolvers
+    ) {
 
         /**
          * Copies the list.
@@ -120,14 +127,13 @@ public record ServerModel(List<ObjectModel> objects, List<AbstractModel> abstrac
      * A method that resolves a field.
      *
      * @param root      the kind of operation that a root field belongs to, or {@code null} for a field of an object type.
-     *                  A method of a subscription returns a publisher of the type of the field, which is no primitive
-     * @param source    the type of the object that has the field, or {@code null} for a root field
+     *                  A method of a subscription returns a publisher of the type of the field, which is neither a primitive nor
+     *                  nullable
      * @param field     the field
      * @param arguments the arguments of the field in the order of the schema
      */
     public record ResolverModel(
         @Nullable OperationKind root,
-        @Nullable TypeRef source,
         FieldModel field,
         List<InputFieldModel> arguments
     ) {

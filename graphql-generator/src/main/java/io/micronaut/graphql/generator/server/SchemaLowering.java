@@ -26,6 +26,7 @@ import graphql.schema.GraphQLInputObjectType;
 import graphql.schema.GraphQLInterfaceType;
 import graphql.schema.GraphQLList;
 import graphql.schema.GraphQLNamedType;
+import graphql.schema.GraphQLNonNull;
 import graphql.schema.GraphQLObjectType;
 import graphql.schema.GraphQLScalarType;
 import graphql.schema.GraphQLSchema;
@@ -307,10 +308,10 @@ final class SchemaLowering {
             TypeRef source = new TypeRef.ClassRef(qualifiedName(type), false, false);
             List<ResolverModel> resolvers = type.getFieldDefinitions().stream()
                 .filter(field -> isResolved(type, field))
-                .map(field -> new ResolverModel(null, source, lowerField(type, field), lowerArguments(type, field)))
+                .map(field -> new ResolverModel(null, lowerField(type, field), lowerArguments(type, field)))
                 .toList();
             if (!resolvers.isEmpty()) {
-                contracts.add(contract(type.getName(), type, resolvers));
+                contracts.add(contract(type.getName(), type, source, resolvers));
             }
         });
         lowerRoot(OperationKind.QUERY, "Query", schema.getQueryType(), contracts);
@@ -335,18 +336,18 @@ final class SchemaLowering {
         for (GraphQLFieldDefinition field : type.getFieldDefinitions()) {
             FieldModel model = lowerField(type, field);
             if (kind == OperationKind.SUBSCRIPTION) {
-                // the type argument of a publisher
+                // the type argument of a publisher, which cannot have null items
                 Position position = new Position(type.getName(), field.getName(), field.getDefinition());
-                model = new FieldModel(model.javaName(), model.graphQLName(), boxedTypeRef(field.getType(), position), model.description());
+                model = new FieldModel(model.javaName(), model.graphQLName(), boxedTypeRef(GraphQLNonNull.nonNull(GraphQLTypeUtil.unwrapNonNull(field.getType())), position), model.description());
             }
-            contracts.add(contract(field.getName() + suffix, type, List.of(
-                new ResolverModel(kind, null, model, lowerArguments(type, field)))));
+            contracts.add(contract(field.getName() + suffix, type, null, List.of(
+                new ResolverModel(kind, model, lowerArguments(type, field)))));
         }
     }
 
-    private ContractModel contract(String name, GraphQLObjectType type, List<ResolverModel> resolvers) {
+    private ContractModel contract(String name, GraphQLObjectType type, @Nullable TypeRef source, List<ResolverModel> resolvers) {
         return new ContractModel(resolverPackage, Character.toUpperCase(name.charAt(0)) + name.substring(1) + "Resolver",
-            type.getName(), resolvers);
+            type.getName(), source, resolvers);
     }
 
     private static String resolved(ContractModel contract) {

@@ -12,6 +12,9 @@ import org.jspecify.annotations.Nullable;
  * The resolver of {@code Root.shape}.
  */
 public interface ShapeQueryResolver {
+  /**
+   * @param choice Which one
+   */
   @Query
   @Nullable Shape shape(@Argument("choice") @Nullable Choice choice, @Argument("java") @Nullable java_ java);
 }

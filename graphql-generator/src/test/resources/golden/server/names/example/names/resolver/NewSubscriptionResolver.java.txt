@@ -3,7 +3,6 @@ package example.names.resolver;
 
 import io.micronaut.graphql.annotation.Subscription;
 import java.lang.String;
-import org.jspecify.annotations.Nullable;
 import org.reactivestreams.Publisher;
 
 /**
@@ -11,5 +10,5 @@ import org.reactivestreams.Publisher;
  */
 public interface NewSubscriptionResolver {
   @Subscription("new")
-  Publisher<@Nullable String> new_();
+  Publisher<String> new_();
 }

@@ -33,7 +33,7 @@ type record implements Shape & Sized {
     tags: [String]
     parent: record
     "An argument with the name of the parameter of the object, for $1"
-    scaled(source: Float!, source_: Float): record!
+    scaled("The $1 factor" source: Float!, source_: Float): record!
     owner: String @resolved
 }
 
@@ -126,8 +126,9 @@ scalar Money
 
 type Root {
     price: Price
-    shape(choice: Choice, java: java): Shape
-    string: String_
+    shape("Which one" choice: Choice, java: java): Shape
+    anything: [Anything!]!
+    string(default: String): String_
 }
 
 type Changes {
