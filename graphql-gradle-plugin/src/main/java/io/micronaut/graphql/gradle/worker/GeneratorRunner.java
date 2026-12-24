@@ -60,6 +60,7 @@ final class GeneratorRunner {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+        result.warnings().forEach(warning -> LOG.warn("warning: {}", warning.format()));
         if (!result.isValid()) {
             StringBuilder message = new StringBuilder("GraphQL validation failed with ")
                 .append(result.problems().size()).append(" problem(s):");

@@ -27,7 +27,6 @@ import graphql.language.FragmentDefinition;
 import graphql.language.FragmentSpread;
 import graphql.language.InlineFragment;
 import graphql.language.ListType;
-import graphql.language.Node;
 import graphql.language.NonNullType;
 import graphql.language.OperationDefinition;
 import graphql.language.Selection;
@@ -53,7 +52,6 @@ import graphql.schema.GraphQLSchema;
 import graphql.schema.GraphQLType;
 import graphql.schema.GraphQLTypeUtil;
 import graphql.schema.GraphQLUnionType;
-import graphql.schema.idl.TypeInfo;
 import io.micronaut.graphql.generator.GeneratedSources;
 import io.micronaut.graphql.generator.GraphQLSourceException;
 import io.micronaut.graphql.generator.OperationLoader;
@@ -158,8 +156,6 @@ public final class ClientGenerator {
     );
     private static final Set<String> OPERATION_CONSTANTS = Set.of("OPERATION_NAME", "DOCUMENT");
     private static final String VARIABLES = "Variables";
-    // the scalar of the files of a multipart request
-    private static final String UPLOAD = "Upload";
     // the parameter slots of a method are at most 255 (JVMS 4.3.3), one of them this for a constructor
     private static final int MAX_CONSTRUCTOR_SLOTS = 254;
     // the first identifier of a qualified name, which a type of the same simple name obscures (JLS 6.4.2)
@@ -177,7 +173,8 @@ public final class ClientGenerator {
     private final Set<String> warnings = new TreeSet<>();
     private final List<Problem> unmappedScalars = new ArrayList<>();
     private final Set<String> reportedUnmappedScalars = new HashSet<>();
-    private final List<Problem> uploads = new ArrayList<>();
+    // an operation that the client cannot have is lowered all the same, to find its other problems
+    private boolean unsupported;
     // the records whose canonical constructor would take more parameter slots than the JVM allows
     private final List<Problem> oversized = new ArrayList<>();
 
@@ -264,21 +261,18 @@ public final class ClientGenerator {
             throw new GraphQLSourceException("Invalid GraphQL operations:", loaded.problems());
         }
         Document document = loaded.document();
-        List<Problem> problems = new ArrayList<>(OperationLoader.validate(schema, document));
-        List<OperationDefinition> operations = document.getDefinitionsOfType(OperationDefinition.class);
-        for (OperationDefinition operation : operations) {
-            if (operation.getName() == null) {
-                problems.add(Problem.of(operation.getSourceLocation(), null,
-                    "Anonymous operation: client generation needs a name for each operation"));
-            }
+        OperationLoader.Validation validation = OperationLoader.validate(schema, document);
+        // invalid operations cannot be lowered; the unsupported ones are reported with what lowering finds
+        if (!validation.invalid().isEmpty()) {
+            throw new GraphQLSourceException("Invalid GraphQL operations:", validation.problems());
         }
-        if (!problems.isEmpty()) {
-            throw new GraphQLSourceException("Invalid GraphQL operations:", problems);
-        }
+        List<OperationDefinition> operations = document.getDefinitionsOfType(OperationDefinition.class).stream()
+            .filter(operation -> operation.getName() != null)
+            .toList();
         Map<String, FragmentDefinition> fragments = new TreeMap<>();
         document.getDefinitionsOfType(FragmentDefinition.class).forEach(fragment -> fragments.put(fragment.getName(), fragment));
         Map<String, String> classpathScalars = loadClasspathScalars();
-        return new ClientGenerator(config, schema, fragments, classpathScalars).generate(operations, emitter);
+        return new ClientGenerator(config, schema, fragments, classpathScalars).generate(operations, validation, emitter);
     }
 
     private static Map<String, String> loadClasspathScalars() {
@@ -322,9 +316,12 @@ public final class ClientGenerator {
         }
     }
 
-    private Result generate(List<OperationDefinition> operations, SourceEmitter emitter) {
+    private Result generate(List<OperationDefinition> operations, OperationLoader.Validation validation,
+                            SourceEmitter emitter) {
         Map<String, OperationModel> operationModels = new TreeMap<>();
-        List<Problem> problems = new ArrayList<>();
+        List<Problem> problems = new ArrayList<>(validation.unsupported());
+        unsupported = !validation.unsupported().isEmpty();
+        validation.warnings().forEach(warning -> warnings.add(warning.format()));
         operations.stream()
             .sorted(Comparator.comparing(OperationDefinition::getName))
             .forEach(operation -> {
@@ -336,7 +333,6 @@ public final class ClientGenerator {
                     operationModels.put(className, lowerOperation(operation, className));
                 }
             });
-        failOnProblems(problems);
         // the default style writes no type for a fragment, so a problem that only such a type has is none of its users:
         // another generator collects those
         ClientGenerator fragmentGenerator = emitter instanceof SourceGenClientEmitter
@@ -358,9 +354,9 @@ public final class ClientGenerator {
             EnumModel enumModel = lowerEnum((GraphQLEnumType) schema.getType(enumName));
             enumModels.put(enumModel.javaName(), enumModel);
         }
-        failOnProblems(uploads);
-        failOnProblems(unmappedScalars);
-        failOnProblems(oversized);
+        problems.addAll(unmappedScalars);
+        problems.addAll(oversized);
+        failOnProblems(problems);
 
         List<SourceFile> sources = emitter.emit(new GeneratorModel(
             config.packageName(),
@@ -444,8 +440,6 @@ public final class ClientGenerator {
         List<InputFieldModel> variables = new ArrayList<>();
         Set<String> used = new HashSet<>();
         for (VariableDefinition variable : operation.getVariableDefinitions()) {
-            checkNoUpload(schema.getType(TypeInfo.typeInfo(variable.getType()).getName()),
-                "The variable $" + variable.getName() + " of the operation " + operation.getName(), variable);
             variables.add(new InputFieldModel(new FieldModel(
                 componentName(variable.getName(), used, Set.of()),
                 variable.getName(),
@@ -453,8 +447,8 @@ public final class ClientGenerator {
                 null), Presence.WRITE));
         }
         checkConstructorSize(inputFields(variables), className + "." + VARIABLES,
-            "declare fewer variables in the operation, for example with an input object");
-        checkConstructorSize(data, className);
+            "declare fewer variables in the operation, for example with an input object", operation.getSourceLocation());
+        checkConstructorSize(data, className, operation.getSourceLocation());
         return new OperationModel(operation.getName(), kind, AstPrinter.printAstCompact(operationDocument(operation)), variables, data);
     }
 
@@ -679,8 +673,6 @@ public final class ClientGenerator {
         List<InputFieldModel> fields = new ArrayList<>();
         Set<String> used = new HashSet<>();
         for (GraphQLInputObjectField field : input.getFieldDefinitions()) {
-            checkNoUpload(GraphQLTypeUtil.unwrapAll(field.getType()), "The input field " + input.getName() + "." + field.getName(),
-                field.getDefinition());
             boolean omitNull = input.isOneOf() || field.hasSetDefaultValue() && !GraphQLTypeUtil.isNonNull(field.getType());
             fields.add(new InputFieldModel(new FieldModel(
                 componentName(field.getName(), used, Set.of()),
@@ -690,21 +682,9 @@ public final class ClientGenerator {
         }
         String javaName = typeNames.get(input.getName());
         checkConstructorSize(inputFields(fields), javaName, "the record of an input object has a component for each field it"
-            + " declares in the schema, whatever the operations set, so " + input.getName() + " needs fewer fields in the schema");
+            + " declares in the schema, whatever the operations set, so " + input.getName() + " needs fewer fields in the schema",
+            input.getDefinition() == null ? null : input.getDefinition().getSourceLocation());
         return new InputModel(javaName, input.getName(), input.getDescription(), fields);
-    }
-
-    /**
-     * @param type       the type of a variable or of a field of an input object, without its lists
-     * @param what       the variable or field, for the message
-     * @param definition its definition, if the schema has it
-     */
-    private void checkNoUpload(@Nullable GraphQLType type, String what, @Nullable Node<?> definition) {
-        if (type instanceof GraphQLScalarType scalar && UPLOAD.equals(scalar.getName())) {
-            uploads.add(Problem.of(definition == null ? null : definition.getSourceLocation(), null, what + " takes an Upload, but the"
-                + " generated client does not support uploads: its records are the JSON of a request. Send the file in a multipart request"
-                + " with an HTTP client"));
-        }
     }
 
     private EnumModel lowerEnum(GraphQLEnumType enumType) {
@@ -721,23 +701,24 @@ public final class ClientGenerator {
         return fields.stream().map(InputFieldModel::field).toList();
     }
 
-    private void checkConstructorSize(SelectionModel selection, String qualifiedName) {
+    private void checkConstructorSize(SelectionModel selection, String qualifiedName, @Nullable SourceLocation location) {
         checkConstructorSize(selection.fields().stream().map(SelectedField::field).toList(), qualifiedName,
-            "select fewer fields in this selection set");
+            "select fewer fields in this selection set", location);
         for (SelectedField field : selection.fields()) {
             if (field.selection() != null) {
-                checkConstructorSize(field.selection(), qualifiedName + "." + field.selection().javaName());
+                checkConstructorSize(field.selection(), qualifiedName + "." + field.selection().javaName(), location);
             }
         }
     }
 
-    private void checkConstructorSize(List<FieldModel> components, String qualifiedName, String advice) {
+    private void checkConstructorSize(List<FieldModel> components, String qualifiedName, String advice,
+                                      @Nullable SourceLocation location) {
         int slots = 0;
         for (FieldModel component : components) {
             slots += component.type() instanceof TypeRef.Primitive p && ("long".equals(p.name()) || "double".equals(p.name())) ? 2 : 1;
         }
         if (slots > MAX_CONSTRUCTOR_SLOTS) {
-            oversized.add(new Problem(null, 0, 0, "The record " + qualifiedName + " would need " + slots
+            oversized.add(Problem.of(location, null, "The record " + qualifiedName + " would need " + slots
                 + " constructor parameter slots for its " + components.size() + " components, more than the "
                 + MAX_CONSTRUCTOR_SLOTS + " the JVM allows (two for a long or a double): " + advice));
         }
@@ -754,7 +735,7 @@ public final class ClientGenerator {
             return new TypeRef.ListRef(schemaTypeRef(list.getWrappedType(), nestedFqn, parentTypeName, fieldName, false, true), nullable);
         }
         if (type instanceof GraphQLScalarType scalar) {
-            return scalarTypeRef(scalar.getName(), parentTypeName, fieldName, nullable, inTypeArgument);
+            return scalarTypeRef(scalar, parentTypeName, fieldName, nullable, inTypeArgument);
         }
         if (type instanceof GraphQLEnumType enumType) {
             enums.add(enumType.getName());
@@ -786,15 +767,21 @@ public final class ClientGenerator {
         return schemaTypeRef(schemaType, null, null, null, nonNull, inTypeArgument);
     }
 
-    private TypeRef scalarTypeRef(String scalar, @Nullable String parentTypeName, @Nullable String fieldName,
+    private TypeRef scalarTypeRef(GraphQLScalarType scalarType, @Nullable String parentTypeName, @Nullable String fieldName,
                                   boolean nullable, boolean inTypeArgument) {
+        String scalar = scalarType.getName();
         String javaType = (parentTypeName != null && fieldName != null)
             ? config.javaTypeOfFieldScalar(parentTypeName, fieldName, scalar, classpathScalars)
             : config.javaTypeOfScalar(scalar, classpathScalars);
         if (javaType == null) {
+            if (unsupported && "Upload".equals(scalar)) {
+                // the upload is reported as such
+                return new TypeRef.ClassRef("java.lang.Object", false, nullable);
+            }
             if (config.failOnUnmappedScalars()) {
                 if (reportedUnmappedScalars.add(scalar)) {
-                    unmappedScalars.add(new Problem(null, 0, 0,
+                    unmappedScalars.add(Problem.of(
+                        scalarType.getDefinition() == null ? null : scalarType.getDefinition().getSourceLocation(), null,
                         "The scalar " + scalar + " has no Java type mapping. Configure it in scalars or add it to "
                             + ClientGeneratorConfig.SCALARS_RESOURCE));
                 }

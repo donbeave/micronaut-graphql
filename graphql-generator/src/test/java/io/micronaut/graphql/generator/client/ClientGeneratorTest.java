@@ -135,11 +135,11 @@ class ClientGeneratorTest {
     void generatesPlainRecordsWithoutSerdeable() {
         ClientGenerator.Result result = generate(false, Map.of());
 
-        assertEquals(List.of("The scalar Date has no Java type mapping and is generated as Object"), result.warnings());
+        assertEquals(List.of(), result.warnings());
         String getBook = Fixtures.read(dir.resolve("out/example/client/GetBookQuery.java"));
         assertFalse(getBook.contains("Serdeable"), getBook);
         assertFalse(getBook.contains("JsonProperty"), getBook);
-        assertTrue(Fixtures.read(dir.resolve("out/example/client/AddBookMutation.java")).contains("Object published"));
+        assertTrue(Fixtures.read(dir.resolve("out/example/client/AddBookMutation.java")).contains("LocalDate published"));
         assertEquals(List.of(), Fixtures.compile(dir.resolve("out"), dir.resolve("classes")));
     }
 
@@ -820,6 +820,76 @@ class ClientGeneratorTest {
     }
 
     @Test
+    void anUnusedFragmentIsAWarningAndTheOtherFilesAreGenerated() {
+        Fixtures.write(dir, "schema.graphqls", Fixtures.SCHEMA);
+        Fixtures.write(dir, "ops/ops.graphql", "query GetBook { book(id: \"1\") { id } }");
+        Fixtures.write(dir, "ops/unused.graphql", "fragment Unused on Book { title }");
+
+        ClientGenerator.Result result = ClientGenerator.generate(config(false, Map.of()));
+
+        assertEquals(1, result.warnings().size(), result.warnings().toString());
+        assertTrue(result.warnings().get(0).startsWith("ops/unused.graphql:1:1: "), result.warnings().get(0));
+        assertTrue(result.warnings().get(0).contains("Unused"), result.warnings().get(0));
+        assertTrue(Files.exists(dir.resolve("out/example/client/GetBookQuery.java")));
+    }
+
+    @Test
+    void theScalarsOfMicronautGraphQLHaveADefaultJavaTypeThatConfigurationOverrides() {
+        Fixtures.write(dir, "schema.graphqls", """
+            type Query { all: All }
+            type All { a: Long!, b: BigInteger, c: BigDecimal, d: Date, e: Time, f: LocalDateTime, g: DateTime }
+            scalar Long
+            scalar BigInteger
+            scalar BigDecimal
+            scalar Date
+            scalar Time
+            scalar LocalDateTime
+            scalar DateTime
+            """);
+        Fixtures.write(dir, "ops/ops.graphql", "query GetAll { all { a b c d e f g } }");
+
+        ClientGenerator.Result result = ClientGenerator.generate(config(true, Map.of("DateTime", "java.time.Instant")));
+
+        assertEquals(List.of(), result.warnings());
+        String source = Fixtures.read(dir.resolve("out/example/client/GetAllQuery.java"));
+        for (String component : List.of("Long a", "BigInteger b", "BigDecimal c", "LocalDate d", "String e",
+            "LocalDateTime f", "Instant g")) {
+            assertTrue(source.contains(component), component + " in " + source);
+        }
+        assertEquals(List.of(), Fixtures.compile(dir.resolve("out"), dir.resolve("classes")));
+    }
+
+    @Test
+    void allTheProblemsOfARunAreReportedAtOnce() {
+        Fixtures.write(dir, "schema.graphqls", """
+            scalar Upload
+            scalar Stamp
+            type Query { at: Stamp }
+            type Mutation { send(file: Upload!): String }
+            """);
+        Fixtures.write(dir, "ops/at.graphql", "query At { at }\n{ at }");
+        Fixtures.write(dir, "ops/send.graphql", "mutation Send($file: Upload!) { send(file: $file) }");
+        ClientGeneratorConfig config = new ClientGeneratorConfig(
+            List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops/send.graphql"), dir.resolve("ops/at.graphql")),
+            dir.resolve("out"), "example.client", false, Map.of(), dir, NullabilityMode.JSPECIFY, true,
+            ClientGeneratorConfig.DEFAULT_STYLE);
+
+        GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(config));
+
+        // LoneAnonymousOperation is a rule of the specification: without it, the scalar is found in the same run
+        assertTrue(e.getMessage().contains("ops/at.graphql:2:1: Anonymous operation"), e.getMessage());
+        assertTrue(e.getMessage().contains("ops/send.graphql:1:15: The variable $file"), e.getMessage());
+        Fixtures.write(dir, "ops/at.graphql", "query At { at }");
+
+        e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(config));
+
+        assertEquals(2, e.getProblems().size(), e.getMessage());
+        assertTrue(e.getMessage().contains("ops/send.graphql:1:15: The variable $file"), e.getMessage());
+        assertTrue(e.getMessage().contains("schema.graphqls:2:1: The scalar Stamp has no Java type mapping"), e.getMessage());
+        assertFalse(Files.exists(dir.resolve("out")));
+    }
+
+    @Test
     void invalidOrAnonymousOperationsFail() {
         Fixtures.write(dir, "schema.graphqls", Fixtures.SCHEMA);
         Fixtures.write(dir, "ops/ops.graphql", "{ book(id: \"1\") { id } }\nquery Bad { book(id: \"1\") { nope } }\n");
@@ -1005,11 +1075,13 @@ class ClientGeneratorTest {
             ClientGeneratorConfig config = config(true, scalars);
             GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(config));
 
-            assertTrue(e.getMessage().contains("ops.graphql:1:15: The variable $files of the operation Send takes an Upload, but the"
+            assertEquals(2, e.getProblems().size(), e.getMessage());
+            assertTrue(e.getMessage().contains("ops/ops.graphql:1:15: The variable $files of the operation Send takes an Upload, but the"
                 + " generated client does not support uploads"), e.getMessage());
-            assertTrue(e.getMessage().contains("schema.graphqls:5:39: The input field AttachmentInput.file takes an Upload, but the"
-                + " generated client does not support uploads"), e.getMessage());
-            assertFalse(Files.exists(dir.resolve("out")));
+            assertTrue(e.getMessage().contains("ops/ops.graphql:1:35: The variable $message of the operation Send takes an Upload in"
+                + " AttachmentInput.file, but"), e.getMessage());
+            assertTrue(e.getMessage().contains("To leave this operation out of the client, move it out of the operation sources"),
+                e.getMessage());
         }
     }
 
@@ -1029,7 +1101,7 @@ class ClientGeneratorTest {
 
     @Test
     void failOnUnmappedScalarsThrowsWithoutWritingFiles() {
-        Fixtures.write(dir, "schema.graphqls", Fixtures.SCHEMA);
+        Fixtures.write(dir, "schema.graphqls", Fixtures.SCHEMA.replace("Date", "Stamp"));
         Fixtures.write(dir, "ops/ops.graphql", "query GetBook { book(id: \"1\") { id published } }");
 
         ClientGeneratorConfig cfg = new ClientGeneratorConfig(
@@ -1039,7 +1111,7 @@ class ClientGeneratorTest {
         );
         GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(cfg));
 
-        assertTrue(e.getMessage().contains("The scalar Date has no Java type mapping"), e.getMessage());
+        assertTrue(e.getMessage().contains("The scalar Stamp has no Java type mapping"), e.getMessage());
         assertFalse(Files.exists(dir.resolve("out")));
     }
 
@@ -1047,9 +1119,9 @@ class ClientGeneratorTest {
     void aFragmentReportsNoProblemThatItsOperationDoesNotHave() {
         Fixtures.write(dir, "schema.graphqls", """
             type Query { book: Book }
-            interface Dated { published: Date }
-            type Book implements Dated { published: Date }
-            scalar Date
+            interface Dated { published: Stamp }
+            type Book implements Dated { published: Stamp }
+            scalar Stamp
             """);
         // the field of the record is Book.published, which has a mapping, unlike the Dated.published of the fragment
         Fixtures.write(dir, "ops/ops.graphql", """
@@ -1070,9 +1142,9 @@ class ClientGeneratorTest {
     void aStyleWithATypePerFragmentReportsTheProblemsOfTheFragmentsOnce() throws Exception {
         Fixtures.write(dir, "schema.graphqls", """
             type Query { book: Book }
-            interface Dated { published: Date, updated: Date }
-            type Book implements Dated { published: Date, updated: Date }
-            scalar Date
+            interface Dated { published: Stamp, updated: Stamp }
+            type Book implements Dated { published: Stamp, updated: Stamp }
+            scalar Stamp
             """);
         Fixtures.write(dir, "ops/ops.graphql", """
             query GetBook { book { published updated ...Published ...Updated } }
@@ -1083,12 +1155,12 @@ class ClientGeneratorTest {
 
         ClientGenerator.Result result = generateWith(StubEmitter.class, stubConfig(scalars, false));
 
-        assertEquals(List.of("The scalar Date has no Java type mapping and is generated as Object"), result.warnings());
+        assertEquals(List.of("The scalar Stamp has no Java type mapping and is generated as Object"), result.warnings());
 
         GraphQLSourceException e = assertThrows(GraphQLSourceException.class,
             () -> generateWith(StubEmitter.class, stubConfig(scalars, true)));
         assertEquals(1, e.getProblems().size(), e.getMessage());
-        assertTrue(e.getMessage().contains("The scalar Date has no Java type mapping"), e.getMessage());
+        assertTrue(e.getMessage().contains("The scalar Stamp has no Java type mapping"), e.getMessage());
     }
 
     @Test

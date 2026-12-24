@@ -33,7 +33,7 @@ class ClientGoldenFilesTest {
 
     @Test
     void plainRecords() {
-        generate(false, Map.of(), NullabilityMode.NONE);
+        generate(false, Map.of("Date", "java.lang.Object", "Long", "java.lang.Object"), NullabilityMode.NONE);
 
         GoldenFiles.assertMatches("client/plain", dir.resolve("out"));
         assertEquals(List.of(), Fixtures.compile(dir.resolve("out"), dir.resolve("classes")));
