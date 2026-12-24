@@ -19,6 +19,8 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import graphql.ExecutionResult
+import graphql.ExecutionResultImpl
 import graphql.GraphQL
 import graphql.schema.idl.RuntimeWiring
 import graphql.schema.idl.SchemaGenerator
@@ -29,12 +31,15 @@ import io.micronaut.context.annotation.EachProperty
 import io.micronaut.context.annotation.Factory
 import io.micronaut.context.annotation.Parameter
 import io.micronaut.context.annotation.Primary
+import io.micronaut.context.annotation.Replaces
 import io.micronaut.context.annotation.Requires
 import io.micronaut.context.event.ApplicationEventListener
 import io.micronaut.context.exceptions.BeanInstantiationException
 import io.micronaut.context.exceptions.ConfigurationException
 import io.micronaut.graphql.annotation.GraphQLApi
 import io.micronaut.graphql.annotation.Query
+import io.micronaut.http.HttpRequest
+import io.micronaut.http.client.HttpClient
 import io.micronaut.inject.qualifiers.Qualifiers
 import io.micronaut.runtime.context.scope.Refreshable
 import io.micronaut.runtime.server.EmbeddedServer
@@ -43,6 +48,9 @@ import jakarta.inject.Named
 import jakarta.inject.Singleton
 import org.slf4j.LoggerFactory
 import spock.lang.Specification
+
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 
 class SchemaStartupSpec extends Specification {
 
@@ -85,6 +93,22 @@ class SchemaStartupSpec extends Specification {
 
         where:
         served << ["singleton", "refreshable"]
+    }
+
+    void "an executor of the application that replaces the default one builds no schema"() {
+        when:
+        EmbeddedServer server = ApplicationContext.run(EmbeddedServer,
+                ["spec.name": SPEC, "spec.served": "singleton-broken", "spec.executor": "own"])
+        HttpClient client = server.applicationContext.createBean(HttpClient, server.URL)
+        String response = client.toBlocking().retrieve(HttpRequest.POST("/graphql", [query: "{ hello }"]))
+
+        then:
+        response.contains("own executor")
+        BUILT.empty
+
+        cleanup:
+        client?.close()
+        server?.close()
     }
 
     void "a broken schema of one tenant does not stop the others"() {
@@ -206,6 +230,29 @@ class SchemaStartupSpec extends Specification {
         @Named("unused")
         GraphQL unused() {
             throw new ConfigurationException("broken schema")
+        }
+    }
+
+    @Factory
+    @Requires(property = "spec.name", value = SPEC)
+    @Requires(property = "spec.served", value = "singleton-broken")
+    static class BrokenPrimary {
+        @Singleton
+        @Primary
+        GraphQL broken() {
+            throw new ConfigurationException("broken schema")
+        }
+    }
+
+    @Singleton
+    @Named("own")
+    @Replaces(DefaultGraphQLExecutor)
+    @Requires(property = "spec.name", value = SPEC)
+    @Requires(property = "spec.executor", value = "own")
+    static class OwnExecutor implements GraphQLExecutor {
+        @Override
+        CompletionStage<ExecutionResult> execute(GraphQLRequest request) {
+            CompletableFuture.completedFuture(ExecutionResultImpl.newExecutionResult().data([hello: "own executor"]).build())
         }
     }
 

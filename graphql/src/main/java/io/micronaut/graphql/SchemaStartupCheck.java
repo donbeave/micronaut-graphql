@@ -34,7 +34,8 @@ import org.slf4j.LoggerFactory;
  * Builds the {@link graphql.GraphQL} bean that the endpoint serves when a server starts, so that a
  * schema that cannot be built fails the start instead of the first request. Other beans are left
  * to whatever resolves them, and so is a served bean of a scope other than singleton and
- * refreshable. Nothing is done when there is no single bean to serve.
+ * refreshable. Nothing is done when there is no single bean to serve, or when the
+ * {@link GraphQLExecutor} is not a {@link DefaultGraphQLExecutor}.
  *
  * @since 6.0.0
  */
@@ -54,6 +55,10 @@ final class SchemaStartupCheck implements ApplicationEventListener<ServerStartup
     @Override
     public void onApplicationEvent(ServerStartupEvent event) {
         try {
+            Class<?> executor = beanContext.getBeanDefinition(GraphQLExecutor.class).getBeanType();
+            if (!DefaultGraphQLExecutor.class.isAssignableFrom(executor)) {
+                return;
+            }
             ServedGraphQL served = ServedGraphQL.find(beanContext);
             if (served.definition().isSingleton() || served.definition().hasStereotype(Refreshable.class)) {
                 served.resolve(beanContext);
