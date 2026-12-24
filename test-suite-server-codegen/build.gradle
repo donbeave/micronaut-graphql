@@ -67,6 +67,8 @@ def generateClient = tasks.register("generateGraphQLClient", JavaExec) {
 }
 
 sourceSets.test.java.srcDir(files(generatedClient).builtBy(generateClient))
+// apart from src/test/java, which the Kotlin suite shares: KSP reads whole directories, and has no client there
+sourceSets.test.java.srcDir("src/clientTest/java")
 
 def mainClasspath = files(sourceSets.main.compileClasspath)
 def processorPath = files(configurations.annotationProcessor)
