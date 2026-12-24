@@ -9,6 +9,7 @@ import io.micronaut.graphql.generator.model.SelectionModel.FragmentSpreadModel;
 import io.micronaut.graphql.generator.model.SelectionModel.SelectedField;
 import io.micronaut.graphql.generator.model.SourceEmitter;
 import io.micronaut.graphql.generator.model.SourceFile;
+import io.micronaut.graphql.generator.model.SourceTarget;
 import io.micronaut.graphql.generator.model.TypeRef;
 
 import java.util.ArrayList;
@@ -18,11 +19,11 @@ import java.util.stream.Collectors;
 /**
  * A style with one class per named fragment: a selection has the fields it selects itself, and a component for each
  * fragment it spreads. The classes read themselves from the JSON of a response.
- */
  *
  * <p>The component of a conditional spread is {@code null} when the object lacks a field that the fragment always has.
  * If all the fields of the fragment are nullable, it is {@code null} when the object has none of them, which does not
  * tell whether the fragment applied. The fields of nested selections are not looked at.</p>
+ */
 public final class FragmentClassesEmitter implements SourceEmitter {
 
     private static final String JSON = "java.util.Map<String, Object>";
@@ -30,6 +31,11 @@ public final class FragmentClassesEmitter implements SourceEmitter {
     @Override
     public String name() {
         return "fragment-classes";
+    }
+
+    @Override
+    public SourceTarget target() {
+        return SourceTarget.CLIENT;
     }
 
     @Override
@@ -96,16 +102,16 @@ public final class FragmentClassesEmitter implements SourceEmitter {
             + "    }\n";
     }
 
+    private static String keys(List<SelectedField> fields) {
+        return fields.stream().map(field -> '"' + field.field().graphQLName() + '"').collect(Collectors.joining(", "));
+    }
+
     private static boolean isNullable(TypeRef type) {
         return switch (type) {
             case TypeRef.Primitive primitive -> false;
             case TypeRef.ClassRef classRef -> classRef.nullable();
             case TypeRef.ListRef listRef -> listRef.nullable();
         };
-    private static String keys(List<SelectedField> fields) {
-        return fields.stream().map(field -> '"' + field.field().graphQLName() + '"').collect(Collectors.joining(", "));
-    }
-
     }
 
     private static String typeName(TypeRef type) {

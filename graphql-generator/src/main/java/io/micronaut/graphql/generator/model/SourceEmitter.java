@@ -22,7 +22,8 @@ import java.util.List;
 /**
  * Writes the sources of a {@link GeneratorModel} in one style, such as records or one class per fragment.
  *
- * <p>Implementations are discovered via {@link java.util.ServiceLoader} and selected by their name.</p>
+ * <p>Implementations are discovered via {@link java.util.ServiceLoader} and selected by their
+ * target and name.</p>
  *
  * @since 6.0.0
  */
@@ -30,12 +31,20 @@ import java.util.List;
 public interface SourceEmitter {
 
     /**
-     * @return the unique name of the style, for example {@code "records"}
+     * @return the name of the style, for example {@code "records"}. Two emitters of one target must not share a name
      */
     String name();
 
     /**
+     * @return what the sources are for. Emitters of different targets can have the same name
+     */
+    SourceTarget target();
+
+    /**
      * Emits the source files of a model.
+     *
+     * <p>The type references of the model name the package of the model. A style that writes types to a subpackage
+     * has to replace it in the references to them, also in those to their nested types.</p>
      *
      * @param model the model
      * @return the files, in the package of the model or its subpackages
@@ -43,7 +52,4 @@ public interface SourceEmitter {
      *                                  {@link GeneratorModel#client()}
      */
     List<SourceFile> emit(GeneratorModel model);
-     * <p>The type references of the model name the package of the model. A style that writes types to a subpackage
-     * has to replace it in the references to them, also in those to their nested types.</p>
-     *
 }

@@ -30,6 +30,7 @@ import io.micronaut.graphql.generator.model.SelectionModel;
 import io.micronaut.graphql.generator.model.SelectionModel.SelectedField;
 import io.micronaut.graphql.generator.model.SourceEmitter;
 import io.micronaut.graphql.generator.model.SourceFile;
+import io.micronaut.graphql.generator.model.SourceTarget;
 import io.micronaut.graphql.generator.model.TypeRef;
 import io.micronaut.sourcegen.JavaPoetSourceGenerator;
 import io.micronaut.sourcegen.model.AnnotationDef;
@@ -93,6 +94,11 @@ public final class SourceGenClientEmitter implements SourceEmitter {
     @Override
     public String name() {
         return ClientGeneratorConfig.DEFAULT_STYLE;
+    }
+
+    @Override
+    public SourceTarget target() {
+        return SourceTarget.CLIENT;
     }
 
     @Override
