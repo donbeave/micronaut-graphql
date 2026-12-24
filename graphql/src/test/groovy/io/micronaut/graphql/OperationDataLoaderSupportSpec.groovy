@@ -28,7 +28,9 @@ class OperationDataLoaderSupportSpec extends Specification {
 
     void "does not allocate a DataLoaderRegistry when no loaders or registrars exist even with DataLoaderInstrumentation beans"() {
         given:
-        BeanContext beanContext = Mock(BeanContext)
+        BeanContext beanContext = Mock(BeanContext) {
+            getBeanDefinitions(_ as Class) >> []
+        }
         OperationDataLoaderSupport support = new OperationDataLoaderSupport(beanContext, null, [])
         ExecutionInput.Builder builder = ExecutionInput.newExecutionInput().query("{ hello }")
 

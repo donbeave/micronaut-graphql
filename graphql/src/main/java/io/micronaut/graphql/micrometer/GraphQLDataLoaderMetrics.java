@@ -20,11 +20,13 @@ import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import io.micronaut.core.annotation.Internal;
+import io.micronaut.graphql.OperationContextProvider;
 import jakarta.inject.Singleton;
 import org.dataloader.BatchLoaderEnvironment;
 import org.dataloader.DataLoader;
 import org.dataloader.instrumentation.DataLoaderInstrumentation;
 import org.dataloader.instrumentation.DataLoaderInstrumentationContext;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -56,12 +58,13 @@ final class GraphQLDataLoaderMetrics implements DataLoaderInstrumentation {
     @Override
     public DataLoaderInstrumentationContext<List<?>> beginBatchLoader(DataLoader<?, ?> dataLoader, List<?> keys,
                                                                       BatchLoaderEnvironment environment) {
-        String name = dataLoader.getName() == null || dataLoader.getName().isEmpty() ? GraphQLMetrics.UNKNOWN_LOADER : dataLoader.getName();
+        String loaderName = OperationContextProvider.nameOf(dataLoader);
+        String name = loaderName == null || loaderName.isEmpty() ? GraphQLMetrics.UNKNOWN_LOADER : loaderName;
         batchSizes.withTag(GraphQLMetrics.LOADER_TAG, name).record(keys.size());
         long start = registry.config().clock().monotonicTime();
         return new DataLoaderInstrumentationContext<>() {
             @Override
-            public void onCompleted(List<?> result, Throwable error) {
+            public void onCompleted(@Nullable List<?> result, @Nullable Throwable error) {
                 batches.withTags(
                                 GraphQLMetrics.LOADER_TAG, name,
                                 GraphQLMetrics.OUTCOME_TAG, error == null ? GraphQLMetrics.SUCCESS : GraphQLMetrics.ERROR,

@@ -1,12 +1,30 @@
-GraphQL resolvers often fetch related data for lists of parent objects, which can trigger N+1 queries if each child is loaded individually. Micronaut GraphQL integrates with https://github.com/graphql-java/java-dataloader[java-dataloader] so batches of keys are coalesced and loaded once per execution level.
+GraphQL resolvers often fetch related data for lists of parent objects, which can trigger N+1 queries if each child is loaded individually. Micronaut GraphQL integrates with https://github.com/graphql-java/java-dataloader[java-dataloader] so batches of keys are coalesced and, by default, loaded once per execution level.
 
 == Automatic batching with `@Batched`
 
-For `@GraphQLApi` beans, annotating a `@Field` resolver with `@Batched` is the simplest way to batch field resolution. Micronaut GraphQL creates a per-request `DataLoader` for the field automatically and invokes the method with the full list of `@Source` instances for that selection level:
+For `@GraphQLApi` beans, annotating a `@Field` resolver with `@Batched` is the simplest way to batch field resolution. Micronaut GraphQL creates a per-request `DataLoader` for the field automatically and invokes the method with the `@Source` instances of that selection level: all of them in one list, unless a `maxBatchSize` or <<late-loads, data loader chaining>> splits them into several calls:
 
 snippet::io.micronaut.graphql.docs.CatalogApi[project-base="docs-examples/code-first", tags="batched"]
 
 See <<annotated-resolvers, Batched fields>> for full return type and ordering rules.
+
+== Batch loaders as beans
+
+A bean that implements one of the batch loader interfaces of java-dataloader, such as `BatchLoader` or `MappedBatchLoader`, and has a `@Named` name is a data loader of that name, without a registrar:
+
+snippet::io.micronaut.graphql.docs.AuthorByIdLoader[project-base="docs-examples/guide", tags="imports,clazz"]
+
+A resolver method takes it as a parameter `DataLoader<String, Author> authorById`, and `DataFetchingEnvironment#getDataLoader("authorById")` returns it. A batch loader bean without a name is not registered.
+
+* Each operation gets a data loader of its own, so a cached value is never shared between requests. Each event of a subscription starts with empty caches.
+* The batch function runs in the propagated context of the operation. The context of its `BatchLoaderEnvironment` is the `GraphQLContext`.
+* The bean can be a singleton, a prototype, of which each operation that loads with the loader gets a new one that is not destroyed when the operation ends, or request scoped.
+* The beans of `@EachBean` and `@EachProperty` are registered too, each under its own name.
+* To set the maximum batch size, the caching or other options, declare a `org.dataloader.DataLoaderOptions` bean with the same name. A `BatchLoaderContextProvider` that it sets replaces the one that gives the `GraphQLContext`. A `CacheMap` or a `ValueCache` that it holds is shared by all operations, and is not emptied between the events of a subscription.
+
+A loader that the application registers itself under the name of a bean wins over the bean, whether a `DataLoaderRegistrar` or a `DataLoaderRegistry` bean registers it. Where there is a `DataLoaderRegistry` bean and no registrar, that bean stays the registry of the operation: the loaders of the beans that it lacks are added to it if it is a `@Prototype` bean, and are not available if it is a singleton or request scoped, which is logged.
+
+Building the `GraphQL` of `@GraphQLApi` beans fails when a `DataLoader` parameter of a resolver method names no loader, when two loader beans have its name, or when its key or value type does not fit the one the bean states. That is at startup only if the application creates `GraphQL` then, and otherwise on the first request. The parameters are not checked when there is a `DataLoaderRegistry` bean or a registrar that does not declare its names, with `check-data-loaders=false`, or when the application provides a `GraphQL` bean of its own. Two loader beans may have a name that nothing asks for.
 
 == Request-scoped loaders with `DataLoaderRegistrar`
 
@@ -15,6 +33,13 @@ To register custom `org.dataloader.DataLoader` instances that can be looked up b
 snippet::io.micronaut.graphql.docs.AuthorDataLoaderRegistrar[project-base="docs-examples/guide", tags="imports,clazz"]
 
 Every `DataLoaderRegistrar` bean is invoked once before each operation starts, populating a fresh per-request `DataLoaderRegistry` so cached keys are never shared across requests. Any `org.dataloader.instrumentation.DataLoaderInstrumentation` beans (including Micronaut Micrometer metrics and OpenTelemetry tracing) automatically instrument those loaders.
+
+A batch function that the registry of the operation dispatches runs in the propagated context of the operation, on whatever thread that is. Only the call of the batch function does: callbacks that run later, and a batch that a `ValueCache` or a `BatchLoaderScheduler` starts on another thread, do not get the context. Each event of a subscription starts with empty caches in those loaders, which also drops the values primed in them, so prime only what the batch function can load again. The cache of a loader with keys not yet dispatched is kept. A `ValueCache` or a `CacheMap` that a loader is given, and the loaders of a `DataLoaderRegistry` bean, are left as they are. A `DelegatingDataLoader` of a registrar is not wrapped, so its batch function does not get the context.
+
+[[late-loads]]
+== Loads that start later
+
+By default GraphQL Java dispatches the loads of one level of the response together. A load that starts later, such as one made with `thenCompose` on the value of another load, or by a resolver that runs on another thread, can then stay undispatched, and the operation does not complete. For such loads turn on the data loader chaining of GraphQL Java, which also dispatches them: call `GraphQL.unusualConfiguration(input).dataloaderConfig().enableDataLoaderChaining(true)` for the `ExecutionInput.Builder` of the request, for every request from a api:graphql.GraphQLInterceptor[] bean with `request.configureExecutionInput(input -> ...)`. `enableDataLoaderExhaustedDispatching(true)` is the other mode of GraphQL Java that dispatches them; turn on only one of the two. `@Batched` fields work in each mode. With chaining, the objects of one level can be split into more than one batch, so a `@Batched` method may get only some of them in a call.
 
 == Supplying a custom `DataLoaderRegistry` bean
 

@@ -29,6 +29,7 @@ import graphql.schema.GraphQLCodeRegistry;
 import graphql.schema.GraphQLSchema;
 import graphql.schema.GraphQLScalarType;
 import graphql.schema.SingletonPropertyDataFetcher;
+import graphql.schema.idl.NoopWiringFactory;
 import graphql.schema.idl.RuntimeWiring;
 import graphql.schema.idl.ScalarInfo;
 import graphql.schema.idl.SchemaGenerator;
@@ -45,6 +46,7 @@ import io.micronaut.core.io.ResourceResolver;
 import io.micronaut.core.order.OrderUtil;
 import io.micronaut.core.type.Argument;
 import io.micronaut.core.util.SupplierUtil;
+import io.micronaut.graphql.BatchLoaderBeans;
 import io.micronaut.graphql.DataLoaderRegistrar;
 import io.micronaut.graphql.GraphQLRequest;
 import io.micronaut.graphql.MicronautBeanPropertyDataFetcher;
@@ -67,6 +69,8 @@ import jakarta.inject.Singleton;
 import org.dataloader.DataLoader;
 import org.dataloader.DataLoaderRegistry;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -104,6 +108,7 @@ final class GraphQLApiFactory {
 
     private static final String DEFAULT_SCHEMA = "graphql/schema.graphqls";
     private static final String CLASSPATH = "classpath:";
+    private static final Logger LOG = LoggerFactory.getLogger(GraphQLApiFactory.class);
     private static final String ALIASES = GraphQLSchemaConfiguration.PREFIX + ".scalars.aliases";
     private static final String QUERY = "query";
     private static final String MUTATION = "mutation";
@@ -167,11 +172,13 @@ final class GraphQLApiFactory {
         }
         wireScalars(registry, effectiveScalars(configuration.getScalars(), scalarProviders), wiring);
         RuntimeWiring runtimeWiring = buildWiring(wiring, defaultDataFetcher);
+        checkRenamedScalars(registry, runtimeWiring, configuration.getScalars().getAliases());
         if (configuration.isCheckUnwiredDirectives() && schemaFactory == null) {
             SchemaDirectiveCheck.check(registry, runtimeWiring, configuration.getInertDirectives());
         }
+        BatchLoaderBeans loaderBeans = BatchLoaderBeans.of(beanContext);
         if (configuration.isCheckDataLoaders()) {
-            checkDataLoaders(beanContext, resolverBinder.requiredDataLoaders());
+            checkDataLoaders(beanContext, loaderBeans, resolverBinder.requiredDataLoaders(), resolverBinder.dataLoaderParameters());
         }
         GraphQLSchema schema = schemaFactory != null
                 ? schemaFactory.build(registry, runtimeWiring)
@@ -222,6 +229,26 @@ final class GraphQLApiFactory {
         }
     }
 
+    /**
+     * Says why a scalar that the schema declares under the name of a built-in scalar has no
+     * implementation: an alias renames the built-in when the application runs, after the schema,
+     * written by hand or generated at compile time, has named it.
+     */
+    private static void checkRenamedScalars(TypeDefinitionRegistry registry, RuntimeWiring wiring, Map<String, String> aliases) {
+        if (!(wiring.getWiringFactory() instanceof NoopWiringFactory)) {
+            // the factory may provide the scalar
+            return;
+        }
+        aliases.forEach((name, alias) -> {
+            if (registry.scalars().containsKey(name) && !wiring.getScalars().containsKey(name)) {
+                throw new ConfigurationException(("The GraphQL schema declares the scalar '%1$s', but %3$s.%1$s renames the built-in"
+                        + " scalar to '%2$s'. A schema generated from classes needs the name at compile time too: set the annotation"
+                        + " processor option micronaut.graphql.schema.scalars, such as java.time.LocalDate=LocalDate. An SDL file"
+                        + " declares 'scalar %2$s' itself.").formatted(name, alias.strip(), ALIASES));
+            }
+        });
+    }
+
     private static RuntimeWiring buildWiring(RuntimeWiring.Builder wiring, DataFetcherFactory<Object> defaultDataFetcher) {
         RuntimeWiring runtimeWiring = wiring.build();
         GraphQLCodeRegistry codeRegistry = runtimeWiring.getCodeRegistry();
@@ -237,19 +264,34 @@ final class GraphQLApiFactory {
      * Resolves the effective scalar types from built-in scalars (honouring disabled names and
      * aliases) and ordered {@link GraphQLScalarProvider} beans. Providers override built-in
      * scalars, and among providers the lowest {@link io.micronaut.core.order.Ordered#getOrder()}
-     * wins.
+     * wins. A warning is logged when the winner has the same order as another provider of the name.
      */
     static Map<String, GraphQLScalarType> effectiveScalars(GraphQLSchemaConfiguration.ScalarsConfiguration configuration,
                                                            List<GraphQLScalarProvider> scalarProviders) {
         checkAliases(configuration.getAliases());
         Map<String, GraphQLScalarType> scalars = builtInScalars(configuration);
+        Map<String, GraphQLScalarProvider> suppliers = new LinkedHashMap<>();
+        Map<String, List<GraphQLScalarProvider>> ties = new LinkedHashMap<>();
         // in reverse order so the highest-precedence provider (lowest order) wins
         for (GraphQLScalarProvider provider : ordered(scalarProviders).reversed()) {
             Collection<GraphQLScalarType> provided = provider.getScalars();
             if (provided != null) {
-                provided.stream().filter(Objects::nonNull).forEach(scalar -> scalars.put(scalar.getName(), scalar));
+                provided.stream().filter(Objects::nonNull).forEach(scalar -> {
+                    scalars.put(scalar.getName(), scalar);
+                    GraphQLScalarProvider previous = suppliers.put(scalar.getName(), provider);
+                    if (previous != null && previous != provider) {
+                        if (previous.getOrder() == provider.getOrder()) {
+                            ties.put(scalar.getName(), List.of(provider, previous));
+                        } else {
+                            ties.remove(scalar.getName());
+                        }
+                    }
+                });
             }
         }
+        ties.forEach((name, tied) -> LOG.warn("The GraphQLScalarProvider beans {} and {} have the same order and both provide the scalar"
+                        + " '{}': the one of {} is used. Give one of them a higher precedence, which is a lower getOrder().",
+                tied.get(0).getClass().getName(), tied.get(1).getClass().getName(), name, tied.get(0).getClass().getName()));
         return scalars;
     }
 
@@ -303,44 +345,38 @@ final class GraphQLApiFactory {
      * Checks at startup that resolver {@code DataLoader} parameters correspond to registered
      * loaders when no custom {@link DataLoaderRegistry} bean is present.
      */
-    static void checkDataLoaders(BeanContext beanContext, Map<String, Set<String>> requiredDataLoaders) {
+    static void checkDataLoaders(BeanContext beanContext, BatchLoaderBeans loaderBeans, Map<String, Set<String>> requiredDataLoaders,
+                                 List<DataLoaderParameter> parameters) {
         if (requiredDataLoaders.isEmpty() || beanContext.containsBean(DataLoaderRegistry.class)) {
             return;
         }
-        List<DataLoaderRegistrar> registrars = beanContext.getBeansOfType(DataLoaderRegistrar.class).stream()
-                .filter(registrar -> !(registrar instanceof BatchedFieldsRegistrar))
-                .toList();
-        if (registrars.isEmpty()) {
-            throw new ConfigurationException("GraphQL resolver methods declare DataLoader parameters that have no DataLoaderRegistrar"
-                    + " or DataLoaderRegistry bean registered: " + formatRequiredDataLoaders(requiredDataLoaders)
-                    + ". Register a DataLoaderRegistrar or DataLoaderRegistry bean, or disable this check with "
-                    + GraphQLSchemaConfiguration.PREFIX + ".check-data-loaders=false");
-        }
-        Set<String> available = new TreeSet<>();
-        boolean allDeclared = true;
-        for (DataLoaderRegistrar registrar : registrars) {
+        Set<String> registered = new TreeSet<>();
+        for (DataLoaderRegistrar registrar : beanContext.getBeansOfType(DataLoaderRegistrar.class)) {
+            if (registrar instanceof BatchedFieldsRegistrar) {
+                continue;
+            }
             Set<String> names = registrar.getDataLoaderNames();
             if (names == null || names.isEmpty()) {
-                allDeclared = false;
-                break;
+                return;
             }
-            available.addAll(names);
+            registered.addAll(names);
         }
-        if (!allDeclared) {
-            return;
-        }
-        Map<String, Set<String>> missing = new TreeMap<>();
-        requiredDataLoaders.forEach((name, coordinates) -> {
-            if (!available.contains(name)) {
-                missing.put(name, coordinates);
-            }
-        });
+        Set<String> available = new TreeSet<>(loaderBeans.names());
+        available.addAll(registered);
+        Map<String, Set<String>> missing = new TreeMap<>(requiredDataLoaders);
+        missing.keySet().removeAll(available);
         if (!missing.isEmpty()) {
             throw new ConfigurationException("GraphQL resolver methods declare DataLoader parameters that are not registered: "
-                    + formatRequiredDataLoaders(missing) + ". Registered DataLoaders are: " + String.join(", ", available)
-                    + ". Register the missing loaders in a DataLoaderRegistrar bean (and include them in getDataLoaderNames()),"
+                    + formatRequiredDataLoaders(missing) + ". Registered DataLoaders are: "
+                    + (available.isEmpty() ? "none" : String.join(", ", available))
+                    + ". Add a batch loader bean with that @Named name, register the loader in a DataLoaderRegistrar bean"
+                    + " (and include it in getDataLoaderNames()) or in a DataLoaderRegistry bean,"
                     + " or disable this check with " + GraphQLSchemaConfiguration.PREFIX + ".check-data-loaders=false");
         }
+        // a registrar's loader wins over a bean, whose types then say nothing
+        parameters.stream()
+                .filter(parameter -> !registered.contains(parameter.loaderName()))
+                .forEach(parameter -> loaderBeans.checkTypes(parameter.loaderName(), parameter.argument(), parameter.coordinate()));
     }
 
     private static String formatRequiredDataLoaders(Map<String, Set<String>> loaders) {
@@ -514,6 +550,7 @@ final class GraphQLApiFactory {
         private final @Nullable BatchPartialResults batchPartialResults;
         private final Map<String, BoundMethod> bound = new HashMap<>();
         private final Map<String, Set<String>> requiredDataLoaders = new TreeMap<>();
+        private final List<DataLoaderParameter> dataLoaderParameters = new ArrayList<>();
 
         /**
          * @param beanContext   the bean context
@@ -570,6 +607,10 @@ final class GraphQLApiFactory {
 
         Map<String, Set<String>> requiredDataLoaders() {
             return requiredDataLoaders;
+        }
+
+        List<DataLoaderParameter> dataLoaderParameters() {
+            return dataLoaderParameters;
         }
 
         /**
@@ -731,6 +772,7 @@ final class GraphQLApiFactory {
                             .or(() -> arg.getAnnotationMetadata().stringValue(GraphQLName.class).filter(s -> !s.isEmpty()))
                             .orElse(arg.getName());
                     requiredDataLoaders.computeIfAbsent(loaderName, ignored -> new TreeSet<>()).add(coordinate);
+                    dataLoaderParameters.add(new DataLoaderParameter(loaderName, arg, coordinate));
                 }
             }
             @SuppressWarnings("unchecked")
@@ -838,6 +880,14 @@ final class GraphQLApiFactory {
             }
             return beanContext.getBean(ExecutorService.class, Qualifiers.byName(name));
         }
+    }
+
+    /**
+     * @param loaderName the name of the data loader
+     * @param argument   the {@code DataLoader} parameter
+     * @param coordinate the field whose resolver method has the parameter
+     */
+    record DataLoaderParameter(String loaderName, Argument<?> argument, String coordinate) {
     }
 
     /**

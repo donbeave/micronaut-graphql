@@ -3,6 +3,7 @@
 extend type Query {
     partial: String
     invalidBook: Book
+    writer(id: ID!): Author
 }
 
 type Subscription {

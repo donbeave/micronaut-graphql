@@ -34,9 +34,13 @@ import java.lang.annotation.Target;
  * <p>A {@code DataLoader} is created for the field, so the method is called once for each level of
  * the response, however many objects that level contains.</p>
  *
+ * <p>The method can take field arguments. It is then called once for each set of argument values,
+ * which are compared with {@code equals}.</p>
+ *
  * @since 6.0.0
  */
 @Documented
+@java.lang.annotation.Inherited
 @Retention(RetentionPolicy.RUNTIME)
 @Target({ElementType.METHOD})
 public @interface Batched {

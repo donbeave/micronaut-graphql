@@ -168,7 +168,8 @@ public class GraphQLSchemaConfiguration {
 
     /**
      * Sets whether startup verifies that resolver {@code DataLoader} parameters have a matching
-     * {@link io.micronaut.graphql.DataLoaderRegistrar} (or custom {@code DataLoaderRegistry}).
+     * {@link io.micronaut.graphql.DataLoaderRegistrar}, a batch loader bean whose types fit (or a
+     * custom {@code DataLoaderRegistry}).
      * Default {@value #DEFAULT_CHECK_DATA_LOADERS}.
      *
      * @param checkDataLoaders whether resolver {@code DataLoader} parameters are verified at startup
@@ -249,7 +250,7 @@ public class GraphQLSchemaConfiguration {
      * @since 6.0.0
      */
     public void setScalars(ScalarsConfiguration scalars) {
-        this.scalars = Objects.requireNonNull(scalars, "scalars");
+        this.scalars = Objects.requireNonNull(scalars);
     }
 
     /**
@@ -282,7 +283,7 @@ public class GraphQLSchemaConfiguration {
          *
          * @param disabled the built-in scalar names to disable
          */
-        public void setDisabled(Set<String> disabled) {
+        public void setDisabled(@Nullable Set<String> disabled) {
             this.disabled = disabled == null ? Set.of() : Set.copyOf(disabled);
         }
 
@@ -300,7 +301,7 @@ public class GraphQLSchemaConfiguration {
          *
          * @param aliases the built-in scalar name to SDL alias name map
          */
-        public void setAliases(@MapFormat(keyFormat = StringConvention.RAW) Map<String, String> aliases) {
+        public void setAliases(@Nullable @MapFormat(keyFormat = StringConvention.RAW) Map<String, String> aliases) {
             this.aliases = aliases == null ? Map.of() : Map.copyOf(aliases);
         }
     }

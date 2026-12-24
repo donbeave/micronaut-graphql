@@ -141,7 +141,8 @@ class GraphQLSseSpec extends Specification {
         then:
         events.size() == 2
         events[0].event == "next"
-        events[0].data == [errors: [[message: "Internal server error"]]]
+        events[0].data.keySet() == ["errors"] as Set
+        events[0].data.errors*.message == ["Internal server error"]
         events[1].event == "complete"
     }
 
@@ -154,7 +155,7 @@ class GraphQLSseSpec extends Specification {
 
         then:
         events[0].event == "next"
-        events[0].data == [errors: [[message: "Stream broke (configured)"]]]
+        events[0].data.errors*.message == ["Stream broke (configured)"]
         events[1].event == "complete"
     }
 
@@ -253,6 +254,10 @@ class GraphQLSseSpec extends Specification {
         "text/event-stream"                            | "text/event-stream"
         "text/event-stream;q=1, application/json;q=0.8, text/event-stream;q=0.2" | "text/event-stream"
         "text/event-stream;q=0.2, application/json;q=0.8, text/event-stream;q=1" | "text/event-stream"
+        // the events are written in UTF-8, and the range with the most parameters decides
+        "text/event-stream;charset=utf-8, application/json;q=0.5" | "text/event-stream"
+        "text/event-stream;charset=utf-16, application/json;q=0.5" | "application/json"
+        "text/event-stream, application/json;q=0.5, text/event-stream;charset=utf-8;q=0.2" | "application/json"
     }
 
     void "a client that accepts text/event-stream as much as JSON gets a stream for a subscription: #description"() {

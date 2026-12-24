@@ -33,7 +33,8 @@ import java.util.function.Function;
  * <p>The items of a {@link Page} get offset cursors, which {@link #pageable(Integer, String)} turns
  * back into the {@link Pageable} of the page that follows. The items of a {@link CursoredPage} get
  * the cursors of the page, encoded by a function the application gives, since only it knows how
- * to encode the values of its sort columns.</p>
+ * to encode the values of its sort columns. {@link KeysetPagination} does both directions of keyset
+ * pagination, cursors included.</p>
  *
  * @since 6.0.0
  */
@@ -116,13 +117,7 @@ public final class DataConnections {
         if (maxSize <= 0) {
             throw new IllegalArgumentException("maxSize must be positive, not " + maxSize);
         }
-        int size = first == null ? Math.min(10, maxSize) : first;
-        if (size <= 0) {
-            throw new IllegalArgumentException("first must be positive, not " + size);
-        }
-        if (size > maxSize) {
-            throw new IllegalArgumentException("first must not exceed " + maxSize + ", not " + size);
-        }
+        int size = pageSize("first", first, maxSize);
         long start = 0;
         if (after != null) {
             long offset = offset(after);
@@ -133,6 +128,17 @@ public final class DataConnections {
         }
         // the page starts right after the edge, whatever size the earlier pages had
         return new OffsetPageable(start, size, Sort.UNSORTED, true);
+    }
+
+    static int pageSize(String argument, @Nullable Integer value, int maxSize) {
+        int size = value == null ? Math.min(10, maxSize) : value;
+        if (size <= 0) {
+            throw new IllegalArgumentException(argument + " must be positive, not " + size);
+        }
+        if (size > maxSize) {
+            throw new IllegalArgumentException(argument + " must not exceed " + maxSize + ", not " + size);
+        }
+        return size;
     }
 
     /**

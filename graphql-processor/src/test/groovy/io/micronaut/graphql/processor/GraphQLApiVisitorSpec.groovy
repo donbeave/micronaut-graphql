@@ -162,11 +162,10 @@ class GraphQLApiVisitorSpec extends AbstractTypeElementSpec {
                 title: String''' + declared + '''
                 limit: Int = 10
                 genre: Genre = SCIENCE_FICTION
-                since: Date = "2020-01-31"
+                since: ''' + date + ''' = "2020-01-31"
             }
             enum Genre { FICTION SCIENCE_FICTION }
-            scalar Date
-            ''')
+            scalar ''' + date)
 
         when:
         Exception failure = null
@@ -204,10 +203,11 @@ class GraphQLApiVisitorSpec extends AbstractTypeElementSpec {
         }
 
         where:
-        description        | declared      | message
-        "the same default" | ' = "Dune"'   | null
-        "another default"  | ' = "Other"'  | 'The input field SearchInput.title has the default value "Other" in the schema, but the @Bindable of title gives it "Dune"'
-        "no default"       | ''            | 'The input field SearchInput.title has no default value in the schema, but the @Bindable of title gives it "Dune"'
+        description        | date        | declared      | message
+        "the same default" | 'Date'      | ' = "Dune"'   | null
+        "a renamed scalar" | 'LocalDate' | ' = "Dune"'   | null
+        "another default"  | 'Date'      | ' = "Other"'  | 'The input field SearchInput.title has the default value "Other" in the schema, but the @Bindable of title gives it "Dune"'
+        "no default"       | 'Date'      | ''            | 'The input field SearchInput.title has no default value in the schema, but the @Bindable of title gives it "Dune"'
     }
 
     void "the property each field is read from is indexed for each class of its type, but for a field a resolver resolves"() {
@@ -417,7 +417,7 @@ class GraphQLApiVisitorSpec extends AbstractTypeElementSpec {
         "a boolean for a Date" | SCHEMA.replace("author: String!", "author: Date!") + "scalar Date" | RESOLVERS.replace('String author(@Source Book book) { return "x"; }', 'boolean author(@Source Book book) { return true; }') | "The field Book.author has the type Date in the schema, which boolean does not map to"
         "a date for a Long" | SCHEMA.replace("author: String!", "author: Long!") + "scalar Long" | RESOLVERS.replace('String author(@Source Book book) { return "x"; }', 'java.time.LocalDate author(@Source Book book) { return null; }') | "The field Book.author has the type Long in the schema, which java.time.LocalDate does not map to"
         "an argument no parameter takes" | SCHEMA.replace("books(first: Int)", "books(first: Int, genre: Genre)") | RESOLVERS | "The field Query.books has the argument genre, which no parameter of Api.books takes. Add a parameter for it, or a DataFetchingEnvironment to read it from"
-        "an argument of a batched field" | SCHEMA.replace("author: String!", "author(upper: Boolean): String!") | RESOLVERS.replace('String author(@Source Book book) { return "x"; }', '@Batched java.util.List<String> author(@Source java.util.List<Book> books) { return null; }') | "The field Book.author has the argument upper, which the @Batched method Api.author cannot take. Resolve the field with a @Field method that is not @Batched"
+        "an argument of a batched field" | SCHEMA.replace("author: String!", "author(upper: Boolean): String!") | RESOLVERS.replace('String author(@Source Book book) { return "x"; }', '@Batched java.util.List<String> author(@Source java.util.List<Book> books) { return null; }') | "The field Book.author has the argument upper, which no parameter of Api.author takes. Add a parameter for it"
         "a class that is a map of a batch"  | SCHEMA.replace("author: String!", "author: Int!") | RESOLVERS.replace('String author(@Source Book book) { return "x"; }', '@Batched Titles author(@Source java.util.List<Book> books) { return null; }\n static class Titles extends java.util.HashMap<Book, String> {}') | "The field Book.author has the type Int in the schema, which java.lang.String does not map to"
         "an argument of a property's field" | SCHEMA.replace("title: String!\n            genre", "title(upper: Boolean): String!\n            genre") | RESOLVERS | "The field Book.title has the argument upper, but is read from the property title of test.Book, which takes no argument. Resolve the field with a @Field method that has a parameter for it"
         "a non-null nullable argument" | SCHEMA | RESOLVERS.replace("@Nullable Integer first", "@org.jspecify.annotations.NonNull Integer first") | "The argument Query.books(first) is nullable in the schema, but bound to a java.lang.Integer that cannot be null. Make it nullable, or make the schema type non-null or give it a default value"
@@ -1582,7 +1582,9 @@ class GraphQLApiVisitorSpec extends AbstractTypeElementSpec {
         "a default of another type"     | '@Query String count(@io.micronaut.graphql.annotation.Argument(defaultValue = "\\"x\\"") int count) { return ""; }' | "Invalid default value"
         "a batched root method"         | '@Query @Batched String author() { return ""; }'                           | "@Batched applies only to @Field methods"
         "a batched method with a value" | '@Field @Batched String author(@Source java.util.List<Book> books) { return ""; }' | "A @Batched method must return a Map from each object to its value"
-        "a batched method argument"     | '@Field @Batched java.util.List<String> author(@Source java.util.List<Book> books, String style) { return null; }' | "A @Batched method takes no field arguments"
+        "a batched method environment"  | '@Field @Batched java.util.List<String> author(@Source java.util.List<Book> books, graphql.schema.DataFetchingEnvironment environment) { return null; }' | "A @Batched method is called for many objects at once"
+        "a batched method context value" | '@Field @Batched java.util.List<String> author(@Source java.util.List<Book> books, @io.micronaut.graphql.annotation.ContextValue String tenant) { return null; }' | "A @Batched method is called for many objects at once"
+        "a batched method data loader"  | '@Field @Batched java.util.List<String> author(@Source java.util.List<Book> books, org.dataloader.DataLoader<String, String> names) { return null; }' | "A @Batched method is called for many objects at once"
         "a subscription without stream" | '@Subscription Book added() { return null; }'                              | "A @Subscription method must return a Publisher"
         "a batch environment outside @Batched" | '@Query String name(org.dataloader.BatchLoaderEnvironment environment) { return ""; }' | "Only a @Batched method can take a BatchLoaderEnvironment"
         "a batched set with a list result" | '@Field @Batched java.util.List<String> author(@Source java.util.Set<Book> books) { return null; }' | "A @Batched method with a @Source Set must return a Map"

@@ -284,6 +284,42 @@ With https://micronaut-projects.github.io/micronaut-validation/latest/guide/[Mic
 
 Synchronous resolver methods run on the `blocking` executor by default so event-loop threads are never blocked. Methods returning `CompletionStage` or reactive publishers, or annotated with `@NonBlocking`, run on the calling thread; methods annotated with `@ExecuteOn` run on the named executor. Whichever thread a method runs on, such as the one that completed the value of the parent field, it runs within the Micronaut propagated context the operation started in, so that `ServerRequestContext.currentRequest()` and the security context give the request that sent the operation. The publisher that a `@Subscription` method returns is subscribed to, asked for events and cancelled in that context too. When the value of a field is cancelled, a method running on an executor is interrupted, or does not run if it has not started, the coroutine of a `suspend` function is cancelled, and the subscription to a reactive result is cancelled.
 
+[[resolver-contracts]]
+== Resolver contracts
+
+The annotations of a resolver method can be declared on an interface or an abstract class, which the `@GraphQLApi` class implements, as those of a controller can be with `@Get` and `@Body`. Here the interface declares what the resolvers are:
+
+snippet::io.micronaut.graphql.docs.ShelfContract[project-base="docs-examples/guide", tags="clazz"]
+
+The bean implements it without repeating them, except in Python, where it repeats `@Query` and `@Field`:
+
+snippet::io.micronaut.graphql.docs.ShelfApi[project-base="docs-examples/guide", tags="clazz"]
+<1> A query named `shelf`, with an argument named `first`, as the interface declares it.
+
+The interface needs no `@GraphQLApi`. An implementation is a resolver as long as its bean is a `@GraphQLApi` class: a class without the annotation binds nothing. An interface or an abstract class that has `@GraphQLApi` itself binds nothing of its own either, only through the classes that implement or extend it.
+
+A method takes these annotations from the method that it overrides or implements:
+
+* `@Query`, `@Mutation`, `@Subscription`, `@GraphQLQuery`, `@Field` and `@Batched`;
+* `@Argument`, `@Source` and `@ContextValue` of its parameters;
+* `@GraphQLError`;
+* `@GraphQLId` and `@GraphQLFormatLocale` of the method or of a parameter;
+* Micronaut's `@NonBlocking`, and the Bean Validation constraints of the parameters;
+* `@Secured`. The Jakarta access annotations, such as `@RolesAllowed`, are not inherited, see <<security, Security and Introspection>>.
+
+Two languages differ:
+
+* Groovy takes them only for a method with `@Override`, and takes those of the parameters only if `micronaut-inject-groovy` is of the same Micronaut version as `micronaut-core-processor`, which an older platform BOM can prevent;
+* Python takes those of the parameters, but not those of the method itself, such as `@Query`, `@Field`, `@Batched` and `@GraphQLError`, so repeat these on the method of the class. A missing `@GraphQLError` is not reported.
+
+In no language does a method take, among others, these, so put them on the method of the class:
+
+* `@ExecuteOn`: without it, the method runs where <<annotated-resolvers, any resolver method>> runs by default;
+* `@GraphQLName`, `@GraphQLDescription`, `@GraphQLDeprecated`, `@GraphQLDirective` and `@GraphQLScalar`;
+* `@GraphQLId` inside a type, as in `List<@GraphQLId String>`.
+
+Because the annotations are inherited, in Java, Kotlin and Groovy an override that has none can be a resolver too. A `@GraphQLApi` class that extends another `@GraphQLApi` class and overrides one of its resolver methods therefore makes two resolvers of one field, which fails the build: make the superclass abstract.
+
 == Configuration
 
 .src/main/resources/application.yml
@@ -301,13 +337,15 @@ include::{includedir}configurationProperties/io.micronaut.graphql.binding.GraphQ
 
 == Batched fields and DataLoaders
 
-Annotating a `@Field` method with api:graphql.annotation.Batched[] resolves the field once per selection level for all parent objects instead of once per object. The `@Source` parameter must be a `List` or `Set`, and the method returns a `Map` keyed by source object, directly or in a `CompletionStage` or `Mono`. A method that takes a `List` can instead return an aligned `List`, or a stream, such as a `Flux`, of the value of each object in order. A method that takes a `Set` must return a `Map`, as a `Set` does not say which value belongs to which object. `BatchLoaderEnvironment` is only available on `@Batched` methods. Set `@Batched(maxBatchSize = 50)` to chunk large batches into smaller calls (`0` means no limit). In a subscription, which executes each event with the same data loader, an object is cached only until its value is loaded, so that the cache does not grow while the subscription lasts and each event loads the values of its own objects.
+Annotating a `@Field` method with api:graphql.annotation.Batched[] resolves the field once per selection level for all parent objects instead of once per object. The `@Source` parameter must be a `List` or `Set`, and the method returns a `Map` keyed by source object, directly or in a `CompletionStage` or `Mono`. A method that takes a `List` can instead return an aligned `List`, or a stream, such as a `Flux`, of the value of each object in order. A method that takes a `Set` must return a `Map`, as a `Set` does not say which value belongs to which object. `BatchLoaderEnvironment` is only available on `@Batched` methods. Set `@Batched(maxBatchSize = 50)` to chunk large batches into smaller calls (`0` means no limit). With <<late-loads, data loader chaining>> on, one level can also take more than one call. In a subscription, which executes each event with the same data loader, an object is cached only until its value is loaded, so that the cache does not grow while the subscription lasts and each event loads the values of its own objects.
+
+A `@Batched` method can take field arguments, such as `first` of a paged list, next to its `@Source`. It is then called once for each set of argument values: aliases, variables and default values that give equal values share a call, and an omitted argument is not an explicit `null`. Values are compared with `equals`, so the Java type of a custom scalar needs `equals` and `hashCode`, else each object gets a call of its own when the value is written as a literal; a variable is one instance, which the objects share. Each set has a `DataLoader` of its own, registered as the field name and a number, such as `Author.books#1`; the metrics and traces of Micronaut GraphQL name it by the field alone. As one call serves many objects, a `@Batched` method cannot take a `@ContextValue`, `DataFetchingEnvironment`, `DataFetchingFieldSelectionSet`, `GraphQLContext` or `DataLoader` parameter; `BatchLoaderEnvironment.getContext()` is the `GraphQLContext`.
 
 To register named `DataLoader` instances explicitly per request instead of using `@Batched`, implement a api:graphql.DataLoaderRegistrar[] bean:
 
 snippet::io.micronaut.graphql.docs.AuthorDataLoaderRegistrar[project-base="docs-examples/guide", tags="imports,clazz"]
 
-By default (`graphql.schema.check-data-loaders=true`), startup fails if a resolver declares a `DataLoader` parameter when no `DataLoaderRegistrar` or `DataLoaderRegistry` bean exists. Override `DataLoaderRegistrar#getDataLoaderNames()` to declare static loader names so startup also catches renamed or missing loaders (if any registrar leaves `getDataLoaderNames()` empty, the name check is skipped for dynamic registrars).
+By default (`graphql.schema.check-data-loaders=true`), startup fails if a resolver declares a `DataLoader` parameter when no `DataLoaderRegistrar`, `DataLoaderRegistry` or <<data-loaders, batch loader bean>> provides it. Override `DataLoaderRegistrar#getDataLoaderNames()` to declare static loader names so startup also catches renamed or missing loaders (if any registrar leaves `getDataLoaderNames()` empty, the name check is skipped for dynamic registrars).
 
 See <<data-loaders, Using DataLoaders>> for all batching and `DataLoaderRegistry` options.
 

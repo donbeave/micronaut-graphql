@@ -118,6 +118,10 @@ public class HeroApi {
         return heroes.stream().map(hero -> new Team(TEAMS.getOrDefault(hero.getId(), "Solo"))).toList();
     }
 
+    public List<String> motto(@Source List<Hero> heroes, @Name("times") @DefaultValue("1") int times) {
+        return heroes.stream().map(hero -> (hero.getName() + "! ").repeat(times).trim()).toList();
+    }
+
     @Query
     public List<String> callSigns(@Source List<Hero> heroes) {
         return heroes.stream().map(hero -> hero.getName().toUpperCase(java.util.Locale.ROOT)).toList();

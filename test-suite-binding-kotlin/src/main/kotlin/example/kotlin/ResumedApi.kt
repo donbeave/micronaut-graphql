@@ -95,6 +95,13 @@ open class ResumedApi(private val caller: Caller) {
 
     @Field
     @Batched
+    open suspend fun resumedInitials(@Source books: List<Book>, length: Int): List<String> {
+        delay(10)
+        return books.map { it.title.take(length) }
+    }
+
+    @Field
+    @Batched
     open suspend fun resumedFlowNote(@Source books: List<Book>): Flow<String> {
         delay(10)
         return flow { books.forEach { emit("${it.title}: ${caller.describe()}") } }

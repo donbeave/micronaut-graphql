@@ -20,6 +20,7 @@ import io.micronaut.aop.InterceptedProxy;
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.BeanProvider;
 import io.micronaut.context.BeanRegistration;
+import io.micronaut.context.annotation.Prototype;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.order.OrderUtil;
 import io.micronaut.core.propagation.PropagatedContext;
@@ -33,6 +34,9 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -50,10 +54,16 @@ final class OperationDataLoaderSupport {
     private final BeanContext beanContext;
     private final @Nullable BeanProvider<DataLoaderRegistry> dataLoaderRegistry;
     private final List<DataLoaderRegistrar> dataLoaderRegistrars;
+    private final BatchLoaderBeans loaderBeans;
+    // what was logged, so that each is logged once
+    private final Set<String> loggedOverrides = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean loggedMissing = new AtomicBoolean();
+    @SuppressWarnings("java:S3077") // volatile publishes the reference, and what it refers to is safe to share
     private volatile @Nullable List<DataLoaderInstrumentation> dataLoaderInstrumentations;
     /**
      * The bean definition of the registry provider, or {@link #CALLER_PROVIDER} for a provider that has none.
      */
+    @SuppressWarnings("java:S3077") // volatile publishes the reference, and what it refers to is safe to share
     private volatile @Nullable Object dataLoaderRegistryDefinition;
 
     OperationDataLoaderSupport(BeanContext beanContext,
@@ -62,6 +72,7 @@ final class OperationDataLoaderSupport {
         this.beanContext = beanContext;
         this.dataLoaderRegistry = dataLoaderRegistry;
         this.dataLoaderRegistrars = List.copyOf(dataLoaderRegistrars);
+        this.loaderBeans = BatchLoaderBeans.of(beanContext);
     }
 
     /**
@@ -75,16 +86,7 @@ final class OperationDataLoaderSupport {
         if (provider == null) {
             return OperationRegistry.NONE;
         }
-        Object definition = dataLoaderRegistryDefinition;
-        if (definition == null) {
-            try {
-                definition = provider.getDefinition();
-            } catch (UnsupportedOperationException e) {
-                // a provider of the caller's own, such as a lambda
-                definition = CALLER_PROVIDER;
-            }
-            dataLoaderRegistryDefinition = definition;
-        }
+        Object definition = definition(provider);
         if (!(definition instanceof BeanDefinition<?> beanDefinition) || beanDefinition.isSingleton()) {
             return new OperationRegistry(provider.get(), NOTHING);
         }
@@ -99,9 +101,7 @@ final class OperationDataLoaderSupport {
         return new OperationRegistry(registration.bean(), () -> {
             if (released.compareAndSet(false, true)) {
                 try {
-                    context.propagate(() -> {
-                        beanContext.destroyBean(registration);
-                    });
+                    ContextCleanup.run(context, () -> beanContext.destroyBean(registration));
                 } catch (RuntimeException e) {
                     LOG.warn("The data loader registry of an operation could not be destroyed", e);
                 }
@@ -109,35 +109,90 @@ final class OperationDataLoaderSupport {
         });
     }
 
+    private Object definition(BeanProvider<DataLoaderRegistry> provider) {
+        Object definition = dataLoaderRegistryDefinition;
+        if (definition == null) {
+            try {
+                definition = provider.getDefinition();
+            } catch (UnsupportedOperationException e) {
+                // a provider of the caller's own, such as a lambda
+                definition = CALLER_PROVIDER;
+            }
+            dataLoaderRegistryDefinition = definition;
+        }
+        return definition;
+    }
+
+    /**
+     * @return whether each operation gets a registry bean of its own: that of a request scope,
+     * which a proxy stands for, is shared by the operations of a WebSocket connection
+     */
+    private boolean isPerOperation(DataLoaderRegistry beanRegistry) {
+        BeanProvider<DataLoaderRegistry> provider = dataLoaderRegistry;
+        return !(beanRegistry instanceof InterceptedProxy<?>)
+                && provider != null
+                && definition(provider) instanceof BeanDefinition<?> definition
+                && !definition.isSingleton()
+                && definition.getScope().map(Prototype.class::equals).orElse(true);
+    }
+
     void configure(ExecutionInput.Builder builder, GraphQLRequest request) {
         configure(builder, request, dataLoaderRegistry == null ? null : dataLoaderRegistry.get());
     }
 
     void configure(ExecutionInput.Builder builder, GraphQLRequest request, @Nullable DataLoaderRegistry beanRegistry) {
-        DataLoaderRegistry registry = dataLoaderRegistry(request, beanRegistry == null ? null : target(beanRegistry));
+        DataLoaderRegistry registry;
+        if (beanRegistry != null && dataLoaderRegistrars.isEmpty()) {
+            // the application's registry bean is used as it is, so that it keeps what it does,
+            // such as the schedule of a ScheduledDataLoaderRegistry
+            registry = target(beanRegistry);
+            addLoaderBeans(builder, registry, isPerOperation(beanRegistry));
+        } else {
+            registry = dataLoaderRegistry(builder, request, beanRegistry == null ? null : target(beanRegistry));
+        }
         if (registry != null) {
             builder.dataLoaderRegistry(registry);
         }
     }
 
+    private void addLoaderBeans(ExecutionInput.Builder builder, DataLoaderRegistry registry, boolean perOperation) {
+        if (registry.getKeys().containsAll(loaderBeans.names())) {
+            return;
+        }
+        if (perOperation) {
+            RegistrarDataLoaders state = new RegistrarDataLoaders(null);
+            state.offerTo(registry, loaderBeans);
+            builder.graphQLContext(context -> context.put(RegistrarDataLoaders.KEY, state));
+        } else if (loggedMissing.compareAndSet(false, true)) {
+            Set<String> missing = new TreeSet<>(loaderBeans.names());
+            missing.removeAll(registry.getKeys());
+            LOG.info("The DataLoaderRegistry bean is shared by operations, so the batch loader beans {} are not"
+                    + " data loaders. To have them, register them in it, or declare it as a @Prototype bean", missing);
+        }
+    }
+
     /**
-     * The request's data loader registry: the application's registry bean, with the loaders of
-     * the registrars added to a registry of their own, so that a registry bean that is not
-     * request scoped is never changed.
+     * The request's data loader registry, when it is not the registry bean as it is: the loaders of
+     * the registrars and of the batch loader beans are in a registry of their own, with those of the
+     * registry bean, so that a registry bean that is not request scoped is never changed.
      */
-    private @Nullable DataLoaderRegistry dataLoaderRegistry(GraphQLRequest request, @Nullable DataLoaderRegistry registry) {
-        if (dataLoaderRegistrars.isEmpty()) {
-            // Avoid allocating a registry when no loaders or registrars exist, and preserve any
-            // user-supplied registry bean (e.g. ScheduledDataLoaderRegistry) as configured.
-            return registry;
+    private @Nullable DataLoaderRegistry dataLoaderRegistry(ExecutionInput.Builder builder, GraphQLRequest request,
+                                                            @Nullable DataLoaderRegistry registry) {
+        if (dataLoaderRegistrars.isEmpty() && loaderBeans.names().isEmpty()) {
+            // Avoid allocating a registry when no loaders or registrars exist
+            return null;
         }
         DataLoaderInstrumentation instrumentation = dataLoaderInstrumentation();
-        DataLoaderRegistry registered = instrumentation == null
-                ? new DataLoaderRegistry()
-                // The loaders of the request, including those registered on first use, are instrumented.
-                : DataLoaderRegistry.newRegistry().instrumentation(instrumentation).build();
+        // The loaders of the request, including those registered on first use, are instrumented.
+        RegistrarDataLoaders registered = new RegistrarDataLoaders(instrumentation);
         for (DataLoaderRegistrar registrar : dataLoaderRegistrars) {
             registrar.registerDataLoaders(registered, request);
+        }
+        // a registrar's loader wins over the bean of its name
+        for (String name : registered.getKeys()) {
+            if (loaderBeans.names().contains(name) && loggedOverrides.add(name)) {
+                LOG.debug("The data loader '{}' of a DataLoaderRegistrar is used, not the batch loader bean of that name", name);
+            }
         }
         if (instrumentation != null) {
             // a data loader that a registrar built with the instrumentations already calls each once
@@ -148,6 +203,9 @@ final class OperationDataLoaderSupport {
                 }
             });
         }
+        registered.adopt();
+        registered.offer(loaderBeans);
+        builder.graphQLContext(context -> context.put(RegistrarDataLoaders.KEY, registered));
         if (registry != null) {
             // As DataLoaderRegistry.combine does, the loaders of the registry bean win. A registry
             // bean built with the instrumentations, as the guide shows, does not call them twice.
