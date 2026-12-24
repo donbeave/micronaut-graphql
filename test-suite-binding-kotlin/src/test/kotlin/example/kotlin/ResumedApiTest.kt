@@ -67,6 +67,16 @@ class ResumedApiTest {
     }
 
     @Test
+    fun aResumedBatchedSuspendFunctionTakesArguments() {
+        val books = (query("{ shelf { a: resumedInitials(length: 1) b: resumedInitials } }") as Map<*, *>)["shelf"] as List<*>
+
+        books.map { it as Map<*, *> }.forEach {
+            assertEquals(1, (it["a"] as String).length)
+            assertEquals(2, (it["b"] as String).length)
+        }
+    }
+
+    @Test
     fun aFlowThatAResumedBatchedSuspendFunctionReturnsReadsTheRequest() {
         assertEquals(notes("resumedFlowNote"), query("{ shelf { resumedFlowNote } }"))
     }

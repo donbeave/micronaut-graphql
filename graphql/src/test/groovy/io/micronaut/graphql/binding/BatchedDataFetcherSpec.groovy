@@ -17,6 +17,7 @@ package io.micronaut.graphql.binding
 
 import graphql.ExecutionResult
 import graphql.GraphQL
+import graphql.schema.DataFetchingEnvironment
 import graphql.schema.idl.SchemaParser
 import graphql.schema.idl.TypeDefinitionRegistry
 import io.micronaut.context.ApplicationContext
@@ -182,8 +183,9 @@ class BatchedDataFetcherSpec extends Specification {
         then:
         def e = thrown(RuntimeException)
         rootCause(e) instanceof IllegalStateException
-        rootCause(e).message == "A @Batched method can take only its @Source list, a GraphQLRequest, a Locale, an HttpRequest," +
-                " an Authentication or other Principal, or a BatchLoaderEnvironment, not the parameter limit"
+        rootCause(e).message == "A @Batched method is called for many objects at once, so it cannot take a @ContextValue," +
+                " DataFetchingEnvironment, DataFetchingFieldSelectionSet, GraphQLContext or DataLoader parameter," +
+                " such as environment. BatchLoaderEnvironment.getContext() is the GraphQLContext"
     }
 
     private ExecutionResult execute(String query, @DelegatesTo(GraphQLRequest.Builder) Closure<?> customizer = { it }) {
@@ -474,7 +476,7 @@ class BatchedDataFetcherSpec extends Specification {
     static class UnsupportedSchema implements TypeDefinitionRegistryConfigurer {
         @Override
         void configure(TypeDefinitionRegistry registry) {
-            registry.merge(new SchemaParser().parse("type Query { items: [Item!]! } type Item { id: ID!, limited(limit: Int): String }"))
+            registry.merge(new SchemaParser().parse("type Query { items: [Item!]! } type Item { id: ID!, limited: String }"))
         }
     }
 
@@ -483,7 +485,7 @@ class BatchedDataFetcherSpec extends Specification {
     static class UnsupportedApi {
         @Field
         @Batched
-        List<String> limited(@Source List<Item> items, int limit) {
+        List<String> limited(@Source List<Item> items, DataFetchingEnvironment environment) {
             return items*.id()
         }
     }

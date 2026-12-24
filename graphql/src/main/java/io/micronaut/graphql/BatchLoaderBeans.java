@@ -194,7 +194,7 @@ public final class BatchLoaderBeans {
                 .orElseGet(() -> DataLoaderOptions.newOptions().build());
         DataLoaderOptions.Builder options = DataLoaderOptions.newOptions(configured);
         if (configured.getBatchLoaderContextProvider() == NO_PROVIDER) {
-            options.setBatchLoaderContextProvider(new OperationContextProvider(graphQLContext));
+            options.setBatchLoaderContextProvider(new OperationContextProvider(graphQLContext, null));
         }
         Supplier<Object> bean = SupplierUtil.memoized(() -> beanContext.getBean(loader(name).definition()));
         DataLoader<?, ?> created = DataLoaderFactory.builder()

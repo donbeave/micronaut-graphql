@@ -79,6 +79,7 @@ final class GraphQLDataLoaderTracing implements DataLoaderInstrumentation, Order
     @Override
     public @Nullable DataLoaderInstrumentationContext<Object> beginLoad(DataLoader<?, ?> dataLoader, Object key, Object loadContext) {
         if (!(dataLoader.getOptions().getBatchLoaderContextProvider() instanceof OperationContextProvider provider)
+                || provider.graphQLContext() == null
                 || !provider.graphQLContext().hasKey(GraphQLTracingInstrumentation.TRACE_CONTEXT_KEY)) {
             rememberOperation(dataLoader);
         }
@@ -104,7 +105,8 @@ final class GraphQLDataLoaderTracing implements DataLoaderInstrumentation, Order
         Span span;
         Context batchContext;
         if (dataFetchers) {
-            String name = dataLoader.getName() == null ? "unnamed" : dataLoader.getName();
+            String loaderName = OperationContextProvider.nameOf(dataLoader);
+            String name = loaderName == null ? "unnamed" : loaderName;
             span = tracer.spanBuilder("dataloader " + name)
                     .setParent(parent)
                     .setAttribute(LOADER_NAME, name)

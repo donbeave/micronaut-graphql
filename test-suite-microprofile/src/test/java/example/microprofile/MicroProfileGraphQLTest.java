@@ -125,6 +125,13 @@ class MicroProfileGraphQLTest {
     }
 
     @Test
+    void aMethodWithAListOfSourcesTakesFieldArguments() {
+        GraphQLTester.Response response = tester.document("{ allHeroes { a: motto(times: 2) b: motto } }").execute();
+        response.path("allHeroes[0].a").entity(String.class).isEqualTo("Iron Man! Iron Man!");
+        response.path("allHeroes[1].b").entity(String.class).isEqualTo("Professor X!");
+    }
+
+    @Test
     void theRootFieldOfAQueryWithASourceTakesItUnderTheNameOfItsArgument() {
         tester.document("{ rival(opponent: { name: \"Storm\", power: FLIGHT }) }").execute()
             .path("rival").entity(String.class).isEqualTo("Storm's rival");
