@@ -18,24 +18,32 @@ package io.micronaut.graphql.gradle;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.Input;
+import org.gradle.api.tasks.compile.CompileOptions;
 import org.gradle.process.CommandLineArgumentProvider;
 
 import java.io.File;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 /**
  * Tells the annotation processor the schema directory of the server, when the schema files of the server are one
  * directory. Otherwise the processor reads {@code src/main/resources/graphql}. The files are an input of the
- * compilation already.
+ * compilation already. An option that the build sets itself, in the compiler arguments or with another
+ * argument provider, is left alone.
  */
 final class SchemaDirectoryArgument implements CommandLineArgumentProvider {
+
+    private static final String OPTION = "-Amicronaut.graphql.schema.dir=";
 
     private final Provider<Boolean> enabled;
     private final FileCollection schemaFiles;
     private final File projectDirectory;
+    private final CompileOptions options;
 
-    SchemaDirectoryArgument(Provider<Boolean> enabled, FileCollection schemaFiles, File projectDirectory) {
+    SchemaDirectoryArgument(Provider<Boolean> enabled, FileCollection schemaFiles, File projectDirectory, CompileOptions options) {
+        this.options = options;
         this.enabled = enabled;
         this.schemaFiles = schemaFiles;
         this.projectDirectory = projectDirectory;
@@ -53,7 +61,15 @@ final class SchemaDirectoryArgument implements CommandLineArgumentProvider {
     @Override
     public Iterable<String> asArguments() {
         File directory = directory();
-        return directory == null ? List.of() : List.of("-Amicronaut.graphql.schema.dir=" + directory.getAbsolutePath());
+        return directory == null || isSetByTheBuild() ? List.of() : List.of(OPTION + directory.getAbsolutePath());
+    }
+
+    // javac takes the last value of an option, and the arguments of the providers come after the other ones
+    private boolean isSetByTheBuild() {
+        Stream<String> provided = options.getCompilerArgumentProviders().stream()
+            .filter(provider -> !(provider instanceof SchemaDirectoryArgument))
+            .flatMap(provider -> StreamSupport.stream(provider.asArguments().spliterator(), false));
+        return Stream.concat(options.getCompilerArgs().stream(), provided).anyMatch(argument -> argument.startsWith(OPTION));
     }
 
     private File directory() {

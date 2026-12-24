@@ -319,7 +319,7 @@ See <<build-plugins-server, server generation>> for the parameters of `generate-
 [[build-plugins-server]]
 == Generating the server from the schema
 
-For a server that starts from the schema, the plugins write a record for each object type and input object, a sealed interface for each interface and union, and an enum for each enum, in the subpackage `model` of the package. The subpackage `resolver` has an interface for each root field, such as `BookQueryResolver`, and one for each object type with fields that its record lacks, such as `BookResolver`. The methods have the annotations of <<annotated-resolvers, annotated resolvers>>, which their implementations inherit, and the annotation processor reports the fields that nothing resolves. The server generation is experimental.
+For a server that starts from the schema, the plugins write a record for each object type and input object, a sealed interface for each interface and union, and an enum for each enum, in the subpackage `model` of the package. The subpackage `resolver` has an interface for each root field, such as `BookQueryResolver`, and one for each object type with fields that its record lacks, such as `BookResolver`. The methods have the annotations of <<annotated-resolvers, annotated resolvers>>, which their implementations inherit, and the annotation processor reports the fields that nothing resolves. A `@GraphQLApi` bean implements any number of the interfaces. A query and a mutation field of the same name and arguments need two beans. The server generation is experimental.
 
 With Gradle, add the `server` block to a Micronaut project that has `micronaut-graphql` and the `micronaut-graphql-processor` annotation processor. It is off without the block:
 
@@ -380,7 +380,9 @@ class BookApi implements BookQueryResolver {
 }
 ----
 
-The settings are `schemaFiles`, `packageName` (`graphql.server`), `scalars`, `typeMappings`, `typeSuffix`, `resolverFields`, `resolverDirectives`, `inputValueFields`, `style` and `outputDirectory`, described with the <<build-plugins-command-line, command line>>. Maven reads the schema from `schemaFiles` or `schemaDirectory`, and its user properties start with `graphql.server.`, such as `graphql.server.packageName`. A server and a client of one project need different packages: set `packageName` in each execution. Each execution of `generate-server` needs an `outputDirectory` of its own.
+The settings are `schemaFiles`, `packageName` (`graphql.server`), `scalars`, `typeMappings`, `typeSuffix`, `resolverFields`, `resolverDirectives`, `inputValueFields`, `style` and `outputDirectory`, described with the <<build-plugins-command-line, command line>>. Maven reads the schema from `schemaFiles` or `schemaDirectory`, and its user properties start with `graphql.server.`, such as `graphql.server.packageName`. A server and a client of one project can share a package, as the server writes to its subpackages. In Maven, a `packageName` or `outputDirectory` configured for the plugin applies to both goals, so set them in each execution. Each execution of `generate-server` needs an `outputDirectory` of its own.
+
+Maven does not compile again for a change to an SDL file that leaves the generated sources as they are, such as a new comment, and the application can then fail at startup because the schema differs from the compiled one: run `mvn clean compile` after such a change.
 
 The annotation processor reads `src/main/resources/graphql`. When `server.schemaFiles` is one other directory, the Gradle plugin passes it to javac. In all other cases, such as KSP, kapt or Maven with another directory, set the <<annotated-resolvers, processor option>> `micronaut.graphql.schema.dir`.
 
@@ -469,7 +471,7 @@ java -cp micronaut-graphql-generator.jar:graphql-java.jar:... io.micronaut.graph
 
 The commands are `validate`, `diff`, `update-baseline` and `generate-client`, with the options `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars` and `--style <name>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
 
-The experimental command `generate-server` writes the Java types of a server from its schema, for a server that starts from the schema: a record for each object type and input object, a sealed interface for each interface and union, and an enum for each enum, in the subpackage `model` of `--package`. The subpackage `resolver` has an interface for each root field, such as `BookQueryResolver`, and one for each object type with fields that its record lacks, such as `BookResolver`. The methods have the annotations of <<annotated-resolvers, annotated resolvers>>, which their implementations inherit: a `@GraphQLApi` bean implements any number of the interfaces, and the annotation processor reports the fields that nothing resolves. A query and a mutation field of the same name and arguments need two beans. The build plugins run it, see <<build-plugins-server, server generation>>.
+The experimental command `generate-server` writes the types and resolver interfaces of <<build-plugins-server, server generation>>, which the build plugins run.
 
 [source,bash]
 ----

@@ -269,7 +269,7 @@ public final class GraphQLGradlePlugin implements Plugin<Project> {
             .withPropertyName("graphqlServerSchema")
             .withPathSensitivity(PathSensitivity.RELATIVE));
         compileJava.configure(compile -> compile.getOptions().getCompilerArgumentProviders().add(new SchemaDirectoryArgument(
-            server.getEnabled(), server.getSchemaFiles(), project.getLayout().getProjectDirectory().getAsFile())));
+            server.getEnabled(), server.getSchemaFiles(), project.getLayout().getProjectDirectory().getAsFile(), compile.getOptions())));
     }
 
     /**

@@ -930,15 +930,65 @@ class GraphQLGradlePluginFunctionalTest {
         write("build.gradle", SERVER_BUILD + documentedDependencies() + """
 
             graphql { server { schemaFiles.setFrom('schema') } }
+            def expected = "-Amicronaut.graphql.schema.dir=" + file('schema').absolutePath
             tasks.named('compileJava') {
-                doLast { println("arguments: " + options.allCompilerArgs) }
+                doLast { println("schema option of the plugin: " + (options.allCompilerArgs.findAll { it.contains('schema.dir') } == [expected])) }
             }
             """);
         write("schema/schema.graphqls", SERVER_SCHEMA);
 
         BuildResult result = run("--configuration-cache", "compileJava");
 
-        assertTrue(result.getOutput().contains("-Amicronaut.graphql.schema.dir="), result.getOutput());
+        assertTrue(result.getOutput().contains("schema option of the plugin: true"), result.getOutput());
+    }
+
+    @Test
+    void aSchemaDirectoryOptionOfTheBuildIsKept() {
+        write("schema/schema.graphqls", SERVER_SCHEMA);
+        write("other/schema.graphqls", SERVER_SCHEMA);
+        for (String setting : List.of("options.compilerArgs.add(option)",
+                "options.compilerArgumentProviders.add({ [option] } as CommandLineArgumentProvider)")) {
+            write("build.gradle", SERVER_BUILD + documentedDependencies() + """
+
+                graphql { server { schemaFiles.setFrom('schema') } }
+                def option = "-Amicronaut.graphql.schema.dir=" + file('other').absolutePath
+                tasks.named('compileJava') {
+                    SETTING
+                    doLast { println("only the option of the build: " + (options.allCompilerArgs.findAll { it.contains('schema.dir') } == [option])) }
+                }
+                """.replace("SETTING", setting));
+
+            BuildResult result = run("--configuration-cache", "--rerun-tasks", "compileJava");
+
+            assertTrue(result.getOutput().contains("only the option of the build: true"), result.getOutput());
+        }
+    }
+
+    @Test
+    void theKotlinCompileTasksHaveTheSchemaAsInput() {
+        // stand-ins with the names of the tasks of the Kotlin, kapt and KSP plugins
+        List<String> names = List.of("compileKotlin", "kaptGenerateStubsKotlin", "kaptKotlin", "kspKotlin");
+        write("build.gradle", SERVER_BUILD + """
+
+            [NAMES].each { name ->
+                tasks.register(name) {
+                    def marker = layout.buildDirectory.file("markers/" + name)
+                    outputs.file(marker)
+                    doLast { marker.get().asFile.text = 'done' }
+                }
+            }
+            """.replace("NAMES", "'" + String.join("', '", names) + "'"));
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA);
+        String[] tasks = names.toArray(String[]::new);
+        run(tasks);
+        BuildResult unchanged = run(tasks);
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA + "# a comment\n");
+        BuildResult changed = run(tasks);
+
+        for (String name : names) {
+            assertEquals(TaskOutcome.UP_TO_DATE, unchanged.task(":" + name).getOutcome(), name);
+            assertEquals(TaskOutcome.SUCCESS, changed.task(":" + name).getOutcome(), name);
+        }
     }
 
     @Test
