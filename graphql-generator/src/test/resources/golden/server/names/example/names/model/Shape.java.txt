@@ -6,6 +6,6 @@ import java.lang.String;
 /**
  * An interface with a field that has arguments, for $1
  */
-public sealed interface Shape permits record_ {
+public sealed interface Shape permits example.names.model.record_ {
   String label();
 }

@@ -16,6 +16,7 @@
 package io.micronaut.graphql.generator.server;
 
 import io.micronaut.core.annotation.Experimental;
+import io.micronaut.graphql.generator.JavaNames;
 import io.micronaut.graphql.generator.model.SourceEmitter;
 import org.jspecify.annotations.Nullable;
 
@@ -35,7 +36,9 @@ import java.util.TreeMap;
  *                           the interfaces of the resolvers in {@code resolver}
  * @param scalars            the Java types of scalars, by scalar name, {@code Type.field} or
  *                           {@code Type.field.argument}, in addition to
- *                           {@link #DEFAULT_SCALARS}: a primitive, or the qualified name of a class
+ *                           {@link #DEFAULT_SCALARS} and the descriptors on the classpath that the client generator
+ *                           reads as well: a primitive, the qualified name of a class, or {@code String},
+ *                           {@code Integer}, {@code Double}, {@code Boolean} or {@code Object}
  * @param typeMappings       the classes of the application to use for types of the schema, by GraphQL name, instead of
  *                           generating them: the qualified name of a class. An interface or union needs one when a
  *                           type that implements it has one
@@ -104,22 +107,22 @@ public record ServerGeneratorConfig(
             throw new IllegalArgumentException("Invalid suffix for the generated GraphQL types: " + typeSuffix);
         }
         new TreeMap<>(scalars).forEach((scalar, javaType) -> {
-            if (!JavaNames.isPrimitive(javaType) && !JavaNames.isQualified(javaType)) {
-                throw new IllegalArgumentException("Invalid Java type of the scalar " + scalar + ": " + javaType
+            if (JavaNames.box(javaType).equals(javaType) && !JavaNames.isQualified(javaType)) {
+                throw new IllegalArgumentException("Invalid Java type of --scalar " + scalar + ": " + javaType
                     + ". Expected a primitive, or the qualified name of a class without type arguments");
             }
         });
         new TreeMap<>(typeMappings).forEach((type, javaType) -> {
             if (!JavaNames.isQualified(javaType)) {
-                throw new IllegalArgumentException("Invalid class of the type " + type + ": " + javaType
+                throw new IllegalArgumentException("Invalid class of --type-mapping " + type + ": " + javaType
                     + ". Expected the qualified name of a class without type arguments");
             }
         });
         scalars = Map.copyOf(scalars);
         typeMappings = Map.copyOf(typeMappings);
-        resolverFields = selectors("resolver field", resolverFields);
+        resolverFields = selectors("--resolver-field", resolverFields);
         resolverDirectives = Set.copyOf(resolverDirectives);
-        inputValueFields = selectors("InputValue field", inputValueFields);
+        inputValueFields = selectors("--input-value-field", inputValueFields);
     }
 
     private static Set<String> selectors(String what, Set<String> selectors) {

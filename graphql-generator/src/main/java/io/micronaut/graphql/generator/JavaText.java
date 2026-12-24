@@ -79,6 +79,15 @@ public final class JavaText {
         return sb.toString().replace("*/", "*&#47;");
     }
 
+    /**
+     * @param name        the name of a parameter or record component
+     * @param description its description
+     * @return its {@code @param} tag, escaped for Javadoc
+     */
+    public static String param(String name, String description) {
+        return "@param " + name + " " + String.join("\n       ", escapeJavadoc(description).split("\\R", -1));
+    }
+
     private static String escapeHtml(String text) {
         return text.replace("&", "&amp;")
             .replace("<", "&lt;")

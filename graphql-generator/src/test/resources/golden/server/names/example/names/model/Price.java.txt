@@ -11,6 +11,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * A price like $5 &amp; up, &lt;b&gt;not&lt;/b&gt; a tag *&#47; or &#64;param.
+ *
+ * @param rate The rate of {@code EUR}
  */
 @Introspected
 public record Price(

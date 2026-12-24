@@ -8,6 +8,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -83,14 +85,59 @@ class ServerGeneratorTest {
 
         assertEquals(List.of(
             "schema.graphqls:5:1: The generated interface of Hit is sealed, so example.own.Book, the class of Book, cannot implement it."
-                + " Add a type mapping of Hit as well",
+                + " Add a --type-mapping of Hit as well",
             "schema.graphqls:2:1: The generated interface of Node is sealed, so example.own.Book, the class of Book, cannot implement it."
-                + " Add a type mapping of Node as well",
-            "The type mapping of Nope matches no type of the schema that has a Java type. A root type has none, and that of a scalar"
-                + " belongs in the scalars",
-            "The type mapping of Query matches no type of the schema that has a Java type. A root type has none, and that of a scalar"
-                + " belongs in the scalars"),
+                + " Add a --type-mapping of Node as well",
+            "--type-mapping Nope matches no type of the schema that has a Java type. A root type has one only if a field"
+                + " or a union uses it, and that of a scalar needs --scalar",
+            "--type-mapping Query matches no type of the schema that has a Java type. A root type has one only if a field"
+                + " or a union uses it, and that of a scalar needs --scalar"),
             e.getProblems().stream().map(Object::toString).toList());
+    }
+
+    @Test
+    void interfaceThatOnlyExtendsAnOwnOne() {
+        Fixtures.write(dir.resolve("out/example/own"), "Node.java", "package example.own;\npublic interface Node { }\n");
+        Path schema = Fixtures.write(dir, "schema.graphqls", """
+            type Query { node: Node }
+            interface Node { id: ID! }
+            interface Titled implements Node { id: ID! title: String }
+            """);
+        ServerGenerator.generate(new ServerGeneratorConfig(List.of(schema), dir.resolve("out"), "example", Map.of(),
+            Map.of("Node", "example.own.Node"), "", Set.of(), Set.of(), Set.of(), "records", dir));
+
+        String titled = Fixtures.read(dir.resolve("out/example/model/Titled.java"));
+        assertTrue(titled.contains("public interface Titled extends Node {"), titled);
+        assertCompiles();
+    }
+
+    @Test
+    void ownClassOfARootType() {
+        Fixtures.write(dir.resolve("out/example/own"), "Root.java", "package example.own;\npublic record Root() { }\n");
+        Path schema = Fixtures.write(dir, "schema.graphqls", "type Query { all: All } type All { query: Query! count: Int! }");
+        ServerGenerator.generate(new ServerGeneratorConfig(List.of(schema), dir.resolve("out"), "example", Map.of("Int", "Integer"),
+            Map.of("Query", "example.own.Root"), "", Set.of(), Set.of(), Set.of(), "records", dir));
+
+        String all = Fixtures.read(dir.resolve("out/example/model/All.java"));
+        assertTrue(all.contains("Root query,\n    Integer count"), all);
+        assertCompiles();
+    }
+
+    @Test
+    void scalarsOfDescriptorsOnTheClasspath() throws Exception {
+        Fixtures.write(dir, "cp/META-INF/micronaut/graphql/scalars.properties", "java.net.URI=Url\n");
+        Thread thread = Thread.currentThread();
+        ClassLoader previous = thread.getContextClassLoader();
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {dir.resolve("cp").toUri().toURL()}, previous)) {
+            thread.setContextClassLoader(loader);
+            generate("type Query { a: A } type A { url: Url! } scalar Url", Map.of(), Set.of(), Set.of(), Set.of());
+        } finally {
+            thread.setContextClassLoader(previous);
+        }
+
+        String type = Fixtures.read(dir.resolve("out/example/model/A.java"));
+        assertTrue(type.contains("import java.net.URI;"), type);
+        assertCompiles();
     }
 
     private void generateMapped(Map<String, String> typeMappings, String suffix) {
@@ -124,7 +171,7 @@ class ServerGeneratorTest {
             type A { price: Money! old: Money }
             scalar Money
             """, Map.of(), Set.of(), Set.of(), Set.of(),
-            "schema.graphqls:2:10: The scalar Money of A.price has no Java type. Configure one for Money in the scalars");
+            "schema.graphqls:2:10: The scalar Money of A.price has no Java type. Set one with --scalar Money=<class>");
     }
 
     @Test
@@ -140,9 +187,9 @@ class ServerGeneratorTest {
             """;
         assertProblems(schema, Map.of(), Set.of(), Set.of(), Set.of(),
             "schema.graphqls:4:15: No record of Author can be created, as its non-null fields need another one: Author.best -> Book.author"
-                + " -> Author. Name one of these fields in the resolver fields, or make it nullable",
+                + " -> Author. Name one of these fields with --resolver-field, or make it nullable",
             "schema.graphqls:7:13: No record of Tree can be created, as its non-null fields need another one: Tree.parent -> Tree."
-                + " Name one of these fields in the resolver fields, or make it nullable");
+                + " Name one of these fields with --resolver-field, or make it nullable");
 
         generate(schema, Map.of(), Set.of("Author.best", "Tree.parent"), Set.of(), Set.of());
         assertCompiles();
@@ -165,15 +212,18 @@ class ServerGeneratorTest {
     void optionsThatMatchNothing() {
         assertProblems("""
             type Query { a: A }
-            type A { b(input: In): Int }
+            type A { b(input: In): Int a: A c: Int! }
             input In { required: Int! }
-            """, Map.of(), Set.of("A.b", "A.c", "Query.a", "In.*"), Set.of("nope"), Set.of("In.required", "A.*"),
-            "The resolver field A.c matches no field of an object type",
-            "The resolver field In.* matches no field of an object type",
-            "The resolver field Query.a matches no field of an object type",
-            "The InputValue field A.* matches no nullable field of an input object",
-            "The InputValue field In.required matches no nullable field of an input object",
-            "The schema does not define the directive @nope of resolver fields");
+            """, Map.of("A.a", "int", "Url", "java.net.URI", "A.c", "int"), Set.of("A.b", "A.d", "Query.a", "In.*"), Set.of("nope", "deprecated"), Set.of("In.required", "A.*"),
+            "--resolver-field A.d matches no field of an object type",
+            "--resolver-field In.* matches no field of an object type",
+            "--resolver-field Query.a matches no field of an object type",
+            "--input-value-field A.* matches no nullable field of an input object",
+            "--input-value-field In.required matches no nullable field of an input object",
+            "--resolver-directive deprecated matches no field of an object type",
+            "--resolver-directive nope matches no field of an object type",
+            "--scalar A.a matches no scalar of the schema, and no field or argument of the generated sources whose type is a scalar",
+            "--scalar Url matches no scalar of the schema, and no field or argument of the generated sources whose type is a scalar");
     }
 
     @Test
@@ -181,7 +231,7 @@ class ServerGeneratorTest {
         String fields = IntStream.range(0, 128).mapToObj(i -> "f" + i + ": Float!").collect(Collectors.joining(" "));
         assertProblems("type Query { a: A }\ntype A { " + fields + " }", Map.of(), Set.of(), Set.of(), Set.of(),
             "schema.graphqls:2:1: The record of A would need 256 constructor parameter slots, more than the 254 the JVM allows"
-                + " (two for a long or a double). Name some of its fields in the resolver fields");
+                + " (two for a long or a double). Name some of its fields with --resolver-field");
     }
 
     @Test
@@ -197,11 +247,11 @@ class ServerGeneratorTest {
 
     @Test
     void invalidOptions() {
-        assertInvalid("Invalid Java type of the scalar Url: URI. Expected a primitive, or the qualified name of a class without type arguments",
+        assertInvalid("Invalid Java type of --scalar Url: URI. Expected a primitive, or the qualified name of a class without type arguments",
             Map.of("Url", "URI"), Set.of());
-        assertInvalid("Invalid Java type of the scalar Json: java.util.Map<String, Object>. Expected a primitive, or the qualified name of"
+        assertInvalid("Invalid Java type of --scalar Json: java.util.Map<String, Object>. Expected a primitive, or the qualified name of"
             + " a class without type arguments", Map.of("Json", "java.util.Map<String, Object>"), Set.of());
-        assertInvalid("Invalid resolver field, expected <Type>.<field> or <Type>.*: Book", Map.of(), Set.of("Book"));
+        assertInvalid("Invalid --resolver-field, expected <Type>.<field> or <Type>.*: Book", Map.of(), Set.of("Book"));
     }
 
     @Test

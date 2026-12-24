@@ -12,6 +12,7 @@ import org.jspecify.annotations.Nullable;
 @Introspected
 public record List(
     @Nullable Integer size,
+    java.util. @Nullable List<@Nullable String> tags,
     String label
 ) implements Sized, Anything {
 }

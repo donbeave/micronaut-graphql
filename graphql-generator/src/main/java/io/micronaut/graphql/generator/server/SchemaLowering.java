@@ -19,6 +19,7 @@ import graphql.language.Node;
 import graphql.schema.GraphQLCompositeType;
 import graphql.schema.GraphQLEnumType;
 import graphql.schema.GraphQLFieldDefinition;
+import graphql.schema.GraphQLFieldsContainer;
 import graphql.schema.GraphQLImplementingType;
 import graphql.schema.GraphQLInputObjectField;
 import graphql.schema.GraphQLInputObjectType;
@@ -31,7 +32,9 @@ import graphql.schema.GraphQLSchema;
 import graphql.schema.GraphQLType;
 import graphql.schema.GraphQLTypeUtil;
 import graphql.schema.GraphQLUnionType;
+import io.micronaut.graphql.generator.ClasspathScalars;
 import io.micronaut.graphql.generator.GraphQLSourceException;
+import io.micronaut.graphql.generator.JavaNames;
 import io.micronaut.graphql.generator.Problem;
 import io.micronaut.graphql.generator.model.EnumModel;
 import io.micronaut.graphql.generator.model.EnumModel.EnumValueModel;
@@ -40,7 +43,6 @@ import io.micronaut.graphql.generator.model.GeneratorModel;
 import io.micronaut.graphql.generator.model.InputFieldModel;
 import io.micronaut.graphql.generator.model.InputFieldModel.Presence;
 import io.micronaut.graphql.generator.model.InputModel;
-import io.micronaut.graphql.generator.model.NullabilityMode;
 import io.micronaut.graphql.generator.model.OperationKind;
 import io.micronaut.graphql.generator.model.ServerModel;
 import io.micronaut.graphql.generator.model.ServerModel.AbstractModel;
@@ -51,7 +53,6 @@ import io.micronaut.graphql.generator.model.TypeRef;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -78,8 +79,12 @@ final class SchemaLowering {
     private final String modelPackage;
     private final String resolverPackage;
     private final JavaNames names;
-    // sorted by name, without the scalars and the root types
+    private final Map<String, String> classpathScalars = ClasspathScalars.load();
+    // resolver methods resolve all of their fields
+    private final List<GraphQLObjectType> roots;
+    // sorted by name, without the scalars, and without the root types that no field or union uses
     private final List<GraphQLNamedType> types;
+    private final Set<String> usedScalars = new HashSet<>();
     private final Set<String> unmappedScalars = new HashSet<>();
     private final Set<String> warnings = new TreeSet<>();
     private final List<Problem> problems = new ArrayList<>();
@@ -90,11 +95,21 @@ final class SchemaLowering {
         this.modelPackage = config.packageName() + ".model";
         this.resolverPackage = config.packageName() + ".resolver";
         this.names = new JavaNames(config.packageName(),
-            Stream.of(ServerGeneratorConfig.DEFAULT_SCALARS, config.scalars(), config.typeMappings())
+            Stream.of(ServerGeneratorConfig.DEFAULT_SCALARS, classpathScalars, config.scalars(), config.typeMappings())
                 .flatMap(javaTypes -> javaTypes.values().stream()).toList());
-        List<GraphQLObjectType> roots = Arrays.asList(schema.getQueryType(), schema.getMutationType(), schema.getSubscriptionType());
+        this.roots = Stream.of(schema.getQueryType(), schema.getMutationType(), schema.getSubscriptionType())
+            .filter(Objects::nonNull).toList();
+        Set<GraphQLType> used = new HashSet<>();
+        schema.getAllTypesAsList().forEach(type -> {
+            if (type instanceof GraphQLFieldsContainer container) {
+                container.getFieldDefinitions().forEach(field -> used.add(GraphQLTypeUtil.unwrapAll(field.getType())));
+            } else if (type instanceof GraphQLUnionType union) {
+                used.addAll(union.getTypes());
+            }
+        });
         this.types = schema.getAllTypesAsList().stream()
-            .filter(type -> !type.getName().startsWith("__") && !(type instanceof GraphQLScalarType) && !roots.contains(type))
+            .filter(type -> !type.getName().startsWith("__") && !(type instanceof GraphQLScalarType)
+                && (!roots.contains(type) || used.contains(type)))
             .sorted(Comparator.comparing(GraphQLNamedType::getName))
             .toList();
     }
@@ -121,7 +136,7 @@ final class SchemaLowering {
         if (!problems.isEmpty()) {
             throw new GraphQLSourceException("Unable to generate the GraphQL server:", problems);
         }
-        return new GeneratorModel(modelPackage, false, NullabilityMode.JSPECIFY, enums, inputs, null,
+        return new GeneratorModel(modelPackage, enums, inputs, null,
             new ServerModel(objects, abstracts, contracts));
     }
 
@@ -133,6 +148,10 @@ final class SchemaLowering {
         return types.stream().filter(kind::isInstance).map(kind::cast);
     }
 
+    private Stream<GraphQLObjectType> objectTypes() {
+        return types(GraphQLObjectType.class).filter(type -> !roots.contains(type));
+    }
+
     /**
      * @return the types that the application has no class of its own for
      */
@@ -142,16 +161,21 @@ final class SchemaLowering {
 
     private void checkOptions() {
         config.typeMappings().keySet().stream().sorted().filter(name -> types.stream().noneMatch(type -> type.getName().equals(name)))
-            .forEach(name -> problem(null, "The type mapping of " + name + " matches no type of the schema that has a Java type."
-                + " A root type has none, and that of a scalar belongs in the scalars"));
-        config.resolverFields().stream().sorted().filter(selector -> types(GraphQLObjectType.class)
+            .forEach(name -> problem(null, "--type-mapping " + name + " matches no type of the schema that has a Java type."
+                + " A root type has one only if a field or a union uses it, and that of a scalar needs --scalar"));
+        config.resolverFields().stream().sorted().filter(selector -> objectTypes()
                 .noneMatch(type -> type.getFieldDefinitions().stream().anyMatch(field -> matches(selector, type, field.getName()))))
-            .forEach(selector -> problem(null, "The resolver field " + selector + " matches no field of an object type"));
+            .forEach(selector -> problem(null, "--resolver-field " + selector + " matches no field of an object type"));
         config.inputValueFields().stream().sorted().filter(selector -> types(GraphQLInputObjectType.class)
                 .noneMatch(type -> type.getFieldDefinitions().stream().anyMatch(field -> isOmittable(type, field, Set.of(selector)))))
-            .forEach(selector -> problem(null, "The InputValue field " + selector + " matches no nullable field of an input object"));
-        config.resolverDirectives().stream().sorted().filter(directive -> schema.getDirective(directive) == null)
-            .forEach(directive -> problem(null, "The schema does not define the directive @" + directive + " of resolver fields"));
+            .forEach(selector -> problem(null, "--input-value-field " + selector + " matches no nullable field of an input object"));
+        config.resolverDirectives().stream().sorted().filter(directive -> objectTypes()
+                .noneMatch(type -> type.getFieldDefinitions().stream().anyMatch(field -> field.hasAppliedDirective(directive))))
+            .forEach(directive -> problem(null, "--resolver-directive " + directive + " matches no field of an object type"));
+        config.scalars().keySet().stream().sorted()
+            .filter(name -> !usedScalars.contains(name) && !(schema.getType(name) instanceof GraphQLScalarType))
+            .forEach(name -> problem(null, "--scalar " + name + " matches no scalar of the schema, and no field or argument of"
+                + " the generated sources whose type is a scalar"));
     }
 
     /**
@@ -172,7 +196,7 @@ final class SchemaLowering {
             while (visited.add(type.getName())) {
                 GraphQLFieldDefinition field = Objects.requireNonNull(impossibleField(type, impossible));
                 path.put(type.getName(), field);
-                type = objectTypes(field).getFirst();
+                type = possibleTypes(field).getFirst();
             }
             String first = type.getName();
             // not when the path leads to a cycle of an earlier one
@@ -180,7 +204,7 @@ final class SchemaLowering {
                 List<String> cycle = path.entrySet().stream().dropWhile(entry -> !entry.getKey().equals(first))
                     .map(entry -> entry.getKey() + "." + entry.getValue().getName()).toList();
                 problem(path.get(first).getDefinition(), "No record of " + first + " can be created, as its non-null fields need another one: "
-                    + String.join(" -> ", cycle) + " -> " + first + ". Name one of these fields in the resolver fields, or make it nullable");
+                    + String.join(" -> ", cycle) + " -> " + first + ". Name one of these fields with --resolver-field, or make it nullable");
             }
         }
     }
@@ -191,8 +215,8 @@ final class SchemaLowering {
     private @Nullable GraphQLFieldDefinition impossibleField(GraphQLObjectType type, Map<String, GraphQLObjectType> impossible) {
         return type.getFieldDefinitions().stream()
             .filter(field -> !isResolved(type, field) && GraphQLTypeUtil.isNonNull(field.getType()))
-            .filter(field -> !objectTypes(field).isEmpty()
-                && objectTypes(field).stream().allMatch(object -> impossible.containsKey(object.getName())))
+            .filter(field -> !possibleTypes(field).isEmpty()
+                && possibleTypes(field).stream().allMatch(object -> impossible.containsKey(object.getName())))
             .findFirst().orElse(null);
     }
 
@@ -200,7 +224,7 @@ final class SchemaLowering {
      * @return the object types that a value of a field can have, or an empty list if the generator does not know them
      * or the field needs none of them, as a list
      */
-    private List<GraphQLObjectType> objectTypes(GraphQLFieldDefinition field) {
+    private List<GraphQLObjectType> possibleTypes(GraphQLFieldDefinition field) {
         return switch (GraphQLTypeUtil.unwrapNonNull(field.getType())) {
             case GraphQLNamedType type when config.typeMappings().containsKey(type.getName()) -> List.of();
             case GraphQLObjectType object -> List.of(object);
@@ -234,7 +258,7 @@ final class SchemaLowering {
             .filter(field -> !isResolved(type, field))
             .map(field -> lowerField(type, field))
             .toList();
-        checkConstructorSize(type, fields, "Name some of its fields in the resolver fields");
+        checkConstructorSize(type, fields, "Name some of its fields with --resolver-field");
         Stream<GraphQLUnionType> unions = types(GraphQLUnionType.class).filter(union -> union.getTypes().contains(type));
         return new ObjectModel(javaName(type), type.getName(), type.getDescription(), fields,
             supertypes(Stream.concat(type.getInterfaces().stream(), unions)));
@@ -269,9 +293,9 @@ final class SchemaLowering {
             String mapped = config.typeMappings().get(subtype.getName());
             if (mapped != null) {
                 problem(type.getDefinition(), "The generated interface of " + type.getName() + " is sealed, so " + mapped
-                    + ", the class of " + subtype.getName() + ", cannot implement it. Add a type mapping of " + type.getName() + " as well");
+                    + ", the class of " + subtype.getName() + ", cannot implement it. Add a --type-mapping of " + type.getName() + " as well");
             }
-            javaNames.add(javaName(subtype));
+            javaNames.add(qualifiedName(subtype));
         });
         return javaNames.stream().sorted().toList();
     }
@@ -279,7 +303,7 @@ final class SchemaLowering {
     private List<ContractModel> lowerContracts() {
         List<ContractModel> contracts = new ArrayList<>();
         // also for the classes of the application
-        types(GraphQLObjectType.class).forEach(type -> {
+        objectTypes().forEach(type -> {
             TypeRef source = new TypeRef.ClassRef(qualifiedName(type), false, false);
             List<ResolverModel> resolvers = type.getFieldDefinitions().stream()
                 .filter(field -> isResolved(type, field))
@@ -348,7 +372,8 @@ final class SchemaLowering {
      * @return whether a resolver method resolves a field of an object type, so that its Java type lacks the field
      */
     private boolean isResolved(GraphQLObjectType type, GraphQLFieldDefinition field) {
-        return !field.getArguments().isEmpty()
+        return roots.contains(type)
+            || !field.getArguments().isEmpty()
             || config.resolverFields().stream().anyMatch(selector -> matches(selector, type, field.getName()))
             || config.resolverDirectives().stream().anyMatch(field::hasAppliedDirective);
     }
@@ -425,7 +450,11 @@ final class SchemaLowering {
     }
 
     private String javaType(GraphQLScalarType scalar, Position position) {
+        if (config.scalars().containsKey(position.coordinates())) {
+            usedScalars.add(position.coordinates());
+        }
         String javaType = Stream.of(config.scalars().get(position.coordinates()), config.scalars().get(scalar.getName()),
+                classpathScalars.get(scalar.getName()),
                 ServerGeneratorConfig.DEFAULT_SCALARS.get(scalar.getName()))
             .filter(Objects::nonNull).findFirst().orElse(null);
         if (javaType != null) {
@@ -433,7 +462,7 @@ final class SchemaLowering {
         }
         if (unmappedScalars.add(scalar.getName())) {
             problem(position.definition(), "The scalar " + scalar.getName() + " of " + position.coordinates()
-                + " has no Java type. Configure one for " + scalar.getName() + " in the scalars");
+                + " has no Java type. Set one with --scalar " + scalar.getName() + "=<class>");
         }
         return OBJECT;
     }

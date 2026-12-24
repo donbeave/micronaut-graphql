@@ -2,6 +2,8 @@
 package example.names.model;
 
 import java.lang.Integer;
+import java.lang.String;
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -9,4 +11,6 @@ import org.jspecify.annotations.Nullable;
  */
 public non-sealed interface Unused extends Sized {
   @Nullable Integer size();
+
+  @Nullable List<@Nullable String> tags();
 }

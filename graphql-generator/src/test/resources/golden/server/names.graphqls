@@ -30,6 +30,7 @@ type record implements Shape & Sized {
     area(unit: Unit = CM): Float!
     label: String!
     size: Int!
+    tags: [String]
     parent: record
     "An argument with the name of the parameter of the object, for $1"
     scaled(source: Float!, source_: Float): record!
@@ -44,7 +45,22 @@ type String_ {
 
 type List implements Sized {
     size: Int
+    tags: [String]
     label: String!
+}
+
+"An object of the name of an annotation in the sources"
+type Nullable implements Sized {
+    size: Int
+    tags: [String]
+    other: Nullable
+}
+
+"A payload with a root type"
+type Saved {
+    root: Root!
+    "A price"
+    price: Price
 }
 
 "An interface with a field that has arguments, for $1"
@@ -55,11 +71,14 @@ interface Shape {
 
 interface Sized {
     size: Int
+    "The $1 tags"
+    tags: [String]
 }
 
 "No type implements it"
 interface Unused implements Sized {
     size: Int
+    tags: [String]
 }
 
 interface Ranked {
@@ -71,7 +90,7 @@ interface AlwaysRanked implements Ranked {
 }
 
 "Anything for $1"
-union Anything = record | List | Price
+union Anything = record | List | Price | Nullable | Root
 
 "The units, for $1"
 enum Unit {
@@ -86,6 +105,10 @@ enum java {
 }
 
 input Defaults {
+    """
+    A number,
+    or none
+    """
     int: Int = 1
     unit: Unit! = CM
     names: [String!] = ["a"]
@@ -109,6 +132,7 @@ type Root {
 
 type Changes {
     save(defaults: Defaults!): Query
+    saveAll: Saved!
 }
 
 type Events {
