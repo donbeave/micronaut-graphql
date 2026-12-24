@@ -87,8 +87,10 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.ServiceLoader;
 import java.util.Set;
@@ -335,6 +337,11 @@ public final class ClientGenerator {
         }
         Map<String, EnumModel> enumModels = new TreeMap<>();
         for (String enumName : enums) {
+        // the default style writes no type for a fragment, so a problem that only such a type has is none of its users:
+        // another generator collects those
+        ClientGenerator fragmentGenerator = emitter instanceof SourceGenClientEmitter
+            ? new ClientGenerator(config, schema, fragments, classpathScalars) : this;
+        List<FragmentModel> fragmentModels = fragmentGenerator.lowerFragments(operations, operationModels.keySet());
             EnumModel enumModel = lowerEnum((GraphQLEnumType) schema.getType(enumName));
             enumModels.put(enumModel.javaName(), enumModel);
         }
@@ -348,7 +355,7 @@ public final class ClientGenerator {
             config.nullability(),
             List.copyOf(enumModels.values()),
             List.copyOf(inputModels.values()),
-            new ClientModel(List.copyOf(operationModels.values()), lowerFragments(operations, operationModels.keySet()))
+            new ClientModel(List.copyOf(operationModels.values()), fragmentModels)
         ));
         return new Result(SOURCES.write(config.outputDirectory(), config.packageName(), config.style(), sources, config.baseDir()),
             List.copyOf(warnings));
@@ -439,13 +446,12 @@ public final class ClientGenerator {
     }
 
     /**
-     * Lowers the fragments that the operations use. The operations have the fields of the fragments merged into them,
-     * so they reported each problem already: another generator collects the ones of the fragments, for nobody.
+     * Lowers the fragments that the operations use. A fragment can have a problem that its operations do not have: its
+     * type condition may be an interface whose field has no Java type mapping, unlike the field of the object type.
      */
     private List<FragmentModel> lowerFragments(List<OperationDefinition> operations, Set<String> operationNames) {
         Set<String> used = new TreeSet<>();
         operations.forEach(operation -> collectFragments(operation.getSelectionSet(), used));
-        ClientGenerator generator = new ClientGenerator(config, schema, fragments, classpathScalars);
         Set<String> taken = new HashSet<>(operationNames);
         List<FragmentModel> models = new ArrayList<>();
         for (String name : used) {
@@ -456,7 +462,7 @@ public final class ClientGenerator {
             models.add(new FragmentModel(
                 name,
                 objectTypes(type).stream().map(GraphQLObjectType::getName).sorted().toList(),
-                generator.lowerSelection(className, config.packageName() + "." + className, type,
+                lowerSelection(className, config.packageName() + "." + className, type,
                     List.of(new TypedSelectionSet(type, fragment.getSelectionSet(), Set.of(), true)), "",
                     new ArrayDeque<>(), Set.of(), Set.of())));
         }
@@ -492,7 +498,7 @@ public final class ClientGenerator {
                                           Deque<String> enclosing, Set<String> reservedNested,
                                           Set<String> reservedComponents) {
         Map<String, FieldGroup> groups = new LinkedHashMap<>();
-        Map<String, List<Set<String>>> spreads = new LinkedHashMap<>();
+        Spreads spreads = new Spreads(new LinkedHashSet<>(), new HashMap<>());
         for (TypedSelectionSet selectionSet : selectionSets) {
             collect(selectionSet, selectionSet.type(), path, groups, spreads);
         }
@@ -522,8 +528,8 @@ public final class ClientGenerator {
         }
         enclosing.pop();
         List<FragmentSpreadModel> fragmentSpreads = new ArrayList<>();
-        spreads.forEach((fragment, occurrences) ->
-            fragmentSpreads.add(new FragmentSpreadModel(fragment, isConditional(occurrences, selectionSets))));
+        spreads.direct().forEach(fragment ->
+            fragmentSpreads.add(new FragmentSpreadModel(fragment, isConditional(spreads.occurrences().get(fragment), selectionSets))));
         return new SelectionModel(name, type.getName(), fields, fragmentSpreads);
     }
 
@@ -538,7 +544,7 @@ public final class ClientGenerator {
     }
 
     private void collect(TypedSelectionSet selectionSet, GraphQLNamedType recordType, String path,
-                         Map<String, FieldGroup> groups, Map<String, List<Set<String>>> spreads) {
+                         Map<String, FieldGroup> groups, Spreads spreads) {
         GraphQLNamedType parentType = selectionSet.type();
         Set<String> conditions = selectionSet.conditions();
         for (Selection<?> selection : selectionSet.selectionSet().getSelections()) {
@@ -566,7 +572,7 @@ public final class ClientGenerator {
                 GraphQLNamedType condition = (GraphQLNamedType) schema.getType(fragment.getTypeCondition().getName());
                 Set<String> spreadConditions = fragmentConditions(conditions, spread.getDirectives(), condition, recordType, path);
                 if (selectionSet.direct()) {
-                    spreads.computeIfAbsent(spread.getName(), name -> new ArrayList<>()).add(spreadConditions);
+                    spreads.direct().add(spread.getName());
                 }
                 collect(new TypedSelectionSet(condition, fragment.getSelectionSet(), spreadConditions, false),
                     recordType, path, groups, spreads);
@@ -578,6 +584,7 @@ public final class ClientGenerator {
                                            GraphQLNamedType recordType, String path) {
         return with(conditions, directives, covers(typeCondition, recordType) ? null : typeCondition, path);
     }
+                spreads.occurrences().computeIfAbsent(spread.getName(), name -> new ArrayList<>()).add(spreadConditions);
 
     private static Set<String> with(Set<String> conditions, List<Directive> directives,
                                     @Nullable GraphQLNamedType typeCondition, String path) {
@@ -878,6 +885,13 @@ public final class ClientGenerator {
         private FieldGroup(String key, GraphQLType type, @Nullable String description,
                            String parentTypeName, String fieldName) {
             this.key = key;
+    /**
+     * @param direct      the fragments that the selection spreads itself, in the order of the document
+     * @param occurrences the conditions of each spread of a fragment, also of those in other fragments
+     */
+    private record Spreads(Set<String> direct, Map<String, List<Set<String>>> occurrences) {
+    }
+
             this.type = type;
             this.description = description;
             this.parentTypeName = parentTypeName;

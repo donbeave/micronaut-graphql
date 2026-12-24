@@ -19,6 +19,10 @@ import java.util.stream.Collectors;
  * A style with one class per named fragment: a selection has the fields it selects itself, and a component for each
  * fragment it spreads. The classes read themselves from the JSON of a response.
  */
+ *
+ * <p>The component of a conditional spread is {@code null} when the object lacks a field that the fragment always has.
+ * If all the fields of the fragment are nullable, it is {@code null} when the object has none of them, which does not
+ * tell whether the fragment applied. The fields of nested selections are not looked at.</p>
 public final class FragmentClassesEmitter implements SourceEmitter {
 
     private static final String JSON = "java.util.Map<String, Object>";
@@ -33,10 +37,10 @@ public final class FragmentClassesEmitter implements SourceEmitter {
         ClientModel client = model.client();
         List<SourceFile> files = new ArrayList<>();
         for (OperationModel operation : client.operations()) {
-            files.add(file(model, operation.data(), type(operation.data(), client, "")));
+            files.add(file(model, operation.data(), type(operation.data(), model, "")));
         }
         for (FragmentModel fragment : client.fragments()) {
-            files.add(file(model, fragment.data(), type(fragment.data(), client, isIn(fragment))));
+            files.add(file(model, fragment.data(), type(fragment.data(), model, isIn(fragment))));
         }
         return files;
     }
@@ -46,7 +50,7 @@ public final class FragmentClassesEmitter implements SourceEmitter {
             "package " + model.packageName() + ";\n\n" + source);
     }
 
-    private static String type(SelectionModel selection, ClientModel client, String members) {
+    private static String type(SelectionModel selection, GeneratorModel model, String members) {
         List<String> components = new ArrayList<>();
         List<String> arguments = new ArrayList<>();
         StringBuilder nested = new StringBuilder();
@@ -56,15 +60,18 @@ public final class FragmentClassesEmitter implements SourceEmitter {
                 components.add(typeName(selected.field().type()) + " " + selected.field().javaName());
                 arguments.add(read(selected.field().type(), key, selected.selection() != null, 0));
                 if (selected.selection() != null) {
-                    nested.append('\n').append(type(selected.selection(), client, "").indent(4));
+                    nested.append('\n').append(type(selected.selection(), model, "").indent(4));
                 }
             }
         }
         for (FragmentSpreadModel spread : selection.fragments()) {
-            String type = client.fragments().stream()
+            String name = model.client().fragments().stream()
                 .filter(fragment -> fragment.graphQLName().equals(spread.graphQLName()))
                 .findFirst().orElseThrow().data().javaName();
-            components.add((spread.conditional() ? "@org.jspecify.annotations.Nullable " : "") + type + " as" + type);
+            // qualified, as a nested type may have the simple name of the fragment
+            String type = model.packageName() + "." + name;
+            components.add(model.packageName() + "." + (spread.conditional() ? "@org.jspecify.annotations.Nullable " : "")
+                + name + " as" + name);
             arguments.add((spread.conditional() ? "!" + type + ".isIn(json) ? null : " : "") + type + ".from(json)");
         }
         return "public record " + selection.javaName() + "(\n    " + String.join(",\n    ", components) + "\n) {\n"
@@ -76,14 +83,16 @@ public final class FragmentClassesEmitter implements SourceEmitter {
 
     private static String isIn(FragmentModel fragment) {
         String types = fragment.possibleTypes().stream().map(type -> '"' + type + '"').collect(Collectors.joining(", "));
-        String required = fragment.data().fields().stream()
+        List<SelectedField> required = fragment.data().fields().stream()
             .filter(field -> !isNullable(field.field().type()))
-            .map(field -> '"' + field.field().graphQLName() + '"')
-            .collect(Collectors.joining(", "));
+            .toList();
+        String fields = required.isEmpty()
+            ? "!java.util.Collections.disjoint(json.keySet(), java.util.List.of(" + keys(fragment.data().fields()) + "))"
+            : "json.keySet().containsAll(java.util.List.of(" + keys(required) + "))";
         return "\n    static boolean isIn(" + JSON + " json) {\n"
             + "        Object type = json.get(\"__typename\");\n"
             + "        return (type == null || java.util.List.of(" + types + ").contains(type))\n"
-            + "            && json.keySet().containsAll(java.util.List.of(" + required + "));\n"
+            + "            && " + fields + ";\n"
             + "    }\n";
     }
 
@@ -93,6 +102,10 @@ public final class FragmentClassesEmitter implements SourceEmitter {
             case TypeRef.ClassRef classRef -> classRef.nullable();
             case TypeRef.ListRef listRef -> listRef.nullable();
         };
+    private static String keys(List<SelectedField> fields) {
+        return fields.stream().map(field -> '"' + field.field().graphQLName() + '"').collect(Collectors.joining(", "));
+    }
+
     }
 
     private static String typeName(TypeRef type) {

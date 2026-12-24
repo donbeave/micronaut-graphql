@@ -13,6 +13,6 @@ public record SometimesTitle(
     static boolean isIn(java.util.Map<String, Object> json) {
         Object type = json.get("__typename");
         return (type == null || java.util.List.of("Book").contains(type))
-            && json.keySet().containsAll(java.util.List.of());
+            && !java.util.Collections.disjoint(json.keySet(), java.util.List.of("title"));
     }
 }

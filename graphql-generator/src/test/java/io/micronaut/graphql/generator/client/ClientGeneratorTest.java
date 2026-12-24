@@ -1066,6 +1066,54 @@ class ClientGeneratorTest {
     }
 
     @Test
+    void aStyleWithATypePerFragmentReportsTheProblemsOfTheFragmentsOnce() throws Exception {
+        Fixtures.write(dir, "schema.graphqls", """
+            type Query { book: Book }
+            interface Dated { published: Date, updated: Date }
+            type Book implements Dated { published: Date, updated: Date }
+            scalar Date
+            """);
+        Fixtures.write(dir, "ops/ops.graphql", """
+            query GetBook { book { published updated ...Published ...Updated } }
+            fragment Published on Dated { published }
+            fragment Updated on Dated { updated }
+            """);
+        Map<String, String> scalars = Map.of("Book.published", "java.time.Instant", "Book.updated", "java.time.Instant");
+
+        ClientGenerator.Result result = generateWith(StubEmitter.class, stubConfig(scalars, false));
+
+        assertEquals(List.of("The scalar Date has no Java type mapping and is generated as Object"), result.warnings());
+
+        GraphQLSourceException e = assertThrows(GraphQLSourceException.class,
+            () -> generateWith(StubEmitter.class, stubConfig(scalars, true)));
+        assertEquals(1, e.getProblems().size(), e.getMessage());
+        assertTrue(e.getMessage().contains("The scalar Date has no Java type mapping"), e.getMessage());
+    }
+
+    @Test
+    void oneKeyForFieldsOfDifferentTypesIsNamedAfterTheFirst() throws Exception {
+        Fixtures.write(dir, "schema.graphqls", """
+            type Query { item: Item }
+            union Item = Book | Magazine
+            type Book { author: Author! }
+            type Magazine { publisher: Publisher! }
+            type Author { name: String! }
+            type Publisher { name: String!, city: String! }
+            """);
+        Fixtures.write(dir, "ops/ops.graphql", """
+            query GetItem { item { ... on Book { by: author { name } } ... on Magazine { by: publisher { name city } } } }
+            """);
+
+        ClientGenerator.generate(config(false, Map.of()));
+
+        String source = Fixtures.read(dir.resolve("out/example/client/GetItemQuery.java"));
+        assertTrue(source.contains("The selection of {@code Author}."), source);
+        // the name is there for both, the city only for a publisher
+        assertTrue(Pattern.compile("record By\\(\\s*String name,\\s*@Nullable String city\\s*\\)").matcher(source).find(), source);
+        assertEquals(List.of(), Fixtures.compile(dir.resolve("out"), dir.resolve("classes")));
+    }
+
+    @Test
     void unknownStyleThrowsAndCustomEmitterSpiIsInvoked() throws Exception {
         Fixtures.write(dir, "schema.graphqls", "type Query { ping: String! }");
         Fixtures.write(dir, "ops/ops.graphql", "query Ping { ping }");
@@ -1310,18 +1358,12 @@ class ClientGeneratorTest {
         Fixtures.write(dir, "schema.graphqls", "type Query { ping: String! }");
         Fixtures.write(dir, "ops/ops.graphql", "query Ping { ping }");
         Path spiDir = dir.resolve("spi");
-        Fixtures.write(spiDir, "META-INF/services/" + SourceEmitter.class.getName(), StubEmitter.class.getName() + "\n");
+        Fixtures.write(spiDir, "META-INF/services/" + SourceEmitter.class.getName(), emitter.getName() + "\n");
         ClassLoader previous = Thread.currentThread().getContextClassLoader();
-        StubEmitter.files = files;
         try (URLClassLoader loader = new URLClassLoader(new URL[] {spiDir.toUri().toURL()}, previous)) {
             Thread.currentThread().setContextClassLoader(loader);
-            ClientGenerator.generate(new ClientGeneratorConfig(
-                List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
-                dir.resolve("out"), "example.client", false, Map.of(), dir,
-                NullabilityMode.JSPECIFY, false, "stub"
-            ));
+            return ClientGenerator.generate(config);
         } finally {
-            StubEmitter.files = List.of();
             Thread.currentThread().setContextClassLoader(previous);
         }
     }
@@ -1342,3 +1384,17 @@ class ClientGeneratorTest {
             dir.resolve("out"), "example.client", serdeable, scalars, dir);
     }
 }
+        StubEmitter.files = files;
+        try {
+            generateWith(StubEmitter.class, stubConfig(Map.of(), false));
+        } finally {
+            StubEmitter.files = List.of();
+        }
+    }
+
+    private ClientGeneratorConfig stubConfig(Map<String, String> scalars, boolean failOnUnmappedScalars) {
+        return new ClientGeneratorConfig(List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
+            dir.resolve("out"), "example.client", false, scalars, dir, NullabilityMode.JSPECIFY, failOnUnmappedScalars, "stub");
+    }
+
+    private ClientGenerator.Result generateWith(Class<? extends SourceEmitter> emitter, ClientGeneratorConfig config) throws Exception {

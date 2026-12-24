@@ -43,4 +43,7 @@ public interface SourceEmitter {
      *                                  {@link GeneratorModel#client()}
      */
     List<SourceFile> emit(GeneratorModel model);
+     * <p>The type references of the model name the package of the model. A style that writes types to a subpackage
+     * has to replace it in the references to them, also in those to their nested types.</p>
+     *
 }

@@ -12,13 +12,13 @@ public record NestedFragmentQuery(
 
     public record Book(
         example.client.NestedFragmentQuery.Book.Author author,
-        BookParts asBookParts
+        example.client.BookParts asBookParts
     ) {
         @SuppressWarnings("unchecked")
         public static Book from(java.util.Map<String, Object> json) {
             return new Book(
                 example.client.NestedFragmentQuery.Book.Author.from((java.util.Map<String, Object>) json.get("author")),
-                BookParts.from(json));
+                example.client.BookParts.from(json));
         }
     
         public record Author(

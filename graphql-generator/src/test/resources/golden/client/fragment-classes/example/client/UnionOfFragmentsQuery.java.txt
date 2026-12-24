@@ -13,16 +13,16 @@ public record UnionOfFragmentsQuery(
     public record Search(
         java.lang.String __typename,
         java.lang.@org.jspecify.annotations.Nullable Integer issue,
-        @org.jspecify.annotations.Nullable BookHit asBookHit,
-        @org.jspecify.annotations.Nullable AuthorParts asAuthorParts
+        example.client.@org.jspecify.annotations.Nullable BookHit asBookHit,
+        example.client.@org.jspecify.annotations.Nullable AuthorParts asAuthorParts
     ) {
         @SuppressWarnings("unchecked")
         public static Search from(java.util.Map<String, Object> json) {
             return new Search(
                 (java.lang.String) json.get("__typename"),
                 (java.lang.Integer) json.get("issue"),
-                !BookHit.isIn(json) ? null : BookHit.from(json),
-                !AuthorParts.isIn(json) ? null : AuthorParts.from(json));
+                !example.client.BookHit.isIn(json) ? null : example.client.BookHit.from(json),
+                !example.client.AuthorParts.isIn(json) ? null : example.client.AuthorParts.from(json));
         }
     }
 }

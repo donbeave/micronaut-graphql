@@ -24,7 +24,10 @@ import java.util.List;
  * What a generator found in a schema, and for a client in its operations, for a {@link SourceEmitter} to write.
  * The generators build it, and emitters only read it: later versions may add components.
  *
- * <p>The names are free of clashes and valid in Java. The descriptions are the ones of the schema, not escaped.</p>
+ * <p>The names are valid in Java, and no two top-level types have the same one, nor do two types nested in the same
+ * type. A nested type has another name than the types around it, the enums and the input objects, but it can have the
+ * simple name of an operation or a fragment, such as for {@code book { ...Book }}: refer to those by their qualified
+ * names. The descriptions are the ones of the schema, not escaped.</p>
  *
  * @param packageName the package of the enums, the input objects and the types of the operations
  * @param serdeable   whether to annotate the types with {@code @Serdeable}

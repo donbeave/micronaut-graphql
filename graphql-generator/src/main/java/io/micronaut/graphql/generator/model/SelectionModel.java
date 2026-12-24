@@ -24,7 +24,10 @@ import java.util.List;
  * The selection of an object, interface or union type, with the fields of all its fragments merged into it.
  *
  * @param javaName    the simple name of the Java type
- * @param graphQLType the name of the type that the fields are selected on
+ * @param graphQLType the name of the type that the fields are selected on. Where fragments on different types select
+ *                    different fields under one key, it is the type of the first: {@code Author} for
+ *                    {@code ... on Book { by: author { name } } ... on Magazine { by: publisher { name } }}. The
+ *                    fields are those of all of them
  * @param fields      the fields, also those of fragments, in the order of the document
  * @param fragments   the named fragments that the selection spreads itself, not those that its fragments spread
  * @since 6.0.0
@@ -63,8 +66,14 @@ public record SelectionModel(
     /**
      * A spread of a named fragment.
      *
+     * <p>The model does not say on what a conditional spread depends, and a response does not either. An object that
+     * lacks a field of the fragment that is not nullable, itself or in a nested selection, lacks the fragment. When all
+     * the fields are nullable, a missing one can be due to the condition of the spread or to one of its own, so a style
+     * can tell which fields are there, but not whether the fragment applied.</p>
+     *
      * @param graphQLName the name of the fragment, one of {@link ClientModel#fragments()}
-     * @param conditional whether an object of the selection can lack the fragment, for a directive or its type
+     * @param conditional whether an object of the selection can lack the fragment, for a directive or its type. Not when
+     *                    another fragment of the selection always spreads it too
      */
     public record FragmentSpreadModel(String graphQLName, boolean conditional) {
     }
