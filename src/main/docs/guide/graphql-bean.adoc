@@ -6,6 +6,8 @@ With <<annotated-resolvers, annotated resolvers>>, Micronaut GraphQL builds and 
 
 If you do not use `@GraphQLApi`, or if you want complete manual control over schema parsing and runtime wiring, declare your own `graphql.GraphQL` bean. Any `GraphQL` bean defined by your application takes precedence over the auto-configured one.
 
+An application with an embedded server builds its `GraphQL` beans when it starts, after its other `StartupEvent` listeners, so a schema that cannot be built fails the start. Singleton and `@Refreshable` beans are built then, and a bean of another scope when it is used. Nothing is built when `graphql.enabled` is `false`, or for `@GraphQLApi` beans for which no schema is found, which fail the first request.
+
 Below is an example using https://docs.micronaut.io/latest/api/io/micronaut/context/annotation/Factory.html[Factory] and https://github.com/graphql-java/graphql-java[GraphQL Java]:
 
 snippet::io.micronaut.graphql.docs.GraphQLFactory[tags="imports,clazz", project-base="docs-examples/hello-world", source="test"]

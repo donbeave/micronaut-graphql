@@ -42,11 +42,8 @@ class SchemaDirectiveCheckSpec extends Specification {
     static final String SPEC = "SchemaDirectiveCheckSpec"
 
     void "startup fails when schema applies unwired directives across schema locations"() {
-        given:
-        ApplicationContext context = ApplicationContext.run(["spec.name": SPEC])
-
         when:
-        context.getBean(GraphQL)
+        ApplicationContext.run(["spec.name": SPEC]).close()
 
         then:
         def e = thrown(BeanInstantiationException)
@@ -57,9 +54,6 @@ class SchemaDirectiveCheckSpec extends Specification {
         e.cause.message.contains("Query.secret(flag)")
         e.cause.message.contains("Filter.term")
         e.cause.message.contains("Kind.ONE")
-
-        cleanup:
-        context.close()
     }
 
     void "startup succeeds when directive is declared inert"() {
