@@ -126,16 +126,17 @@ public record ServerModel(List<ObjectModel> objects, List<AbstractModel> abstrac
     /**
      * A method that resolves a field.
      *
-     * @param root      the kind of operation that a root field belongs to, or {@code null} for a field of an object type.
-     *                  A method of a subscription returns a publisher of the type of the field, which is neither a primitive nor
-     *                  nullable
-     * @param field     the field
+     * @param root      the kind of operation that a root field belongs to, or {@code null} for a field of an object type
+     * @param field     the field. Its type is a primitive only if the method gives the value as it is: one that is delivered
+     *                  later, batched or with errors is a type argument. The items of a stream are not nullable
      * @param arguments the arguments of the field in the order of the schema
+     * @param shape     how the method is called and gives its value
      */
     public record ResolverModel(
         @Nullable OperationKind root,
         FieldModel field,
-        List<InputFieldModel> arguments
+        List<InputFieldModel> arguments,
+        ResolverShape shape
     ) {
 
         /**
@@ -144,5 +145,34 @@ public record ServerModel(List<ObjectModel> objects, List<AbstractModel> abstrac
         public ResolverModel {
             arguments = List.copyOf(arguments);
         }
+    }
+
+    /**
+     * How a resolver method is called and gives its value, without the types of a language.
+     *
+     * @param delivery      when the value is there
+     * @param batched       whether one call resolves the field of many objects, with a value for each of them
+     * @param partialErrors whether the value can come with errors, each item of a list on its own
+     * @param environment   whether the method takes the environment of the execution, after its other parameters
+     */
+    public record ResolverShape(Delivery delivery, boolean batched, boolean partialErrors, boolean environment) {
+    }
+
+    /**
+     * When the value of a resolver method is there.
+     */
+    public enum Delivery {
+        /**
+         * When the method returns.
+         */
+        VALUE,
+        /**
+         * Later.
+         */
+        ASYNC,
+        /**
+         * As a stream of values, those of a subscription.
+         */
+        STREAM
     }
 }

@@ -22,18 +22,22 @@ import example.shop.gql.model.SearchResult;
 import example.shop.gql.resolver.BookQueryResolver;
 import example.shop.gql.resolver.BooksQueryResolver;
 import example.shop.gql.resolver.CountQueryResolver;
-import example.shop.gql.resolver.DefaultQueryResolver;
 import example.shop.gql.resolver.NodeQueryResolver;
 import example.shop.gql.resolver.SearchQueryResolver;
+import graphql.GraphqlErrorBuilder;
+import graphql.execution.DataFetcherResult;
 import io.micronaut.graphql.annotation.GraphQLApi;
+import io.micronaut.graphql.annotation.Query;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.stream.Stream;
 
 @GraphQLApi
 class QueryApi implements BookQueryResolver, BooksQueryResolver, SearchQueryResolver, NodeQueryResolver,
-    DefaultQueryResolver, CountQueryResolver {
+    CountQueryResolver {
 
     private final Catalog catalog;
 
@@ -55,8 +59,16 @@ class QueryApi implements BookQueryResolver, BooksQueryResolver, SearchQueryReso
     }
 
     @Override
-    public List<SearchResult> search(String text) {
-        return Stream.<SearchResult>concat(catalog.books.stream(), catalog.authors.stream()).toList();
+    public List<DataFetcherResult<SearchResult>> search(String text) {
+        return Stream.<SearchResult>concat(catalog.books.stream(), catalog.authors.stream())
+            .map(result -> {
+                DataFetcherResult.Builder<SearchResult> builder = DataFetcherResult.<SearchResult>newResult().data(result);
+                if (text.equals("stale")) {
+                    builder.error(GraphqlErrorBuilder.newError().message("stale " + result.getClass().getSimpleName()).build());
+                }
+                return builder.build();
+            })
+            .toList();
     }
 
     @Override
@@ -67,13 +79,13 @@ class QueryApi implements BookQueryResolver, BooksQueryResolver, SearchQueryReso
             .orElse(null);
     }
 
-    @Override
-    public String default_() {
+    @Query("default")
+    public String hello() {
         return "d";
     }
 
     @Override
-    public int count() {
-        return catalog.books.size();
+    public CompletionStage<Integer> count() {
+        return CompletableFuture.completedFuture(catalog.books.size());
     }
 }

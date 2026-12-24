@@ -3,6 +3,7 @@ package io.micronaut.graphql.generator.server;
 import io.micronaut.graphql.generator.Fixtures;
 import io.micronaut.graphql.generator.GoldenFiles;
 import io.micronaut.graphql.generator.GraphQLSourceException;
+import io.micronaut.graphql.generator.server.ServerGeneratorConfig.ResolverOption;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -34,7 +35,7 @@ class ServerGeneratorTest {
     void shop() {
         ServerGenerator.Result result = ServerGenerator.generate(new ServerGeneratorConfig(
             List.of(SOURCES.resolve("shop.graphqls")), dir.resolve("out"), "example.shop.gql", Map.of("Url", "java.net.URI"),
-            Map.of(), "", Set.of("Book.author", "Author.books"), Set.of(), Set.of("BookPatch.*"), "records", null));
+            Map.of(), "", Set.of("Book.author", "Author.books"), Set.of(), Set.of("BookPatch.*"), Map.of(), "records", null));
 
         assertEquals(List.of(), result.warnings());
         GoldenFiles.assertMatches("server/shop", dir.resolve("out"));
@@ -46,7 +47,7 @@ class ServerGeneratorTest {
         ServerGenerator.Result result = ServerGenerator.generate(new ServerGeneratorConfig(
             List.of(SOURCES.resolve("names.graphqls")), dir.resolve("out"), "example.names",
             Map.of("Money", "java.math.BigDecimal", "Price.display", "java.lang.String"),
-            Map.of(), "", Set.of(), Set.of("resolved"), Set.of("Defaults.price", "Defaults.names"), "records", null));
+            Map.of(), "", Set.of(), Set.of("resolved"), Set.of("Defaults.price", "Defaults.names"), Map.of(), "records", null));
 
         assertEquals(List.of(
             "The Java type of the interface Ranked lacks the field rank, which the Java type of AlwaysRanked.rank cannot implement",
@@ -104,7 +105,7 @@ class ServerGeneratorTest {
             interface Titled implements Node { id: ID! title: String }
             """);
         ServerGenerator.generate(new ServerGeneratorConfig(List.of(schema), dir.resolve("out"), "example", Map.of(),
-            Map.of("Node", "example.own.Node"), "", Set.of(), Set.of(), Set.of(), "records", dir));
+            Map.of("Node", "example.own.Node"), "", Set.of(), Set.of(), Set.of(), Map.of(), "records", dir));
 
         String titled = Fixtures.read(dir.resolve("out/example/model/Titled.java"));
         assertTrue(titled.contains("public interface Titled extends Node {"), titled);
@@ -116,7 +117,7 @@ class ServerGeneratorTest {
         Fixtures.write(dir.resolve("out/example/own"), "Root.java", "package example.own;\npublic record Root() { }\n");
         Path schema = Fixtures.write(dir, "schema.graphqls", "type Query { all: All } type All { query: Query! count: Int! }");
         ServerGenerator.generate(new ServerGeneratorConfig(List.of(schema), dir.resolve("out"), "example", Map.of("Int", "Integer"),
-            Map.of("Query", "example.own.Root"), "", Set.of(), Set.of(), Set.of(), "records", dir));
+            Map.of("Query", "example.own.Root"), "", Set.of(), Set.of(), Set.of(), Map.of(), "records", dir));
 
         String all = Fixtures.read(dir.resolve("out/example/model/All.java"));
         assertTrue(all.contains("Root query,\n    Integer count"), all);
@@ -140,6 +141,48 @@ class ServerGeneratorTest {
         assertCompiles();
     }
 
+    @Test
+    void signatures() {
+        ServerGenerator.generate(signatures(SOURCES.resolve("signatures.graphqls"), Map.of(
+            ResolverOption.ASYNC, Map.of("*", true, "Query.one", false, "Book.*", false, "Book.tags", true),
+            ResolverOption.PARTIAL_ERRORS, Map.of("Book.*", true, "Query.all", true, "Subscription.*", true),
+            ResolverOption.BATCHED, Map.of("Book.*", true, "Book.chapter", false),
+            ResolverOption.ENVIRONMENT, Map.of("Query.*", true, "Query.all", false, "Book.chapter", true, "Subscription.added", true),
+            ResolverOption.HAND_WRITTEN, Map.of("Query.own", true, "Book.own", true))));
+
+        GoldenFiles.assertMatches("server/signatures", dir.resolve("out"));
+        assertCompiles();
+    }
+
+    @Test
+    void resolverOptionsThatMatchNothingOrCannotBeCombined() {
+        Path schema = Fixtures.write(dir, "schema.graphqls", """
+            type Query { a: A }
+            type A { b(last: Int): Int c: Int d: Int }
+            type Subscription { s: Int }
+            """);
+        GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ServerGenerator.generate(signatures(schema, Map.of(
+            ResolverOption.ASYNC, Map.of("Subscription.s", true, "A.nope", false),
+            ResolverOption.BATCHED, Map.of("A.*", true, "A.c", true, "Query.a", false),
+            ResolverOption.ENVIRONMENT, Map.of("A.c", true, "A.d", true),
+            ResolverOption.HAND_WRITTEN, Map.of("A.d", true)))));
+
+        assertEquals(List.of(
+            "schema.graphqls:2:10: --batched applies to A.b, which has arguments, and a @Batched method takes none. Add --batched A.b=false",
+            "schema.graphqls:2:28: --batched and --environment both apply to A.c, and a @Batched method takes no DataFetchingEnvironment."
+                + " Add --batched A.c=false or --environment A.c=false",
+            "--async A.nope matches no field with a generated resolver method, other than of a subscription, which returns a publisher",
+            "--async Subscription.s matches no field with a generated resolver method, other than of a subscription, which returns a publisher",
+            "--batched Query.a matches no field of an object type with a generated resolver method",
+            "--environment A.d matches no field with a generated resolver method"),
+            e.getProblems().stream().map(Object::toString).toList());
+    }
+
+    private ServerGeneratorConfig signatures(Path schema, Map<ResolverOption, Map<String, Boolean>> options) {
+        return new ServerGeneratorConfig(List.of(schema), dir.resolve("out"), "example", Map.of(), Map.of(), "",
+            Set.of(), Set.of(), Set.of(), options, "records", dir);
+    }
+
     private void generateMapped(Map<String, String> typeMappings, String suffix) {
         Path schema = Fixtures.write(dir, "schema.graphqls", """
             type Query { node: Node hit: Hit thing: Thing add(book: NewBook!): Book }
@@ -153,7 +196,7 @@ class ServerGeneratorTest {
             enum Genre { A }
             """);
         ServerGenerator.generate(new ServerGeneratorConfig(List.of(schema), dir.resolve("out"), "example", Map.of(), typeMappings,
-            suffix, Set.of(), Set.of(), Set.of(), "records", dir));
+            suffix, Set.of(), Set.of(), Set.of(), Map.of(), "records", dir));
     }
 
     private Set<String> modelFiles() {
@@ -295,7 +338,7 @@ class ServerGeneratorTest {
     private void generate(String schema, Map<String, String> scalars, Set<String> resolverFields,
                           Set<String> resolverDirectives, Set<String> inputValueFields) {
         ServerGenerator.generate(new ServerGeneratorConfig(List.of(Fixtures.write(dir, "schema.graphqls", schema)),
-            dir.resolve("out"), "example", scalars, Map.of(), "", resolverFields, resolverDirectives, inputValueFields, "records", dir));
+            dir.resolve("out"), "example", scalars, Map.of(), "", resolverFields, resolverDirectives, inputValueFields, Map.of(), "records", dir));
     }
 
     private void assertCompiles() {

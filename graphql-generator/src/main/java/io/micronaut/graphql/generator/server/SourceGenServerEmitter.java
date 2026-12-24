@@ -23,12 +23,12 @@ import io.micronaut.graphql.generator.model.GeneratorModel;
 import io.micronaut.graphql.generator.model.InputFieldModel;
 import io.micronaut.graphql.generator.model.InputFieldModel.Presence;
 import io.micronaut.graphql.generator.model.InputModel;
-import io.micronaut.graphql.generator.model.OperationKind;
 import io.micronaut.graphql.generator.model.ServerModel;
 import io.micronaut.graphql.generator.model.ServerModel.AbstractModel;
 import io.micronaut.graphql.generator.model.ServerModel.ContractModel;
 import io.micronaut.graphql.generator.model.ServerModel.ObjectModel;
 import io.micronaut.graphql.generator.model.ServerModel.ResolverModel;
+import io.micronaut.graphql.generator.model.ServerModel.ResolverShape;
 import io.micronaut.graphql.generator.model.SourceEmitter;
 import io.micronaut.graphql.generator.model.SourceFile;
 import io.micronaut.graphql.generator.model.SourceTarget;
@@ -52,6 +52,8 @@ import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -64,6 +66,9 @@ final class SourceGenServerEmitter implements SourceEmitter {
     private static final String ANNOTATIONS = "io.micronaut.graphql.annotation.";
     private static final String GRAPHQL_NAME = ANNOTATIONS + "GraphQLName";
     private static final ClassTypeDef PUBLISHER = ClassTypeDef.of("org.reactivestreams.Publisher");
+    private static final ClassTypeDef COMPLETION_STAGE = ClassTypeDef.of("java.util.concurrent.CompletionStage");
+    private static final ClassTypeDef DATA_FETCHER_RESULT = ClassTypeDef.of("graphql.execution.DataFetcherResult");
+    private static final ClassTypeDef ENVIRONMENT = ClassTypeDef.of("graphql.schema.DataFetchingEnvironment");
     private static final ClassTypeDef INPUT_VALUE = ClassTypeDef.of("io.micronaut.graphql.InputValue");
     private static final AnnotationDef INTROSPECTED = annotation("io.micronaut.core.annotation.Introspected");
     private static final AnnotationDef NULLABLE = annotation("org.jspecify.annotations.Nullable");
@@ -220,11 +225,22 @@ final class SourceGenServerEmitter implements SourceEmitter {
         if (!field.javaName().equals(field.graphQLName())) {
             annotation.addMember("value", field.graphQLName());
         }
-        TypeDef type = typeDef(field.type());
+        ResolverShape shape = resolver.shape();
+        TypeDef result = shape.partialErrors() ? withErrors(field.type()) : typeDef(field.type());
+        if (shape.batched()) {
+            result = TypeDef.parameterized(ClassTypeDef.of(Map.class), typeDef(Objects.requireNonNull(source)), result);
+        }
         MethodDef.MethodDefBuilder method = MethodDef.builder(field.javaName())
             .addModifiers(Modifier.PUBLIC, Modifier.ABSTRACT)
             .addAnnotation(annotation.build())
-            .returns(resolver.root() == OperationKind.SUBSCRIPTION ? TypeDef.parameterized(PUBLISHER, type) : type);
+            .returns(switch (shape.delivery()) {
+                case VALUE -> result;
+                case ASYNC -> TypeDef.parameterized(COMPLETION_STAGE, result);
+                case STREAM -> TypeDef.parameterized(PUBLISHER, result);
+            });
+        if (shape.batched()) {
+            method.addAnnotation(annotation(ANNOTATIONS + "Batched"));
+        }
         String javadoc = Stream.of(field.description() == null ? "" : JavaText.escapeJavadoc(field.description()),
                 params(resolver.arguments().stream().map(InputFieldModel::field).toList()))
             .filter(text -> !text.isEmpty()).collect(Collectors.joining("\n\n"));
@@ -233,11 +249,9 @@ final class SourceGenServerEmitter implements SourceEmitter {
             method.addJavadoc(JavaText.escapeForJavaPoet(javadoc));
         }
         if (source != null) {
-            String name = "source";
-            while (isArgument(resolver, name)) {
-                name += "_";
-            }
-            method.addParameter(ParameterDef.builder(name, typeDef(source)).addAnnotation(annotation(ANNOTATIONS + "Source")).build());
+            method.addParameter(ParameterDef.builder(parameterName(resolver, shape.batched() ? "sources" : "source"),
+                    shape.batched() ? TypeDef.parameterized(ClassTypeDef.of(List.class), typeDef(source)) : typeDef(source))
+                .addAnnotation(annotation(ANNOTATIONS + "Source")).build());
         }
         for (InputFieldModel argument : resolver.arguments()) {
             // always with the name, so that neither the compiler option -parameters nor the implementation matters
@@ -246,11 +260,36 @@ final class SourceGenServerEmitter implements SourceEmitter {
                     .addMember("value", argument.field().graphQLName()).build())
                 .build());
         }
+        if (shape.environment()) {
+            method.addParameter(ParameterDef.builder(parameterName(resolver, "environment"), ENVIRONMENT).build());
+        }
         return method.build();
+    }
+
+    /**
+     * @return the name, with underscores if an argument has it
+     */
+    private static String parameterName(ResolverModel resolver, String name) {
+        String free = name;
+        while (isArgument(resolver, free)) {
+            free += "_";
+        }
+        return free;
     }
 
     private static boolean isArgument(ResolverModel resolver, String name) {
         return resolver.arguments().stream().anyMatch(argument -> argument.field().javaName().equals(name));
+    }
+
+    /**
+     * @return the type of a value that comes with errors: the items of a list each have their own
+     */
+    private static TypeDef withErrors(TypeRef type) {
+        if (type instanceof TypeRef.ListRef list) {
+            TypeDef items = TypeDef.parameterized(ClassTypeDef.of(List.class), withErrors(list.element()));
+            return list.nullable() ? items.annotated(NULLABLE) : items;
+        }
+        return TypeDef.parameterized(DATA_FETCHER_RESULT, typeDef(type));
     }
 
     private static TypeDef typeDef(TypeRef type) {

@@ -16,8 +16,10 @@
 package example.shop;
 
 import graphql.ExecutionResult;
-import graphql.GraphQL;
+import graphql.GraphQLError;
 import io.micronaut.context.ApplicationContext;
+import io.micronaut.graphql.GraphQLExecutor;
+import io.micronaut.graphql.GraphQLRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,12 +34,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class SchemaFirstServerTest {
 
     private ApplicationContext context;
-    private GraphQL graphQL;
+    private GraphQLExecutor graphQL;
 
     @BeforeEach
     void start() {
         context = ApplicationContext.run();
-        graphQL = context.getBean(GraphQL.class);
+        graphQL = context.getBean(GraphQLExecutor.class);
     }
 
     @AfterEach
@@ -45,8 +47,13 @@ class SchemaFirstServerTest {
         context.close();
     }
 
+    // the executor, unlike the GraphQL bean alone, sets the data loaders that batched resolvers need
+    private ExecutionResult execute(String query) {
+        return graphQL.execute(GraphQLRequest.builder(query).build()).toCompletableFuture().join();
+    }
+
     private String data(String query) {
-        ExecutionResult result = graphQL.execute(query);
+        ExecutionResult result = execute(query);
         assertEquals(List.of(), result.getErrors());
         return result.<Object>getData().toString();
     }
@@ -54,7 +61,7 @@ class SchemaFirstServerTest {
     @Test
     void queries() {
         assertEquals("{book={title=Earthsea, genre=FICTION, homepage=https://example.org/b1, default=first, "
-                + "author={name=Ursula}, reviews=[{stars=5, text=good of b1}, {stars=4, text=null}]}}",
+                + "author={name=Ursula}, reviews=[{stars=5, text=good of b1}, {stars=4, text=reviews}]}}",
             data("{ book(id: \"b1\") { title genre homepage default author { name } reviews { stars text } } }"));
         assertEquals("{books=[{title=Physics, genre=default}], default=d, count=2}",
             data("{ books(filter: {genre: default}) { title genre } default count }"));
@@ -72,14 +79,25 @@ class SchemaFirstServerTest {
         assertEquals("{a={genre=FICTION}, b={genre=SCIENCE}}", data("mutation { "
             + "a: addBook(input: {title: \"A\", authorId: \"a1\"}) { genre } "
             + "b: addBook(input: {title: \"B\", authorId: \"a1\", genre: null}) { genre } }"));
-        Publisher<ExecutionResult> stream = graphQL.execute("subscription { bookAdded(new: true) { id } }").getData();
+        Publisher<ExecutionResult> stream = execute("subscription { bookAdded(new: true) { id } }").getData();
         assertEquals(Map.of("bookAdded", Map.of("id", "b1")), Flux.from(stream).blockFirst().getData());
     }
 
     @Test
+    void errorsBesideData() {
+        ExecutionResult result = execute("{ search(text: \"stale\") { ... on Author { books { title } } } }");
+
+        assertEquals("{search=[{}, {}, {books=[{title=Earthsea}, {title=Physics}]}]}", result.<Object>getData().toString());
+        assertEquals(List.of("stale Book", "stale Book", "stale Author"),
+            result.getErrors().stream().map(GraphQLError::getMessage).toList());
+    }
+
+    @Test
     void errors() {
-        assertEquals("Exception while fetching data (/book) : No book nope",
-            graphQL.execute("{ book(id: \"nope\") { id } }").getErrors().getFirst().getMessage().replaceAll("^.*?(Exception)", "$1"));
-        assertEquals(1, graphQL.execute("mutation { findBook(by: {id: \"b1\", title: \"x\"}) { id } }").getErrors().size());
+        // the executor keeps the message of an exception from the client
+        GraphQLError error = execute("{ book(id: \"nope\") { id } }").getErrors().getFirst();
+        assertEquals("Internal server error", error.getMessage());
+        assertEquals(List.of("book"), error.getPath());
+        assertEquals(1, execute("mutation { findBook(by: {id: \"b1\", title: \"x\"}) { id } }").getErrors().size());
     }
 }

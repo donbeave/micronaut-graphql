@@ -22,10 +22,13 @@ import org.jspecify.annotations.Nullable;
 
 import javax.lang.model.SourceVersion;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * The configuration of the {@link ServerGenerator}.
@@ -48,6 +51,10 @@ import java.util.TreeMap;
  * @param resolverDirectives the names of the schema directives that mark such fields as well
  * @param inputValueFields   the nullable input fields whose Java type is an {@code InputValue}, to tell {@code null}
  *                           from a value that is not set: {@code Input.field}, or {@code Input.*}
+ * @param resolverOptions    the signatures of the resolver methods: for each option, whether it applies to the fields of
+ *                           a pattern, {@code Type.field}, {@code Type.*} or {@code *}. The most exact pattern of a field
+ *                           wins. {@code true} for a {@code Type.field} also leaves the field to a resolver method, as
+ *                           {@code resolverFields} does
  * @param style              the {@link SourceEmitter#name()} of the style to write, such as {@value #DEFAULT_STYLE}
  * @param baseDir            the directory to show paths relative to in problems, or {@code null}
  * @since 6.0.0
@@ -63,6 +70,7 @@ public record ServerGeneratorConfig(
     Set<String> resolverFields,
     Set<String> resolverDirectives,
     Set<String> inputValueFields,
+    Map<ResolverOption, Map<String, Boolean>> resolverOptions,
     String style,
     @Nullable Path baseDir
 ) {
@@ -123,6 +131,55 @@ public record ServerGeneratorConfig(
         resolverFields = selectors("--resolver-field", resolverFields);
         resolverDirectives = Set.copyOf(resolverDirectives);
         inputValueFields = selectors("--input-value-field", inputValueFields);
+        Map<ResolverOption, Map<String, Boolean>> options = new EnumMap<>(ResolverOption.class);
+        resolverOptions.forEach((option, patterns) -> {
+            for (String pattern : new TreeSet<>(patterns.keySet())) {
+                if (!pattern.matches("\\*|\\w+\\.(\\w+|\\*)")) {
+                    throw new IllegalArgumentException("Invalid " + option.flag() + ", expected <Type>.<field>, <Type>.* or *: " + pattern);
+                }
+            }
+            options.put(option, Map.copyOf(patterns));
+        });
+        resolverOptions = Collections.unmodifiableMap(options);
+    }
+
+    /**
+     * What can be chosen for the signature of a resolver method, per field.
+     */
+    public enum ResolverOption {
+        /**
+         * The value is delivered later: the method returns a {@code CompletionStage}. Not for subscriptions.
+         */
+        ASYNC("--async"),
+        /**
+         * The value can come with errors: a {@code DataFetcherResult}, for a list one per item.
+         */
+        PARTIAL_ERRORS("--partial-errors"),
+        /**
+         * A {@code @Batched} method, for a field of an object type.
+         */
+        BATCHED("--batched"),
+        /**
+         * The method takes the {@code DataFetchingEnvironment} last.
+         */
+        ENVIRONMENT("--environment"),
+        /**
+         * No method is generated: the application writes the resolver.
+         */
+        HAND_WRITTEN("--hand-written");
+
+        private final String flag;
+
+        ResolverOption(String flag) {
+            this.flag = flag;
+        }
+
+        /**
+         * @return the option of the command line
+         */
+        public String flag() {
+            return flag;
+        }
     }
 
     private static Set<String> selectors(String what, Set<String> selectors) {

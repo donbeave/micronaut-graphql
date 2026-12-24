@@ -20,10 +20,17 @@ import example.shop.gql.model.Book;
 import example.shop.gql.model.Review;
 import example.shop.gql.resolver.AuthorResolver;
 import example.shop.gql.resolver.BookResolver;
+import graphql.execution.DataFetcherResult;
+import graphql.schema.DataFetchingEnvironment;
 import io.micronaut.graphql.annotation.GraphQLApi;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @GraphQLApi
 class TypeApi implements BookResolver, AuthorResolver {
@@ -35,17 +42,20 @@ class TypeApi implements BookResolver, AuthorResolver {
     }
 
     @Override
-    public Author author(Book source) {
-        return catalog.authors.getFirst();
+    public Map<Book, Author> author(List<Book> sources) {
+        return sources.stream().collect(Collectors.toMap(Function.identity(), book -> catalog.authors.getFirst()));
     }
 
     @Override
-    public List<Review> reviews(Book source, @Nullable Integer last) {
-        return List.of(new Review(5, "good of " + source.id()), new Review(4, null));
+    public List<Review> reviews(Book source, @Nullable Integer last, DataFetchingEnvironment environment) {
+        return List.of(new Review(5, "good of " + source.id()), new Review(4, environment.getField().getName()));
     }
 
     @Override
-    public List<Book> books(Author source) {
-        return catalog.books;
+    public CompletionStage<Map<Author, List<DataFetcherResult<Book>>>> books(List<Author> sources) {
+        List<DataFetcherResult<Book>> books = catalog.books.stream()
+            .map(book -> DataFetcherResult.<Book>newResult().data(book).build())
+            .toList();
+        return CompletableFuture.completedFuture(sources.stream().collect(Collectors.toMap(Function.identity(), author -> books)));
     }
 }

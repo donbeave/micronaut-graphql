@@ -23,6 +23,7 @@ import io.micronaut.graphql.generator.diff.SchemaDiffer;
 import io.micronaut.graphql.generator.model.NullabilityMode;
 import io.micronaut.graphql.generator.server.ServerGenerator;
 import io.micronaut.graphql.generator.server.ServerGeneratorConfig;
+import io.micronaut.graphql.generator.server.ServerGeneratorConfig.ResolverOption;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -32,6 +33,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,6 +56,7 @@ import java.util.Set;
  *                 [--type-mapping &lt;Type&gt;=&lt;class&gt;...] [--type-suffix &lt;suffix&gt;]
  *                 [--resolver-field &lt;Type.field|Type.*&gt;...] [--resolver-directive &lt;name&gt;...]
  *                 [--input-value-field &lt;Input.field|Input.*&gt;...] [--style &lt;name&gt;]
+ *                 [--async|--partial-errors|--batched|--environment|--hand-written &lt;Type.field|Type.*|*&gt;[=false]...]
  * </pre>
  *
  * <p>Each {@code --schema} and {@code --operations} option takes a file or a directory to scan, and can be
@@ -103,6 +106,7 @@ public final class GeneratorMain {
                           [--type-mapping <Type>=<class>...] [--type-suffix <suffix>]
                           [--resolver-field <Type.field|Type.*>...] [--resolver-directive <name>...]
                           [--input-value-field <Input.field|Input.*>...] [--style <name>]
+                          [--async|--partial-errors|--batched|--environment|--hand-written <Type.field|Type.*|*>[=false]...]
         """;
 
     private static final String SCHEMA = "--schema";
@@ -265,6 +269,7 @@ public final class GeneratorMain {
             Set.copyOf(options.values("--resolver-field")),
             Set.copyOf(options.values("--resolver-directive")),
             Set.copyOf(options.values("--input-value-field")),
+            resolverOptions(options),
             styles.isEmpty() ? ServerGeneratorConfig.DEFAULT_STYLE : styles.get(styles.size() - 1),
             options.baseDir()
         ));
@@ -273,13 +278,30 @@ public final class GeneratorMain {
         return OK;
     }
 
+    private static Map<ResolverOption, Map<String, Boolean>> resolverOptions(Options options) {
+        Map<ResolverOption, Map<String, Boolean>> resolverOptions = new EnumMap<>(ResolverOption.class);
+        for (ResolverOption option : ResolverOption.values()) {
+            for (String value : options.values(option.flag())) {
+                int equals = value.indexOf('=');
+                String applies = equals < 0 ? "true" : value.substring(equals + 1);
+                if (!"true".equals(applies) && !"false".equals(applies)) {
+                    throw new IllegalArgumentException("Invalid " + option.flag() + ", expected <pattern>[=true|false]: " + value);
+                }
+                resolverOptions.computeIfAbsent(option, key -> new LinkedHashMap<>())
+                    .put(equals < 0 ? value : value.substring(0, equals), Boolean.parseBoolean(applies));
+            }
+        }
+        return resolverOptions;
+    }
+
     private record Options(Map<String, List<String>> values) {
 
         private static final List<String> FLAGS = List.of("--allow-breaking", WRITE_BASELINE, "--serdeable",
             "--fail-on-unmapped-scalars");
         private static final List<String> VALUED = List.of(SCHEMA, OPERATIONS, "--base-dir", BASELINE,
             "--report-dir", "--output-dir", "--package", "--scalar", "--nullability", "--style",
-            "--type-mapping", "--type-suffix", "--resolver-field", "--resolver-directive", "--input-value-field");
+            "--type-mapping", "--type-suffix", "--resolver-field", "--resolver-directive", "--input-value-field",
+            "--async", "--partial-errors", "--batched", "--environment", "--hand-written");
 
         static Options parse(String[] args) {
             Map<String, List<String>> values = new LinkedHashMap<>();

@@ -48,9 +48,12 @@ import io.micronaut.graphql.generator.model.OperationKind;
 import io.micronaut.graphql.generator.model.ServerModel;
 import io.micronaut.graphql.generator.model.ServerModel.AbstractModel;
 import io.micronaut.graphql.generator.model.ServerModel.ContractModel;
+import io.micronaut.graphql.generator.model.ServerModel.Delivery;
 import io.micronaut.graphql.generator.model.ServerModel.ObjectModel;
 import io.micronaut.graphql.generator.model.ServerModel.ResolverModel;
+import io.micronaut.graphql.generator.model.ServerModel.ResolverShape;
 import io.micronaut.graphql.generator.model.TypeRef;
+import io.micronaut.graphql.generator.server.ServerGeneratorConfig.ResolverOption;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -173,6 +176,15 @@ final class SchemaLowering {
         config.resolverDirectives().stream().sorted().filter(directive -> objectTypes()
                 .noneMatch(type -> type.getFieldDefinitions().stream().anyMatch(field -> field.hasAppliedDirective(directive))))
             .forEach(directive -> problem(null, "--resolver-directive " + directive + " matches no field of an object type"));
+        config.resolverOptions().forEach((option, patterns) -> patterns.keySet().stream().sorted()
+            .filter(pattern -> Stream.concat(roots.stream(), objectTypes()).noneMatch(type -> type.getFieldDefinitions().stream()
+                .anyMatch(field -> matches(pattern, type, field.getName()) && canShape(option, type, field))))
+            .forEach(pattern -> problem(null, option.flag() + " " + pattern + " matches no field " + switch (option) {
+                case ASYNC -> "with a generated resolver method, other than of a subscription, which returns a publisher";
+                case BATCHED -> "of an object type with a generated resolver method";
+                case PARTIAL_ERRORS, ENVIRONMENT -> "with a generated resolver method";
+                case HAND_WRITTEN -> "that a resolver method resolves";
+            })));
         config.scalars().keySet().stream().sorted()
             .filter(name -> !usedScalars.contains(name) && !(schema.getType(name) instanceof GraphQLScalarType))
             .forEach(name -> problem(null, "--scalar " + name + " matches no scalar of the schema, and no field or argument of"
@@ -307,8 +319,8 @@ final class SchemaLowering {
         objectTypes().forEach(type -> {
             TypeRef source = new TypeRef.ClassRef(qualifiedName(type), false, false);
             List<ResolverModel> resolvers = type.getFieldDefinitions().stream()
-                .filter(field -> isResolved(type, field))
-                .map(field -> new ResolverModel(null, lowerField(type, field), lowerArguments(type, field)))
+                .filter(field -> isResolved(type, field) && !applies(ResolverOption.HAND_WRITTEN, type, field))
+                .map(field -> resolver(null, type, field))
                 .toList();
             if (!resolvers.isEmpty()) {
                 contracts.add(contract(type.getName(), type, source, resolvers));
@@ -334,14 +346,46 @@ final class SchemaLowering {
             return;
         }
         for (GraphQLFieldDefinition field : type.getFieldDefinitions()) {
-            FieldModel model = lowerField(type, field);
-            if (kind == OperationKind.SUBSCRIPTION) {
-                // the type argument of a publisher, which cannot have null items
-                Position position = new Position(type.getName(), field.getName(), field.getDefinition());
-                model = new FieldModel(model.javaName(), model.graphQLName(), boxedTypeRef(GraphQLNonNull.nonNull(GraphQLTypeUtil.unwrapNonNull(field.getType())), position), model.description());
+            if (!applies(ResolverOption.HAND_WRITTEN, type, field)) {
+                contracts.add(contract(field.getName() + suffix, type, null, List.of(resolver(kind, type, field))));
             }
-            contracts.add(contract(field.getName() + suffix, type, null, List.of(
-                new ResolverModel(kind, model, lowerArguments(type, field)))));
+        }
+    }
+
+    private ResolverModel resolver(@Nullable OperationKind root, GraphQLObjectType type, GraphQLFieldDefinition field) {
+        Delivery delivery = root == OperationKind.SUBSCRIPTION ? Delivery.STREAM
+            : applies(ResolverOption.ASYNC, type, field) ? Delivery.ASYNC : Delivery.VALUE;
+        ResolverShape shape = new ResolverShape(delivery,
+            root == null && applies(ResolverOption.BATCHED, type, field),
+            applies(ResolverOption.PARTIAL_ERRORS, type, field),
+            applies(ResolverOption.ENVIRONMENT, type, field));
+        if (shape.batched()) {
+            checkBatched(type, field, shape);
+        }
+        FieldModel model = lowerField(type, field);
+        if (delivery != Delivery.VALUE || shape.batched() || shape.partialErrors()) {
+            // a type argument, which is not a primitive. A publisher cannot have null items
+            GraphQLType value = delivery == Delivery.STREAM
+                ? GraphQLNonNull.nonNull(GraphQLTypeUtil.unwrapNonNull(field.getType())) : field.getType();
+            Position position = new Position(type.getName(), field.getName(), field.getDefinition());
+            model = new FieldModel(model.javaName(), model.graphQLName(), boxedTypeRef(value, position), model.description());
+        }
+        return new ResolverModel(root, model, lowerArguments(type, field), shape);
+    }
+
+    /**
+     * Fails for what the annotation processor refuses of a {@code @Batched} method.
+     */
+    private void checkBatched(GraphQLObjectType type, GraphQLFieldDefinition field, ResolverShape shape) {
+        String coordinates = type.getName() + "." + field.getName();
+        String remedy = ResolverOption.BATCHED.flag() + " " + coordinates + "=false";
+        if (!field.getArguments().isEmpty()) {
+            problem(field.getDefinition(), "--batched applies to " + coordinates + ", which has arguments, and a @Batched method"
+                + " takes none. Add " + remedy);
+        }
+        if (shape.environment()) {
+            problem(field.getDefinition(), "--batched and --environment both apply to " + coordinates + ", and a @Batched method"
+                + " takes no DataFetchingEnvironment. Add " + remedy + " or " + ResolverOption.ENVIRONMENT.flag() + " " + coordinates + "=false");
         }
     }
 
@@ -376,7 +420,34 @@ final class SchemaLowering {
         return roots.contains(type)
             || !field.getArguments().isEmpty()
             || config.resolverFields().stream().anyMatch(selector -> matches(selector, type, field.getName()))
-            || config.resolverDirectives().stream().anyMatch(field::hasAppliedDirective);
+            || config.resolverDirectives().stream().anyMatch(field::hasAppliedDirective)
+            // a pattern with a wildcard shapes the methods that there are, one that names the field asks for its method
+            || config.resolverOptions().values().stream()
+                .anyMatch(patterns -> Boolean.TRUE.equals(patterns.get(type.getName() + "." + field.getName())));
+    }
+
+    /**
+     * @return whether the most exact pattern of an option that matches a field turns the option on
+     */
+    private boolean applies(ResolverOption option, GraphQLObjectType type, GraphQLFieldDefinition field) {
+        Map<String, Boolean> patterns = config.resolverOptions().getOrDefault(option, Map.of());
+        return Stream.of(type.getName() + "." + field.getName(), type.getName() + ".*", "*")
+            .map(patterns::get)
+            .filter(Objects::nonNull)
+            .findFirst()
+            .orElse(false);
+    }
+
+    private boolean canShape(ResolverOption option, GraphQLObjectType type, GraphQLFieldDefinition field) {
+        if (!isResolved(type, field)) {
+            return false;
+        }
+        return switch (option) {
+            case HAND_WRITTEN -> true;
+            case ASYNC -> !type.equals(schema.getSubscriptionType()) && !applies(ResolverOption.HAND_WRITTEN, type, field);
+            case BATCHED -> !roots.contains(type) && !applies(ResolverOption.HAND_WRITTEN, type, field);
+            case PARTIAL_ERRORS, ENVIRONMENT -> !applies(ResolverOption.HAND_WRITTEN, type, field);
+        };
     }
 
     private static boolean isOmittable(GraphQLInputObjectType type, GraphQLInputObjectField field, Set<String> selectors) {
@@ -385,7 +456,7 @@ final class SchemaLowering {
     }
 
     private static boolean matches(String selector, GraphQLNamedType type, String field) {
-        return selector.equals(type.getName() + "." + field) || selector.equals(type.getName() + ".*");
+        return selector.equals(type.getName() + "." + field) || selector.equals(type.getName() + ".*") || "*".equals(selector);
     }
 
     /**
