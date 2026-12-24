@@ -13,37 +13,37 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.micronaut.graphql.binding;
+package io.micronaut.graphql;
 
-import graphql.GraphQL;
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.context.event.ApplicationEventListener;
-import io.micronaut.context.event.StartupEvent;
 import io.micronaut.context.exceptions.BeanInstantiationException;
+import io.micronaut.context.exceptions.NoSuchBeanException;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.order.Ordered;
 import io.micronaut.core.util.StringUtils;
-import io.micronaut.graphql.GraphQLConfiguration;
-import io.micronaut.inject.BeanDefinition;
+import io.micronaut.graphql.binding.NoSchemaException;
 import io.micronaut.runtime.context.scope.Refreshable;
-import io.micronaut.runtime.server.EmbeddedServer;
+import io.micronaut.runtime.server.event.ServerStartupEvent;
 import jakarta.inject.Singleton;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
- * Builds the {@link GraphQL} beans of an application with an embedded server when it starts, so
- * that a schema that cannot be built fails the start instead of the first request. The beans are
- * the ones that requests are executed with later: singletons, and the targets of refreshable
- * beans. A bean of another scope is left to whatever resolves it. So is an application that has
- * resolver beans but no schema: there is nothing to build.
+ * Builds the {@link graphql.GraphQL} bean that the endpoint serves when a server starts, so that a
+ * schema that cannot be built fails the start instead of the first request. Other beans are left
+ * to whatever resolves them, and so is a served bean of a scope other than singleton and
+ * refreshable. Nothing is done when there is no single bean to serve.
  *
  * @since 6.0.0
  */
 @Internal
 @Singleton
-@Requires(beans = EmbeddedServer.class)
 @Requires(property = GraphQLConfiguration.ENABLED_CONFIG, notEquals = StringUtils.FALSE)
-final class SchemaStartupCheck implements ApplicationEventListener<StartupEvent>, Ordered {
+final class SchemaStartupCheck implements ApplicationEventListener<ServerStartupEvent>, Ordered {
+
+    private static final Logger LOG = LoggerFactory.getLogger(SchemaStartupCheck.class);
 
     private final BeanContext beanContext;
 
@@ -52,23 +52,19 @@ final class SchemaStartupCheck implements ApplicationEventListener<StartupEvent>
     }
 
     @Override
-    public void onApplicationEvent(StartupEvent event) {
-        for (BeanDefinition<GraphQL> definition : beanContext.getBeanDefinitions(GraphQL.class)) {
-            try {
-                build(definition);
-            } catch (BeanInstantiationException e) {
-                if (!(e.getCause() instanceof GraphQLApiFactory.NoSchemaException)) {
-                    throw e;
-                }
+    public void onApplicationEvent(ServerStartupEvent event) {
+        try {
+            ServedGraphQL served = ServedGraphQL.find(beanContext);
+            if (served.definition().isSingleton() || served.definition().hasStereotype(Refreshable.class)) {
+                served.resolve(beanContext);
             }
-        }
-    }
-
-    private void build(BeanDefinition<GraphQL> definition) {
-        if (definition.isSingleton()) {
-            beanContext.getBean(definition);
-        } else if (definition.hasStereotype(Refreshable.class)) {
-            beanContext.getProxyTargetBean(GraphQL.class, definition.getDeclaredQualifier());
+        } catch (NoSuchBeanException e) {
+            LOG.debug("No single GraphQL bean to build at the start", e);
+        } catch (BeanInstantiationException e) {
+            if (!(e.getCause() instanceof NoSchemaException cause)) {
+                throw e;
+            }
+            LOG.warn("Requests to the GraphQL endpoint will fail: {}", cause.getMessage());
         }
     }
 

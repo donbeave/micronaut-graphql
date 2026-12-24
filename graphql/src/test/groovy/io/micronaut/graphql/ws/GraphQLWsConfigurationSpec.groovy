@@ -1,9 +1,6 @@
 package io.micronaut.graphql.ws
 
 import graphql.GraphQL
-import graphql.schema.GraphQLObjectType
-import graphql.schema.GraphQLFieldDefinition
-import graphql.Scalars
 import graphql.schema.GraphQLSchema
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.annotation.Bean
@@ -125,10 +122,7 @@ class GraphQLWsConfigurationSpec extends Specification {
         @Requires(property = "graphql.factory", notEquals = StringUtils.FALSE)
         @Requires(property = "spec.name", value = "GraphQLWsConfigurationSpec")
         GraphQL graphQL() {
-            def query = GraphQLObjectType.newObject().name("Query")
-                    .field(GraphQLFieldDefinition.newFieldDefinition().name("hello").type(Scalars.GraphQLString))
-                    .build()
-            def schema = GraphQLSchema.newSchema().query(query).build()
+            def schema = GraphQLSchema.newSchema().build()
             GraphQL.newGraphQL(schema).build()
         }
     }

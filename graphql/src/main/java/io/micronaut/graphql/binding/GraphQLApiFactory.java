@@ -865,14 +865,4 @@ final class GraphQLApiFactory {
             return ResolverBinder.describe(method, ResolverBinder.beanType(definition));
         }
     }
-
-    /**
-     * The failure for resolver beans without a schema, which {@link SchemaStartupCheck} leaves to
-     * the first request.
-     */
-    static final class NoSchemaException extends ConfigurationException {
-        private NoSchemaException(String message) {
-            super(message);
-        }
-    }
 }

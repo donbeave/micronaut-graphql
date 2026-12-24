@@ -15,22 +15,33 @@
  */
 package io.micronaut.graphql
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import graphql.GraphQL
 import graphql.schema.idl.RuntimeWiring
 import graphql.schema.idl.SchemaGenerator
 import graphql.schema.idl.SchemaParser
 import io.micronaut.context.ApplicationContext
+import io.micronaut.context.annotation.EachBean
+import io.micronaut.context.annotation.EachProperty
 import io.micronaut.context.annotation.Factory
-import io.micronaut.context.annotation.Prototype
+import io.micronaut.context.annotation.Parameter
+import io.micronaut.context.annotation.Primary
 import io.micronaut.context.annotation.Requires
+import io.micronaut.context.event.ApplicationEventListener
 import io.micronaut.context.exceptions.BeanInstantiationException
 import io.micronaut.context.exceptions.ConfigurationException
 import io.micronaut.graphql.annotation.GraphQLApi
 import io.micronaut.graphql.annotation.Query
 import io.micronaut.inject.qualifiers.Qualifiers
 import io.micronaut.runtime.context.scope.Refreshable
+import io.micronaut.runtime.server.EmbeddedServer
+import io.micronaut.runtime.server.event.ServerStartupEvent
 import jakarta.inject.Named
 import jakarta.inject.Singleton
+import org.slf4j.LoggerFactory
 import spock.lang.Specification
 
 class SchemaStartupSpec extends Specification {
@@ -42,69 +53,133 @@ class SchemaStartupSpec extends Specification {
         BUILT.clear()
     }
 
-    void "a GraphQL bean that cannot be built fails the start"() {
+    void "a served GraphQL bean that cannot be built fails the start of the server"() {
         when:
-        ApplicationContext.run(["spec.name": SPEC, "spec.broken": "true"]).close()
+        ApplicationContext.run(EmbeddedServer, ["spec.name": SPEC, "spec.served": served]).close()
 
         then:
-        def e = thrown(BeanInstantiationException)
-        e.message.contains("broken schema")
+        def e = thrown(Exception)
+        causes(e).any { it.message?.contains("broken schema") }
+
+        where:
+        served << ["broken", "broken-refreshable"]
     }
 
-    void "each singleton and refreshable GraphQL bean is built once, at the start"() {
+    void "the served bean is built once, when the server starts, and no other bean is"() {
         when:
-        ApplicationContext context = ApplicationContext.run(["spec.name": SPEC])
+        EmbeddedServer server = ApplicationContext.run(EmbeddedServer, ["spec.name": SPEC, "spec.served": served])
 
         then:
-        BUILT.sort(false) == ["first", "refreshable", "second"]
+        BUILT == ["served"]
 
         when:
-        context.getProxyTargetBean(GraphQL, Qualifiers.byName("refreshable")).graphQLSchema
-        context.getBean(GraphQL, Qualifiers.byName("first"))
+        server.applicationContext.getBean(GraphQLExecutor)
+                .execute(GraphQLRequest.builder("{ hello }").build())
+                .toCompletableFuture().join()
 
         then:
-        BUILT.size() == 3
+        BUILT == ["served"]
 
         cleanup:
-        context.close()
+        server?.close()
+
+        where:
+        served << ["singleton", "refreshable"]
     }
 
-    void "a disabled endpoint builds no schema at the start"() {
+    void "a broken schema of one tenant does not stop the others"() {
         when:
-        ApplicationContext context = ApplicationContext.run(["spec.name": SPEC, "spec.broken": "true", "graphql.enabled": "false"])
+        EmbeddedServer server = ApplicationContext.run(EmbeddedServer, [
+                "spec.name": SPEC,
+                "spec.served": "singleton",
+                "spec.tenants.one.broken": false,
+                "spec.tenants.two.broken": true
+        ])
+
+        then:
+        BUILT == ["served"]
+
+        cleanup:
+        server?.close()
+    }
+
+    void "nothing is built when there is no single bean to serve"() {
+        when:
+        EmbeddedServer server = ApplicationContext.run(EmbeddedServer, ["spec.name": SPEC, "spec.served": served])
 
         then:
         BUILT.empty
 
         cleanup:
-        context.close()
+        server?.close()
+
+        where:
+        served << ["none", "two-refreshable"]
     }
 
-    void "a context without GraphQL starts"() {
+    void "a context whose server is not started builds no schema"() {
         when:
-        ApplicationContext context = ApplicationContext.run()
+        ApplicationContext context = ApplicationContext.run(["spec.name": SPEC, "spec.served": "broken"])
 
         then:
-        !context.containsBean(GraphQL)
-
-        cleanup:
-        context.close()
-    }
-
-    void "resolver beans without a schema do not fail the start"() {
-        when:
-        ApplicationContext context = ApplicationContext.run(["spec.name": "SchemaStartupSpecNoSchema"])
-
-        then:
-        noExceptionThrown()
+        BUILT.empty
 
         cleanup:
         context?.close()
     }
 
-    private static GraphQL graphQL(String name) {
-        BUILT.add(name)
-        def registry = new SchemaParser().parse("type Query { hello: String }")
+    void "a disabled endpoint builds no schema"() {
+        when:
+        EmbeddedServer server = ApplicationContext.run(EmbeddedServer,
+                ["spec.name": SPEC, "spec.served": "broken", "graphql.enabled": "false"])
+
+        then:
+        BUILT.empty
+
+        cleanup:
+        server?.close()
+    }
+
+    void "the schema is built after the other listeners of the server start"() {
+        when:
+        EmbeddedServer server = ApplicationContext.run(EmbeddedServer, ["spec.name": SPEC, "spec.served": "loaded"])
+
+        then:
+        BUILT == ["served"]
+
+        cleanup:
+        server?.close()
+    }
+
+    void "resolver beans without a schema are logged and do not fail the start"() {
+        given:
+        Logger logger = (Logger) LoggerFactory.getLogger(SchemaStartupCheck)
+        ListAppender<ILoggingEvent> logged = new ListAppender<>()
+        logged.start()
+        logger.addAppender(logged)
+
+        when:
+        EmbeddedServer server = ApplicationContext.run(EmbeddedServer, ["spec.name": "SchemaStartupSpecNoSchema"])
+
+        then:
+        logged.list.any { it.level == Level.WARN && it.formattedMessage.contains("No GraphQL schema was found") }
+
+        cleanup:
+        logger.detachAppender(logged)
+        server?.close()
+    }
+
+    private static List<Throwable> causes(Throwable e) {
+        List<Throwable> causes = []
+        for (Throwable cause = e; cause != null; cause = cause.cause) {
+            causes.add(cause)
+        }
+        causes
+    }
+
+    private static GraphQL graphQL(String sdl = "type Query { hello: String }") {
+        BUILT.add("served")
+        def registry = new SchemaParser().parse(sdl)
         GraphQL.newGraphQL(new SchemaGenerator().makeExecutableSchema(registry, RuntimeWiring.newRuntimeWiring().build())).build()
     }
 
@@ -119,38 +194,109 @@ class SchemaStartupSpec extends Specification {
 
     @Factory
     @Requires(property = "spec.name", value = SPEC)
-    static class Schemas {
-
+    @Requires(property = "spec.served", value = "singleton")
+    static class Served {
         @Singleton
-        @Named("first")
-        GraphQL first() {
-            graphQL("first")
+        @Primary
+        GraphQL served() {
+            graphQL()
         }
 
         @Singleton
-        @Named("second")
-        GraphQL second() {
-            graphQL("second")
+        @Named("unused")
+        GraphQL unused() {
+            throw new ConfigurationException("broken schema")
+        }
+    }
+
+    @Factory
+    @Requires(property = "spec.name", value = SPEC)
+    @Requires(property = "spec.served", value = "broken")
+    static class Broken {
+        @Singleton
+        GraphQL broken() {
+            throw new ConfigurationException("broken schema")
+        }
+    }
+
+    @Factory
+    @Requires(property = "spec.name", value = SPEC)
+    @Requires(property = "spec.served", value = "refreshable")
+    static class Refreshed {
+        @Refreshable
+        GraphQL served() {
+            graphQL()
+        }
+    }
+
+    @Factory
+    @Requires(property = "spec.name", value = SPEC)
+    @Requires(property = "spec.served", value = "broken-refreshable")
+    static class BrokenRefreshed {
+        @Refreshable
+        GraphQL broken() {
+            throw new ConfigurationException("broken schema")
+        }
+    }
+
+    @Factory
+    @Requires(property = "spec.name", value = SPEC)
+    @Requires(property = "spec.served", value = "two-refreshable")
+    static class TwoRefreshed {
+        @Refreshable
+        GraphQL first() {
+            graphQL()
         }
 
         @Refreshable
-        @Named("refreshable")
-        GraphQL refreshable() {
-            graphQL("refreshable")
+        @Named("second")
+        GraphQL second() {
+            graphQL()
         }
+    }
 
-        // built for each injection, so building it at the start would only throw it away
-        @Prototype
-        @Named("prototype")
-        GraphQL prototype() {
-            graphQL("prototype")
+    @EachProperty("spec.tenants")
+    @Requires(property = "spec.name", value = SPEC)
+    static class Tenant {
+        final String name
+        boolean broken
+
+        Tenant(@Parameter String name) {
+            this.name = name
         }
+    }
 
+    @Factory
+    @Requires(property = "spec.name", value = SPEC)
+    static class Tenants {
+        @EachBean(Tenant)
         @Singleton
-        @Named("broken")
-        @Requires(property = "spec.broken", value = "true")
-        GraphQL broken() {
-            throw new ConfigurationException("broken schema")
+        GraphQL tenant(Tenant tenant) {
+            if (tenant.broken) {
+                throw new ConfigurationException("broken schema of " + tenant.name)
+            }
+            graphQL()
+        }
+    }
+
+    @Factory
+    @Requires(property = "spec.name", value = SPEC)
+    @Requires(property = "spec.served", value = "loaded")
+    static class Loaded {
+        @Singleton
+        GraphQL served(SdlLoader loader) {
+            graphQL(loader.sdl)
+        }
+    }
+
+    @Singleton
+    @Requires(property = "spec.name", value = SPEC)
+    static class SdlLoader implements ApplicationEventListener<ServerStartupEvent> {
+        String sdl
+
+        @Override
+        void onApplicationEvent(ServerStartupEvent event) {
+            sdl = "type Query { hello: String }"
         }
     }
 }

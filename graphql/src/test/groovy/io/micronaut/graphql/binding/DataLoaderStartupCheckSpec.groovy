@@ -41,28 +41,40 @@ class DataLoaderStartupCheckSpec extends Specification {
     static final String SPEC = "DataLoaderStartupCheckSpec"
 
     void "startup fails when resolver requires DataLoader and no registrar exists"() {
+        given:
+        ApplicationContext context = ApplicationContext.run(["spec.name": SPEC])
+
         when:
-        ApplicationContext.run(["spec.name": SPEC]).close()
+        context.getBean(GraphQL)
 
         then:
         def e = thrown(BeanInstantiationException)
         e.cause instanceof ConfigurationException
         e.cause.message.contains("'authorById'")
         e.cause.message.contains("Query.author")
+
+        cleanup:
+        context.close()
     }
 
     void "startup fails when registrars declare names and required DataLoader is missing"() {
-        when:
-        ApplicationContext.run([
+        given:
+        ApplicationContext context = ApplicationContext.run([
             "spec.name": SPEC,
             "spec.registrar": "wrong"
-        ]).close()
+        ])
+
+        when:
+        context.getBean(GraphQL)
 
         then:
         def e = thrown(BeanInstantiationException)
         e.cause instanceof ConfigurationException
         e.cause.message.contains("'authorById'")
         e.cause.message.contains("bookById")
+
+        cleanup:
+        context.close()
     }
 
     void "startup succeeds when registrar declares the required DataLoader name"() {

@@ -35,7 +35,6 @@ import io.micronaut.core.type.Argument;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.MutableHttpResponse;
 import io.micronaut.http.context.ServerRequestContext;
-import io.micronaut.inject.BeanDefinition;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.dataloader.DataLoaderRegistry;
@@ -90,7 +89,8 @@ public class DefaultGraphQLExecutor implements GraphQLExecutor {
     private final GraphQLErrorMapper errorMapper;
     private final @Nullable ParserOptions parserOptions;
     private final AtomicReference<@Nullable GraphQL> graphQL = new AtomicReference<>();
-    private volatile @Nullable Boolean refreshable;
+    @SuppressWarnings("java:S3077") // volatile publishes the reference to an immutable record
+    private volatile @Nullable ServedGraphQL served;
     @SuppressWarnings("java:S3077") // volatile publishes the reference, and what it refers to is safe to share
     private volatile @Nullable List<GraphQLRequestObserver> observers;
 
@@ -768,23 +768,21 @@ public class DefaultGraphQLExecutor implements GraphQLExecutor {
     }
 
     private GraphQL graphQL() {
-        Boolean isRefreshable = refreshable;
-        if (isRefreshable == null) {
-            isRefreshable = beanContext.findProxyTargetBeanDefinition(GraphQL.class, null).isPresent();
-            refreshable = isRefreshable;
-        }
-        if (isRefreshable) {
-            // a refreshable bean is replaced on refresh, so it is resolved every time
-            return beanContext.getProxyTargetBean(GraphQL.class, null);
-        }
         GraphQL resolved = graphQL.get();
         if (resolved != null) {
             return resolved;
         }
-        BeanDefinition<GraphQL> definition = beanContext.getBeanDefinition(GraphQL.class);
-        resolved = beanContext.getBean(definition);
-        if (definition.isSingleton()) {
-            // only a singleton is held: a bean of another scope is resolved for each request
+        ServedGraphQL found = served;
+        if (found == null) {
+            found = ServedGraphQL.find(beanContext);
+            if (found.proxied()) {
+                served = found;
+            }
+        }
+        resolved = found.resolve(beanContext);
+        if (!found.proxied() && found.definition().isSingleton()) {
+            // only a singleton is held: a refreshable bean is replaced on refresh, and a bean of
+            // another scope is resolved for each request
             graphQL.set(resolved);
         }
         return resolved;

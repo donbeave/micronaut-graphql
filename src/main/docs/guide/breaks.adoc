@@ -35,7 +35,7 @@ This section documents breaking changes between Micronaut GraphQL versions:
 ** It uses `${pageTitle}` outside HTML text or an attribute, such as in a script, or a path outside a JavaScript string, such as in an `href`, and the value has a character that is escaped, such as `&`, `<` or a quote. Pass the value as a template parameter instead.
 ** It adds the leading `/` itself, as in `'/${graphqlPath}'`. Remove it.
 ** `graphql.graphiql.page-title` is already escaped, such as `Tom \&amp; Jerry`. Configure the plain text.
-- An application with an embedded server builds its `GraphQL` beans when it starts. A bean that could not be built used to fail each request, and now fails the start.
+- The `GraphQL` bean that the endpoint serves is built when a server starts. A bean that could not be built used to fail each request, and now fails the start.
 
 == Micronaut GraphQL 5.2.0
 
