@@ -43,6 +43,7 @@ import io.micronaut.graphql.client.transport.SubscriptionBuffer;
 import io.micronaut.http.MutableHttpRequest;
 import io.micronaut.http.client.HttpClient;
 import io.micronaut.http.client.HttpClientRegistry;
+import io.micronaut.http.client.annotation.Client;
 import io.micronaut.inject.ExecutableMethod;
 import io.micronaut.json.JsonMapper;
 import io.micronaut.json.tree.JsonNode;
@@ -103,6 +104,7 @@ public final class GraphQLClientIntroductionAdvice implements MethodInterceptor<
     private final List<GraphQLClientHeaderProvider> headerProviders;
     private final Map<ExecutableMethod<?, ?>, Operation> operations = new ConcurrentHashMap<>();
     private final Map<TransportKey, Transports> transports = new ConcurrentHashMap<>();
+    private final Map<ServiceKey, Service> services = new ConcurrentHashMap<>();
 
     /**
      * @param clientRegistry    gives the HTTP client of each service
@@ -132,12 +134,22 @@ public final class GraphQLClientIntroductionAdvice implements MethodInterceptor<
         this.headerProviders = List.copyOf(headerProviders);
     }
 
+    /**
+     * Runs ahead of the other introduction advices: {@code @GraphQLClient} is a {@code @Client},
+     * which binds that of the HTTP client too, and this one never proceeds to it.
+     */
+    @Override
+    public int getOrder() {
+        return HIGHEST_PRECEDENCE;
+    }
+
     @PreDestroy
     @Override
     public void close() {
-        for (Transports value : transports.values()) {
-            value.close();
+        for (Service service : services.values()) {
+            service.close();
         }
+        services.clear();
         transports.clear();
     }
 
@@ -195,7 +207,7 @@ public final class GraphQLClientIntroductionAdvice implements MethodInterceptor<
         if (operation.subscription() && operation.transports().givesEventsAsSent()) {
             // the headers are resolved each time the WebSocket connection is opened, a reconnection
             // after it dropped included, so that it does not reopen with stale credentials
-            return Flux.from(operation.transports().subscribeOverWebSocket(request, () -> resolveAllHeaders(clientId, callHeaders)));
+            return Flux.from(operation.transports().service.subscribeOverWebSocket(request, () -> resolveAllHeaders(clientId, callHeaders)));
         }
         return resolveAllHeaders(clientId, callHeaders)
             .flatMapMany(resolvedHeaders -> {
@@ -373,7 +385,9 @@ public final class GraphQLClientIntroductionAdvice implements MethodInterceptor<
     private Transports transports(Endpoint endpoint, AnnotationMetadata metadata) {
         // the registry gives one client per id, configuration and set of binding filter annotations
         HttpClient client = clientRegistry.getClient(metadata);
-        return transports.computeIfAbsent(new TransportKey(endpoint, client), key -> new Transports(endpoint, client,
+        ServiceKey serviceKey = new ServiceKey(endpoint, metadata.stringValue(Client.class, "configuration").orElse(""));
+        return transports.computeIfAbsent(new TransportKey(serviceKey, client), key -> new Transports(
+            services.computeIfAbsent(serviceKey, ignored -> new Service(endpoint, client)),
             new HttpGraphQLClientTransport(client, endpoint.path(), requestMapper,
                 configuration.getMaxEventSize(), configuration.getSseIdleTimeout())));
     }
@@ -620,7 +634,17 @@ public final class GraphQLClientIntroductionAdvice implements MethodInterceptor<
     private record Endpoint(String id, String path, String webSocketPath, GraphQLClient.SubscriptionTransport subscriptionTransport) {
     }
 
-    private record TransportKey(Endpoint endpoint, HttpClient client) {
+    /**
+     * What the clients of an endpoint share, unless their configurations differ: filters do not
+     * make a difference to it, as none applies to a WebSocket.
+     *
+     * @param endpoint      the endpoint
+     * @param configuration the name of the configuration class of the client, or empty
+     */
+    private record ServiceKey(Endpoint endpoint, String configuration) {
+    }
+
+    private record TransportKey(ServiceKey service, HttpClient client) {
     }
 
     /**
@@ -674,24 +698,18 @@ public final class GraphQLClientIntroductionAdvice implements MethodInterceptor<
      * The transports of a service.
      */
     @SuppressWarnings("java:S3077") // volatile publishes the references; what they refer to is safe to share, or has its own lock
-    private final class Transports implements AutoCloseable {
+    private static final class Transports {
 
-        private final Endpoint endpoint;
-        private final HttpClient client;
+        private final Service service;
         private final HttpGraphQLClientTransport http;
-        private final Object webSocketLock = new Object();
-        private volatile @Nullable Object webSocket;
-        private volatile boolean persistedQueries = true;
-        private boolean closed;
 
-        Transports(Endpoint endpoint, HttpClient client, HttpGraphQLClientTransport http) {
-            this.endpoint = endpoint;
-            this.client = client;
+        Transports(Service service, HttpGraphQLClientTransport http) {
+            this.service = service;
             this.http = http;
         }
 
         Endpoint endpoint() {
-            return endpoint;
+            return service.endpoint;
         }
 
         /**
@@ -699,7 +717,7 @@ public final class GraphQLClientIntroductionAdvice implements MethodInterceptor<
          * than as the subscriber requests them
          */
         boolean givesEventsAsSent() {
-            return endpoint.subscriptionTransport() == GraphQLClient.SubscriptionTransport.WEBSOCKET;
+            return service.endpoint.subscriptionTransport() == GraphQLClient.SubscriptionTransport.WEBSOCKET;
         }
 
         /**
@@ -707,14 +725,14 @@ public final class GraphQLClientIntroductionAdvice implements MethodInterceptor<
          * operation is sent to it by its hash any more.
          */
         void stopPersistedQueries() {
-            persistedQueries = false;
+            service.persistedQueries = false;
         }
 
         /**
          * @return whether the service may support persisted queries, as it has not answered that it does not
          */
         boolean takesPersistedQueries() {
-            return persistedQueries;
+            return service.persistedQueries;
         }
 
         Mono<JsonNode> execute(GraphQLClientRequest request, Consumer<MutableHttpRequest<?>> customize, boolean useGet) {
@@ -727,6 +745,22 @@ public final class GraphQLClientIntroductionAdvice implements MethodInterceptor<
 
         Publisher<JsonNode> subscribeOverHttp(GraphQLClientRequest request, Consumer<MutableHttpRequest<?>> customize) {
             return http.executeSubscription(request, customize);
+        }
+    }
+
+    private final class Service implements AutoCloseable {
+
+        private final Endpoint endpoint;
+        // that of the first client of the service: its WebSocket connections are opened with it
+        private final HttpClient client;
+        private final Object webSocketLock = new Object();
+        private volatile @Nullable Object webSocket;
+        private volatile boolean persistedQueries = true;
+        private boolean closed;
+
+        Service(Endpoint endpoint, HttpClient client) {
+            this.endpoint = endpoint;
+            this.client = client;
         }
 
         Publisher<JsonNode> subscribeOverWebSocket(GraphQLClientRequest request, Supplier<Mono<Map<String, String>>> headers) {
