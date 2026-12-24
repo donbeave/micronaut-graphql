@@ -145,7 +145,7 @@ class ServerGeneratorTest {
     void signatures() {
         ServerGenerator.generate(signatures(SOURCES.resolve("signatures.graphqls"), Map.of(
             ResolverOption.ASYNC, Map.of("*", true, "Query.one", false, "Book.*", false, "Book.tags", true),
-            ResolverOption.PARTIAL_ERRORS, Map.of("Book.*", true, "Query.all", true, "Subscription.*", true),
+            ResolverOption.PARTIAL_ERRORS, Map.of("Book.*", true, "Query.all", true),
             ResolverOption.BATCHED, Map.of("Book.*", true, "Book.chapter", false),
             ResolverOption.ENVIRONMENT, Map.of("Query.*", true, "Query.all", false, "Book.chapter", true, "Subscription.added", true),
             ResolverOption.HAND_WRITTEN, Map.of("Query.own", true, "Book.own", true))));
@@ -158,24 +158,54 @@ class ServerGeneratorTest {
     void resolverOptionsThatMatchNothingOrCannotBeCombined() {
         Path schema = Fixtures.write(dir, "schema.graphqls", """
             type Query { a: A }
-            type A { b(last: Int): Int c: Int d: Int }
+            type A { b(last: Int): Int c: Int d: Int kept: Int }
             type Subscription { s: Int }
+            type E { f: Int }
+            interface Node { id: ID }
             """);
         GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ServerGenerator.generate(signatures(schema, Map.of(
             ResolverOption.ASYNC, Map.of("Subscription.s", true, "A.nope", false),
-            ResolverOption.BATCHED, Map.of("A.*", true, "A.c", true, "Query.a", false),
-            ResolverOption.ENVIRONMENT, Map.of("A.c", true, "A.d", true),
+            ResolverOption.BATCHED, Map.of("A.*", true, "A.c", true, "Query.a", false, "E.f", true),
+            ResolverOption.PARTIAL_ERRORS, Map.of("Subscription.s", true),
+            ResolverOption.ENVIRONMENT, Map.of("A.c", true, "A.d", true, "Node.id", true, "Node.*", true),
             ResolverOption.HAND_WRITTEN, Map.of("A.d", true)))));
 
         assertEquals(List.of(
             "schema.graphqls:2:10: --batched applies to A.b, which has arguments, and a @Batched method takes none. Add --batched A.b=false",
             "schema.graphqls:2:28: --batched and --environment both apply to A.c, and a @Batched method takes no DataFetchingEnvironment."
                 + " Add --batched A.c=false or --environment A.c=false",
+            "schema.graphqls:4:10: --batched applies to E.f, and the record of E has no component, so all its objects are equal,"
+                + " and a data loader tells them apart by equals. Add --batched E.f=false",
             "--async A.nope matches no field with a generated resolver method, other than of a subscription, which returns a publisher",
             "--async Subscription.s matches no field with a generated resolver method, other than of a subscription, which returns a publisher",
+            "--partial-errors Subscription.s matches no field with a generated resolver method, other than of a subscription",
             "--batched Query.a matches no field of an object type with a generated resolver method",
-            "--environment A.d matches no field with a generated resolver method"),
+            "--environment A.d matches no field with a generated resolver method",
+            "--environment Node.* matches no field with a generated resolver method. Patterns name object types, not interfaces",
+            "--environment Node.id matches no field with a generated resolver method. Patterns name object types, not interfaces"),
             e.getProblems().stream().map(Object::toString).toList());
+    }
+
+    @Test
+    void aScalarMappingOfAnArgumentOfAHandWrittenFieldMatchesNothing() {
+        Path schema = Fixtures.write(dir, "schema.graphqls", "type Query { a(id: ID): Int b: Int }\n");
+
+        GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ServerGenerator.generate(
+            new ServerGeneratorConfig(List.of(schema), dir.resolve("out"), "example", Map.of("Query.a.id", "java.util.UUID"),
+                Map.of(), "", Set.of(), Set.of(), Set.of(), Map.of(ResolverOption.HAND_WRITTEN, Map.of("Query.a", true)),
+                "records", dir)));
+
+        assertTrue(e.getMessage().contains("--scalar Query.a.id matches no scalar of the schema"), e.getMessage());
+    }
+
+    @Test
+    void contradictingResolverOptions() {
+        Map<ResolverOption, List<String>> values = Map.of(ResolverOption.ASYNC, List.of("*", "*=false"));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+            () -> ServerGeneratorConfig.parseResolverOptions(values));
+
+        assertEquals("Contradicting values of --async for *", e.getMessage());
     }
 
     private ServerGeneratorConfig signatures(Path schema, Map<ResolverOption, Map<String, Boolean>> options) {

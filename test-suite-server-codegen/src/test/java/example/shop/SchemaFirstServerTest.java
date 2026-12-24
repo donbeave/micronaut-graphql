@@ -16,6 +16,7 @@
 package example.shop;
 
 import graphql.ExecutionResult;
+import graphql.GraphQL;
 import graphql.GraphQLError;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.graphql.GraphQLExecutor;
@@ -98,6 +99,10 @@ class SchemaFirstServerTest {
         GraphQLError error = execute("{ book(id: \"nope\") { id } }").getErrors().getFirst();
         assertEquals("Internal server error", error.getMessage());
         assertEquals(List.of("book"), error.getPath());
-        assertEquals(1, execute("mutation { findBook(by: {id: \"b1\", title: \"x\"}) { id } }").getErrors().size());
+        // the GraphQL bean alone gives it, so the exception is the one of the resolver
+        error = context.getBean(GraphQL.class).execute("{ book(id: \"nope\") { id } }").getErrors().getFirst();
+        assertEquals("Exception while fetching data (/book) : No book nope", error.getMessage());
+        error = execute("mutation { findBook(by: {id: \"b1\", title: \"x\"}) { id } }").getErrors().getFirst();
+        assertEquals("Validation error (WrongType@[findBook]) : Exactly one key must be specified for OneOf type 'BookRef'.", error.getMessage());
     }
 }

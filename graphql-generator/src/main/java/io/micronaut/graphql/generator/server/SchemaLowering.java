@@ -181,10 +181,12 @@ final class SchemaLowering {
                 .anyMatch(field -> matches(pattern, type, field.getName()) && canShape(option, type, field))))
             .forEach(pattern -> problem(null, option.flag() + " " + pattern + " matches no field " + switch (option) {
                 case ASYNC -> "with a generated resolver method, other than of a subscription, which returns a publisher";
+                case PARTIAL_ERRORS -> "with a generated resolver method, other than of a subscription";
                 case BATCHED -> "of an object type with a generated resolver method";
-                case PARTIAL_ERRORS, ENVIRONMENT -> "with a generated resolver method";
+                case ENVIRONMENT -> "with a generated resolver method";
                 case HAND_WRITTEN -> "that a resolver method resolves";
-            })));
+            } + (schema.getType(pattern.substring(0, Math.max(0, pattern.indexOf('.')))) instanceof GraphQLInterfaceType
+                ? ". Patterns name object types, not interfaces" : ""))));
         config.scalars().keySet().stream().sorted()
             .filter(name -> !usedScalars.contains(name) && !(schema.getType(name) instanceof GraphQLScalarType))
             .forEach(name -> problem(null, "--scalar " + name + " matches no scalar of the schema, and no field or argument of"
@@ -357,7 +359,7 @@ final class SchemaLowering {
             : applies(ResolverOption.ASYNC, type, field) ? Delivery.ASYNC : Delivery.VALUE;
         ResolverShape shape = new ResolverShape(delivery,
             root == null && applies(ResolverOption.BATCHED, type, field),
-            applies(ResolverOption.PARTIAL_ERRORS, type, field),
+            root != OperationKind.SUBSCRIPTION && applies(ResolverOption.PARTIAL_ERRORS, type, field),
             applies(ResolverOption.ENVIRONMENT, type, field));
         if (shape.batched()) {
             checkBatched(type, field, shape);
@@ -379,6 +381,12 @@ final class SchemaLowering {
     private void checkBatched(GraphQLObjectType type, GraphQLFieldDefinition field, ResolverShape shape) {
         String coordinates = type.getName() + "." + field.getName();
         String remedy = ResolverOption.BATCHED.flag() + " " + coordinates + "=false";
+        // a class of the application has its own equals
+        if (!config.typeMappings().containsKey(type.getName())
+                && type.getFieldDefinitions().stream().allMatch(other -> isResolved(type, other))) {
+            problem(field.getDefinition(), "--batched applies to " + coordinates + ", and the record of " + type.getName()
+                + " has no component, so all its objects are equal, and a data loader tells them apart by equals. Add " + remedy);
+        }
         if (!field.getArguments().isEmpty()) {
             problem(field.getDefinition(), "--batched applies to " + coordinates + ", which has arguments, and a @Batched method"
                 + " takes none. Add " + remedy);
@@ -444,9 +452,9 @@ final class SchemaLowering {
         }
         return switch (option) {
             case HAND_WRITTEN -> true;
-            case ASYNC -> !type.equals(schema.getSubscriptionType()) && !applies(ResolverOption.HAND_WRITTEN, type, field);
+            case ASYNC, PARTIAL_ERRORS -> !type.equals(schema.getSubscriptionType()) && !applies(ResolverOption.HAND_WRITTEN, type, field);
             case BATCHED -> !roots.contains(type) && !applies(ResolverOption.HAND_WRITTEN, type, field);
-            case PARTIAL_ERRORS, ENVIRONMENT -> !applies(ResolverOption.HAND_WRITTEN, type, field);
+            case ENVIRONMENT -> !applies(ResolverOption.HAND_WRITTEN, type, field);
         };
     }
 

@@ -22,8 +22,10 @@ import org.jspecify.annotations.Nullable;
 
 import javax.lang.model.SourceVersion;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -152,7 +154,7 @@ public record ServerGeneratorConfig(
          */
         ASYNC("--async"),
         /**
-         * The value can come with errors: a {@code DataFetcherResult}, for a list one per item.
+         * The value can come with errors: a {@code DataFetcherResult}, for a list one per item. Not for subscriptions.
          */
         PARTIAL_ERRORS("--partial-errors"),
         /**
@@ -180,6 +182,36 @@ public record ServerGeneratorConfig(
         public String flag() {
             return flag;
         }
+    }
+
+    /**
+     * Parses the resolver options as the command line and the build plugins take them.
+     *
+     * @param values for each option its values, {@code <pattern>[=true|false]}, where a pattern without a value turns the
+     *               option on
+     * @return the {@link #resolverOptions()}
+     * @throws IllegalArgumentException if a value is invalid, or a pattern of an option has both values
+     * @since 6.0.0
+     */
+    public static Map<ResolverOption, Map<String, Boolean>> parseResolverOptions(
+            Map<ResolverOption, ? extends Collection<String>> values) {
+        Map<ResolverOption, Map<String, Boolean>> options = new EnumMap<>(ResolverOption.class);
+        values.forEach((option, patterns) -> {
+            for (String value : patterns) {
+                int equals = value.indexOf('=');
+                String pattern = equals < 0 ? value : value.substring(0, equals);
+                String applies = equals < 0 ? "true" : value.substring(equals + 1);
+                if (!"true".equals(applies) && !"false".equals(applies)) {
+                    throw new IllegalArgumentException("Invalid " + option.flag() + ", expected <pattern>[=true|false]: " + value);
+                }
+                Boolean previous = options.computeIfAbsent(option, key -> new LinkedHashMap<>())
+                    .put(pattern, Boolean.parseBoolean(applies));
+                if (previous != null && previous != Boolean.parseBoolean(applies)) {
+                    throw new IllegalArgumentException("Contradicting values of " + option.flag() + " for " + pattern);
+                }
+            }
+        });
+        return options;
     }
 
     private static Set<String> selectors(String what, Set<String> selectors) {

@@ -279,19 +279,11 @@ public final class GeneratorMain {
     }
 
     private static Map<ResolverOption, Map<String, Boolean>> resolverOptions(Options options) {
-        Map<ResolverOption, Map<String, Boolean>> resolverOptions = new EnumMap<>(ResolverOption.class);
+        Map<ResolverOption, List<String>> values = new EnumMap<>(ResolverOption.class);
         for (ResolverOption option : ResolverOption.values()) {
-            for (String value : options.values(option.flag())) {
-                int equals = value.indexOf('=');
-                String applies = equals < 0 ? "true" : value.substring(equals + 1);
-                if (!"true".equals(applies) && !"false".equals(applies)) {
-                    throw new IllegalArgumentException("Invalid " + option.flag() + ", expected <pattern>[=true|false]: " + value);
-                }
-                resolverOptions.computeIfAbsent(option, key -> new LinkedHashMap<>())
-                    .put(equals < 0 ? value : value.substring(0, equals), Boolean.parseBoolean(applies));
-            }
+            values.put(option, options.values(option.flag()));
         }
-        return resolverOptions;
+        return ServerGeneratorConfig.parseResolverOptions(values);
     }
 
     private record Options(Map<String, List<String>> values) {
