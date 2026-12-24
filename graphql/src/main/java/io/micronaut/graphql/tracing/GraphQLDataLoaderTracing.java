@@ -101,7 +101,8 @@ final class GraphQLDataLoaderTracing implements DataLoaderInstrumentation, Order
         Span span;
         Context batchContext;
         if (dataFetchers) {
-            String name = dataLoader.getName() == null ? "unnamed" : dataLoader.getName();
+            String loaderName = OperationContextProvider.nameOf(dataLoader);
+            String name = loaderName == null ? "unnamed" : loaderName;
             span = tracer.spanBuilder("dataloader " + name)
                     .setParent(parent)
                     .setAttribute(LOADER_NAME, name)

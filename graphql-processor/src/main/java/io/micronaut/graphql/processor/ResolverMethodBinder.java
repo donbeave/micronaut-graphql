@@ -241,9 +241,11 @@ final class ResolverMethodBinder {
      * @param parameter a parameter that is not the {@code @Source}
      */
     private boolean checkParameter(ParameterElement parameter) {
-        if (batched && !JavaTypes.isBatchEnvironment(parameter.getGenericType())) {
-            reporter.fail("A @Batched method takes no field arguments. Its parameters are the @Source list and,"
-                    + " optionally, a GraphQLRequest, Locale, HttpRequest, Authentication or other Principal, or BatchLoaderEnvironment", parameter);
+        if (batched && (parameter.hasAnnotation(ContextValue.class)
+                || JavaTypes.isEnvironment(parameter.getGenericType()) && !JavaTypes.isBatchEnvironment(parameter.getGenericType()))) {
+            reporter.fail("A @Batched method is called for many objects at once, so it cannot take a @ContextValue,"
+                    + " DataFetchingEnvironment, DataFetchingFieldSelectionSet, GraphQLContext or DataLoader parameter."
+                    + " BatchLoaderEnvironment.getContext() is the GraphQLContext", parameter);
             return false;
         }
         if (!batched && parameter.getGenericType().getName().equals(JavaTypes.BATCH_LOADER_ENVIRONMENT)) {
@@ -254,7 +256,9 @@ final class ResolverMethodBinder {
     }
 
     private boolean isArgument(ParameterElement parameter) {
-        return !batched && !parameter.hasAnnotation(ContextValue.class) && !JavaTypes.isEnvironment(parameter.getGenericType());
+        // a BatchLoaderEnvironment has passed checkParameter only on a @Batched method
+        return !parameter.hasAnnotation(ContextValue.class) && !JavaTypes.isEnvironment(parameter.getGenericType())
+                && !parameter.getGenericType().getName().equals(JavaTypes.BATCH_LOADER_ENVIRONMENT);
     }
 
     /**
