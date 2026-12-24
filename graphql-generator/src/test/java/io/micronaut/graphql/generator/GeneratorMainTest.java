@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GeneratorMainTest {
@@ -79,12 +80,32 @@ class GeneratorMainTest {
     }
 
     @Test
+    void generateServer() {
+        String schema = Fixtures.write(dir, "schema.graphqls", Fixtures.SCHEMA).toString();
+
+        assertEquals(GeneratorMain.OK, run("generate-server", "--schema", schema, "--output-dir", dir.resolve("out").toString(),
+            "--package", "com.example", "--scalar", "Date=java.time.Instant", "--resolver-field", "Book.author",
+            "--input-value-field", "BookInput.genre"), err());
+        String book = Fixtures.read(dir.resolve("out/com/example/model/Book.java"));
+        assertTrue(book.contains("@Nullable Instant published"), book);
+        assertFalse(book.contains("author"), book);
+        String input = Fixtures.read(dir.resolve("out/com/example/model/BookInput.java"));
+        assertTrue(input.contains("InputValue<Genre> genre"), input);
+
+        assertEquals(GeneratorMain.FAILURE, run("generate-server", "--schema", schema, "--output-dir", dir.resolve("out").toString(),
+            "--resolver-directive", "lazy"));
+        assertTrue(err().contains("The schema does not define the directive @lazy"), err());
+    }
+
+    @Test
     void usageErrors() {
         assertEquals(GeneratorMain.USAGE, run());
         assertEquals(GeneratorMain.USAGE, run("nope"));
         assertEquals(GeneratorMain.USAGE, run("validate"));
         assertEquals(GeneratorMain.USAGE, run("validate", "--bogus"));
         assertEquals(GeneratorMain.USAGE, run("generate-client", "--schema", "x", "--operations", "y", "--output-dir", "z", "--scalar", "Date"));
+        assertEquals(GeneratorMain.USAGE, run("generate-server", "--schema", "x"));
+        assertEquals(GeneratorMain.USAGE, run("generate-server", "--schema", "x", "--output-dir", "z", "--package", "a-b"));
     }
 
     private int run(String... args) {

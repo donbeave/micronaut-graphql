@@ -391,3 +391,16 @@ java -cp micronaut-graphql-generator.jar:graphql-java.jar:... io.micronaut.graph
 ----
 
 The commands are `validate`, `diff`, `update-baseline` and `generate-client`, with the options `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars` and `--style <name>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
+
+The experimental command `generate-server` writes the Java types of a server from its schema, for a server that starts from the schema: a record for each object type and input object, a sealed interface for each interface and union, and an enum for each enum, in the subpackage `model` of `--package`. The build plugins have no task or goal for it yet.
+
+[source,bash]
+----
+java -cp ... io.micronaut.graphql.generator.GeneratorMain \
+    generate-server --schema src/main/resources/graphql --output-dir build/generated/graphql --package example \
+    --scalar Money=java.math.BigDecimal --resolver-field Book.author --input-value-field 'BookPatch.*'
+----
+
+* `--scalar <Scalar|Type.field>=<Java type>` maps a scalar. The scalars that need no configuration at run time have a mapping; another one without mapping fails the generation.
+* The record of a type lacks the fields that have arguments and those named by `--resolver-field <Type.field|Type.*>`, or marked with the schema directive `--resolver-directive <name>`: a resolver method resolves them.
+* `--input-value-field <Input.field|Input.*>` gives nullable input fields the type `InputValue`, which tells `null` from a value that is not set.

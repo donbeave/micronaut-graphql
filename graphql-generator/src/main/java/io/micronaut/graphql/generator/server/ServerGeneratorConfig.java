@@ -1,0 +1,109 @@
+/*
+ * Copyright 2017-2026 original authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package io.micronaut.graphql.generator.server;
+
+import io.micronaut.core.annotation.Experimental;
+import org.jspecify.annotations.Nullable;
+
+import javax.lang.model.SourceVersion;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+/**
+ * The configuration of the {@link ServerGenerator}.
+ *
+ * @param schemaSources      the SDL files and directories
+ * @param outputDirectory    the directory to write the Java sources to
+ * @param packageName        the package of the generation: the types are in its subpackage {@code model}
+ * @param scalars            the Java types of scalars, by scalar name or {@code Type.field}, in addition to
+ *                           {@link #DEFAULT_SCALARS}: a primitive, or the qualified name of a class
+ * @param resolverFields     the fields of object types that a resolver method resolves, so that the record of the type
+ *                           lacks them: {@code Type.field}, or {@code Type.*}. Fields with arguments always are
+ * @param resolverDirectives the names of the schema directives that mark such fields as well
+ * @param inputValueFields   the nullable input fields whose Java type is an {@code InputValue}, to tell {@code null}
+ *                           from a value that is not set: {@code Input.field}, or {@code Input.*}
+ * @param baseDir            the directory to show paths relative to in problems, or {@code null}
+ * @since 6.0.0
+ */
+@Experimental
+public record ServerGeneratorConfig(
+    List<Path> schemaSources,
+    Path outputDirectory,
+    String packageName,
+    Map<String, String> scalars,
+    Set<String> resolverFields,
+    Set<String> resolverDirectives,
+    Set<String> inputValueFields,
+    @Nullable Path baseDir
+) {
+
+    /**
+     * The package used when none is configured.
+     */
+    public static final String DEFAULT_PACKAGE = "graphql.server";
+
+    /**
+     * The Java types of the scalars that the runtime binds without configuration.
+     */
+    public static final Map<String, String> DEFAULT_SCALARS = Map.ofEntries(
+        Map.entry("ID", "java.lang.String"),
+        Map.entry("String", "java.lang.String"),
+        Map.entry("Int", "int"),
+        Map.entry("Float", "double"),
+        Map.entry("Boolean", "boolean"),
+        Map.entry("Long", "long"),
+        Map.entry("BigInteger", "java.math.BigInteger"),
+        Map.entry("BigDecimal", "java.math.BigDecimal"),
+        Map.entry("Date", "java.time.LocalDate"),
+        Map.entry("Time", "java.time.OffsetTime"),
+        Map.entry("LocalDateTime", "java.time.LocalDateTime"),
+        Map.entry("DateTime", "java.time.OffsetDateTime"),
+        Map.entry("Upload", "io.micronaut.http.multipart.CompletedFileUpload"));
+
+    /**
+     * Copies the collections, and checks the names.
+     */
+    public ServerGeneratorConfig {
+        schemaSources = List.copyOf(schemaSources);
+        if (!SourceVersion.isName(packageName)) {
+            throw new IllegalArgumentException("Invalid package name for the generated GraphQL server: " + packageName);
+        }
+        Map<String, String> javaTypes = new TreeMap<>();
+        scalars.forEach((scalar, javaType) -> {
+            if (!JavaNames.isPrimitive(javaType) && !JavaNames.isQualified(javaType)) {
+                throw new IllegalArgumentException("Invalid Java type of the scalar " + scalar + ": " + javaType
+                    + ". Expected a primitive, or the qualified name of a class without type arguments");
+            }
+            javaTypes.put(scalar, javaType);
+        });
+        scalars = Map.copyOf(javaTypes);
+        resolverFields = selectors("resolver field", resolverFields);
+        resolverDirectives = Set.copyOf(resolverDirectives);
+        inputValueFields = selectors("InputValue field", inputValueFields);
+    }
+
+    private static Set<String> selectors(String what, Set<String> selectors) {
+        for (String selector : selectors) {
+            if (!selector.matches("\\w+\\.(\\w+|\\*)")) {
+                throw new IllegalArgumentException("Invalid " + what + ", expected <Type>.<field> or <Type>.*: " + selector);
+            }
+        }
+        return Set.copyOf(selectors);
+    }
+}

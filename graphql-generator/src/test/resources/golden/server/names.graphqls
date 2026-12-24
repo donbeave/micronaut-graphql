@@ -1,0 +1,109 @@
+"Marks a field that a method resolves."
+directive @resolved on FIELD_DEFINITION
+
+schema {
+    query: Root
+    mutation: Changes
+}
+
+"Not a root type: the schema names others."
+type Query {
+    id: ID!
+}
+
+"""
+A price like $5 & up, <b>not</b> a tag */ or @param.
+"""
+type Price {
+    amount: Money!
+    display: Money!
+    class: String
+    class_: String
+    hashCode: Int!
+    "The rate of {@code EUR}"
+    rate: Float!
+    flags: [[Boolean!]]!
+}
+
+type record implements Shape & Sized {
+    area(unit: Unit = CM): Float!
+    label: String!
+    size: Int!
+    parent: record
+    owner: String @resolved
+}
+
+type String_ {
+    "An interface can be a type of a field"
+    shape: Shape!
+    any: Anything
+}
+
+type List implements Sized {
+    size: Int
+    label: String!
+}
+
+"An interface with a field that has arguments, for $1"
+interface Shape {
+    area(unit: Unit = CM): Float!
+    label: String!
+}
+
+interface Sized {
+    size: Int
+}
+
+"No type implements it"
+interface Unused implements Sized {
+    size: Int
+}
+
+interface Ranked {
+    rank: Int
+}
+
+interface AlwaysRanked implements Ranked {
+    rank: Int!
+}
+
+"Anything for $1"
+union Anything = record | List | Price
+
+"The units, for $1"
+enum Unit {
+    "A centimetre, for $1"
+    CM
+    new
+    new_
+}
+
+enum java {
+    A
+}
+
+input Defaults {
+    int: Int = 1
+    unit: Unit! = CM
+    names: [String!] = ["a"]
+    nested: Defaults
+    price: Money
+}
+
+"One of them"
+input Choice @oneOf {
+    byId: ID
+    byDefaults: Defaults
+}
+
+scalar Money
+
+type Root {
+    price: Price
+    shape(choice: Choice, java: java): Shape
+    string: String_
+}
+
+type Changes {
+    save(defaults: Defaults!): Query
+}

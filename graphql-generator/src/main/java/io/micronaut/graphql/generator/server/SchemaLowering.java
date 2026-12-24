@@ -1,0 +1,303 @@
+/*
+ * Copyright 2017-2026 original authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package io.micronaut.graphql.generator.server;
+
+import graphql.language.Node;
+import graphql.schema.GraphQLCompositeType;
+import graphql.schema.GraphQLEnumType;
+import graphql.schema.GraphQLFieldDefinition;
+import graphql.schema.GraphQLImplementingType;
+import graphql.schema.GraphQLInputObjectField;
+import graphql.schema.GraphQLInputObjectType;
+import graphql.schema.GraphQLInterfaceType;
+import graphql.schema.GraphQLList;
+import graphql.schema.GraphQLNamedType;
+import graphql.schema.GraphQLObjectType;
+import graphql.schema.GraphQLScalarType;
+import graphql.schema.GraphQLSchema;
+import graphql.schema.GraphQLType;
+import graphql.schema.GraphQLTypeUtil;
+import graphql.schema.GraphQLUnionType;
+import io.micronaut.graphql.generator.GraphQLSourceException;
+import io.micronaut.graphql.generator.Problem;
+import io.micronaut.graphql.generator.model.EnumModel;
+import io.micronaut.graphql.generator.model.EnumModel.EnumValueModel;
+import io.micronaut.graphql.generator.model.FieldModel;
+import io.micronaut.graphql.generator.model.GeneratorModel;
+import io.micronaut.graphql.generator.model.InputFieldModel;
+import io.micronaut.graphql.generator.model.InputFieldModel.Presence;
+import io.micronaut.graphql.generator.model.InputModel;
+import io.micronaut.graphql.generator.model.NullabilityMode;
+import io.micronaut.graphql.generator.model.ServerModel;
+import io.micronaut.graphql.generator.model.ServerModel.AbstractModel;
+import io.micronaut.graphql.generator.model.ServerModel.ObjectModel;
+import io.micronaut.graphql.generator.model.TypeRef;
+import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Stream;
+
+/**
+ * Lowers a schema into the {@link GeneratorModel} of a server.
+ */
+final class SchemaLowering {
+
+    // the parameter slots of a method are at most 255 (JVMS 4.3.3), one of them this for a constructor
+    private static final int MAX_CONSTRUCTOR_SLOTS = 254;
+
+    private final ServerGeneratorConfig config;
+    private final GraphQLSchema schema;
+    private final String modelPackage;
+    private final JavaNames names;
+    // the types to generate, sorted by name
+    private final List<GraphQLNamedType> types;
+    private final Set<String> unmappedScalars = new HashSet<>();
+    private final Set<String> warnings = new TreeSet<>();
+    private final List<Problem> problems = new ArrayList<>();
+
+    SchemaLowering(ServerGeneratorConfig config, GraphQLSchema schema) {
+        this.config = config;
+        this.schema = schema;
+        this.modelPackage = config.packageName() + ".model";
+        this.names = new JavaNames(config.packageName(),
+            Stream.concat(ServerGeneratorConfig.DEFAULT_SCALARS.values().stream(), config.scalars().values().stream()).toList());
+        List<GraphQLObjectType> roots = Arrays.asList(schema.getQueryType(), schema.getMutationType(), schema.getSubscriptionType());
+        this.types = schema.getAllTypesAsList().stream()
+            .filter(type -> !type.getName().startsWith("__") && !(type instanceof GraphQLScalarType) && !roots.contains(type))
+            .sorted(Comparator.comparing(GraphQLNamedType::getName))
+            .toList();
+    }
+
+    /**
+     * @return the model
+     * @throws GraphQLSourceException if the schema or the configuration has problems
+     */
+    GeneratorModel lower() {
+        List<EnumModel> enums = types(GraphQLEnumType.class).map(this::lowerEnum).toList();
+        List<InputModel> inputs = types(GraphQLInputObjectType.class).map(this::lowerInput).toList();
+        List<ObjectModel> objects = types(GraphQLObjectType.class).map(this::lowerObject).toList();
+        List<AbstractModel> abstracts = types.stream()
+            .map(type -> switch (type) {
+                case GraphQLInterfaceType anInterface -> lowerInterface(anInterface);
+                case GraphQLUnionType union -> lowerUnion(union);
+                default -> null;
+            })
+            .filter(Objects::nonNull)
+            .toList();
+        checkOptions();
+        if (!problems.isEmpty()) {
+            throw new GraphQLSourceException("Unable to generate the GraphQL server:", problems);
+        }
+        return new GeneratorModel(modelPackage, false, NullabilityMode.JSPECIFY, enums, inputs, null,
+            new ServerModel(objects, abstracts));
+    }
+
+    List<String> warnings() {
+        return List.copyOf(warnings);
+    }
+
+    private <T extends GraphQLNamedType> Stream<T> types(Class<T> kind) {
+        return types.stream().filter(kind::isInstance).map(kind::cast);
+    }
+
+    private void checkOptions() {
+        config.resolverFields().stream().sorted().filter(selector -> types(GraphQLObjectType.class)
+                .noneMatch(type -> type.getFieldDefinitions().stream().anyMatch(field -> matches(selector, type, field.getName()))))
+            .forEach(selector -> problem(null, "The resolver field " + selector + " matches no field of an object type"));
+        config.inputValueFields().stream().sorted().filter(selector -> types(GraphQLInputObjectType.class)
+                .noneMatch(type -> type.getFieldDefinitions().stream().anyMatch(field -> isOmittable(type, field, Set.of(selector)))))
+            .forEach(selector -> problem(null, "The InputValue field " + selector + " matches no nullable field of an input object"));
+        config.resolverDirectives().stream().sorted().filter(directive -> schema.getDirective(directive) == null)
+            .forEach(directive -> problem(null, "The schema does not define the directive @" + directive + " of resolver fields"));
+    }
+
+    private EnumModel lowerEnum(GraphQLEnumType type) {
+        return new EnumModel(javaName(type), type.getName(), type.getDescription(), type.getValues().stream()
+            .map(value -> new EnumValueModel(JavaNames.constant(value.getName()), value.getName(), value.getDescription()))
+            .toList());
+    }
+
+    private InputModel lowerInput(GraphQLInputObjectType type) {
+        List<InputFieldModel> fields = new ArrayList<>();
+        for (GraphQLInputObjectField field : type.getFieldDefinitions()) {
+            fields.add(new InputFieldModel(new FieldModel(
+                JavaNames.member(field.getName()),
+                field.getName(),
+                typeRef(field.getType(), new Position(type.getName(), field.getName(), field.getDefinition())),
+                field.getDescription()), isOmittable(type, field, config.inputValueFields()) ? Presence.OMITTABLE : Presence.WRITE));
+        }
+        checkConstructorSize(type, fields.stream().map(InputFieldModel::field).toList(), "The schema needs an input object with fewer fields");
+        return new InputModel(javaName(type), type.getName(), type.getDescription(), fields);
+    }
+
+    private ObjectModel lowerObject(GraphQLObjectType type) {
+        List<FieldModel> fields = type.getFieldDefinitions().stream()
+            .filter(field -> !isResolved(type, field))
+            .map(field -> lowerField(type, field))
+            .toList();
+        checkConstructorSize(type, fields, "Name some of its fields in the resolver fields");
+        Stream<GraphQLUnionType> unions = types(GraphQLUnionType.class).filter(union -> union.getTypes().contains(type));
+        return new ObjectModel(javaName(type), type.getName(), type.getDescription(), fields,
+            Stream.concat(type.getInterfaces().stream(), unions).map(this::qualifiedName).toList());
+    }
+
+    private AbstractModel lowerInterface(GraphQLInterfaceType type) {
+        List<GraphQLImplementingType> subtypes = types(GraphQLImplementingType.class)
+            .filter(subtype -> subtype.getInterfaces().contains(type)).toList();
+        return new AbstractModel(javaName(type), type.getName(), type.getDescription(), false,
+            type.getFieldDefinitions().stream()
+                .filter(field -> field.getArguments().isEmpty()
+                    && subtypes.stream().allMatch(subtype -> canImplement(subtype, type, field)))
+                .map(field -> lowerField(type, field))
+                .toList(),
+            type.getInterfaces().stream().map(this::qualifiedName).toList(),
+            subtypes.stream().map(this::javaName).sorted().toList());
+    }
+
+    private AbstractModel lowerUnion(GraphQLUnionType type) {
+        return new AbstractModel(javaName(type), type.getName(), type.getDescription(), true, List.of(), List.of(),
+            type.getTypes().stream().map(this::javaName).sorted().toList());
+    }
+
+    private FieldModel lowerField(GraphQLNamedType type, GraphQLFieldDefinition field) {
+        return new FieldModel(JavaNames.member(field.getName()), field.getName(), typeRef(type, field), field.getDescription());
+    }
+
+    /**
+     * @return whether a resolver method resolves a field of an object type, so that its Java type lacks the field
+     */
+    private boolean isResolved(GraphQLObjectType type, GraphQLFieldDefinition field) {
+        return !field.getArguments().isEmpty()
+            || config.resolverFields().stream().anyMatch(selector -> matches(selector, type, field.getName()))
+            || config.resolverDirectives().stream().anyMatch(field::hasAppliedDirective);
+    }
+
+    private static boolean isOmittable(GraphQLInputObjectType type, GraphQLInputObjectField field, Set<String> selectors) {
+        return GraphQLTypeUtil.isNullable(field.getType())
+            && selectors.stream().anyMatch(selector -> matches(selector, type, field.getName()));
+    }
+
+    private static boolean matches(String selector, GraphQLNamedType type, String field) {
+        return selector.equals(type.getName() + "." + field) || selector.equals(type.getName() + ".*");
+    }
+
+    /**
+     * @return whether the Java type of a subtype can implement the accessor of a field of an interface.
+     * GraphQL lets a subtype narrow the type of a field, which Java does not for a primitive or a type argument
+     */
+    private boolean canImplement(GraphQLImplementingType subtype, GraphQLInterfaceType type, GraphQLFieldDefinition field) {
+        GraphQLFieldDefinition implementing = subtype.getFieldDefinition(field.getName());
+        if (subtype instanceof GraphQLObjectType object && isResolved(object, implementing)) {
+            return false;
+        }
+        if (GraphQLTypeUtil.unwrapNonNull(field.getType()) instanceof GraphQLCompositeType
+                || erased(typeRef(subtype, implementing)).equals(erased(typeRef(type, field)))) {
+            return true;
+        }
+        warnings.add("The Java type of the interface " + type.getName() + " lacks the field " + field.getName()
+            + ", which the Java type of " + subtype.getName() + "." + field.getName() + " cannot implement");
+        return false;
+    }
+
+    /**
+     * @return the text of a Java type without its nullability
+     */
+    private static String erased(TypeRef type) {
+        return switch (type) {
+            case TypeRef.Primitive primitive -> primitive.name();
+            case TypeRef.ClassRef classRef -> classRef.qualifiedName();
+            case TypeRef.ListRef list -> "List<" + erased(list.element()) + ">";
+        };
+    }
+
+    private String javaName(GraphQLNamedType type) {
+        return names.type(type.getName());
+    }
+
+    private String qualifiedName(GraphQLNamedType type) {
+        return modelPackage + "." + javaName(type);
+    }
+
+    private TypeRef typeRef(GraphQLNamedType type, GraphQLFieldDefinition field) {
+        return typeRef(field.getType(), new Position(type.getName(), field.getName(), field.getDefinition()));
+    }
+
+    private TypeRef typeRef(GraphQLType type, Position position) {
+        if (GraphQLTypeUtil.isNonNull(type) && GraphQLTypeUtil.unwrapNonNull(type) instanceof GraphQLScalarType scalar) {
+            String javaType = javaType(scalar, position);
+            if (JavaNames.isPrimitive(javaType)) {
+                return new TypeRef.Primitive(javaType);
+            }
+        }
+        return boxedTypeRef(type, position);
+    }
+
+    private TypeRef boxedTypeRef(GraphQLType type, Position position) {
+        boolean nullable = GraphQLTypeUtil.isNullable(type);
+        return switch (GraphQLTypeUtil.unwrapNonNull(type)) {
+            case GraphQLList list -> new TypeRef.ListRef(boxedTypeRef(list.getWrappedType(), position), nullable);
+            case GraphQLScalarType scalar -> new TypeRef.ClassRef(JavaNames.box(javaType(scalar, position)), false, nullable);
+            case GraphQLNamedType named -> new TypeRef.ClassRef(qualifiedName(named), false, nullable);
+            default -> throw new IllegalStateException("Unexpected type " + GraphQLTypeUtil.simplePrint(type));
+        };
+    }
+
+    private String javaType(GraphQLScalarType scalar, Position position) {
+        String javaType = Stream.of(config.scalars().get(position.coordinates()), config.scalars().get(scalar.getName()),
+                ServerGeneratorConfig.DEFAULT_SCALARS.get(scalar.getName()))
+            .filter(Objects::nonNull).findFirst().orElse(null);
+        if (javaType != null) {
+            return javaType;
+        }
+        if (unmappedScalars.add(scalar.getName())) {
+            problem(position.definition(), "The scalar " + scalar.getName() + " of " + position.coordinates()
+                + " has no Java type. Configure one for " + scalar.getName() + " in the scalars");
+        }
+        return "java.lang.Object";
+    }
+
+    private void checkConstructorSize(GraphQLNamedType type, List<FieldModel> components, String advice) {
+        int slots = 0;
+        for (FieldModel component : components) {
+            slots += component.type() instanceof TypeRef.Primitive(String name) && ("long".equals(name) || "double".equals(name)) ? 2 : 1;
+        }
+        if (slots > MAX_CONSTRUCTOR_SLOTS) {
+            problem(type.getDefinition(), "The record of " + type.getName() + " would need " + slots + " constructor parameter slots, more than the "
+                + MAX_CONSTRUCTOR_SLOTS + " the JVM allows (two for a long or a double). " + advice);
+        }
+    }
+
+    private void problem(@Nullable Node<?> definition, String message) {
+        problems.add(Problem.of(definition == null ? null : definition.getSourceLocation(), null, message));
+    }
+
+    /**
+     * The field that uses a type.
+     */
+    private record Position(String type, String field, @Nullable Node<?> definition) {
+
+        String coordinates() {
+            return type + "." + field;
+        }
+    }
+}
