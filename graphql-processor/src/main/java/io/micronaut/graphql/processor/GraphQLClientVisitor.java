@@ -235,19 +235,16 @@ public final class GraphQLClientVisitor implements TypeElementVisitor<Object, Ob
         if (result == null) {
             return;
         }
-        // a document of several operations names the one to run
-        String sentName = operations.size() > 1 ? operation.getName() : null;
         List<String> allHeaders = mergeHeaders(classHeaders, collectHeaders(method));
         String sha256 = sha256(document);
         boolean defer = hasIncrementalDirective(parsed, operation, List.of());
         boolean streamsElements = defer && result.elements() && !hasIncrementalDirective(parsed, operation, result.path());
         method.annotate(PREPARED_OPERATION, builder -> {
             builder.member("document", document);
-            if (sentName != null) {
-                builder.member("operationName", sentName);
-            }
             if (operation.getName() != null) {
-                builder.member("name", operation.getName());
+                builder.member("operationName", operation.getName());
+                // a document of several operations names the one to run
+                builder.member("sendOperationName", operations.size() > 1);
             }
             builder.member("type", operation.getOperation().name().toLowerCase(Locale.ROOT));
             builder.member("variables", result.variables().toArray(String[]::new));

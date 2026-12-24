@@ -149,7 +149,7 @@ snippet::io.micronaut.graphql.docs.BranchClientConfiguration,io.micronaut.graphq
 <1> Applies the filter to this client, and to no other. On a method, it applies to that operation alone.
 <2> The configuration of the HTTP client.
 
-A filter can tell the operations apart: the client sets the type of each, `query`, `mutation` or `subscription`, and the name that its document gives it, on the request as attributes, under the names in api:graphql.client.GraphQLClientAttributes[]. An anonymous operation has no name.
+A filter can tell the operations that are sent over HTTP apart: the client sets the type of each, `query`, `mutation` or `subscription`, and the name that its document gives it, on the request as attributes, under the names in api:graphql.client.GraphQLClientAttributes[]. An anonymous operation has no name.
 
 snippet::io.micronaut.graphql.docs.OperationFilter[project-base="docs-examples/client", tags="clazz"]
 
