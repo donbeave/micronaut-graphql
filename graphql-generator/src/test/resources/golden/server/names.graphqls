@@ -4,6 +4,7 @@ directive @resolved on FIELD_DEFINITION
 schema {
     query: Root
     mutation: Changes
+    subscription: Events
 }
 
 "Not a root type: the schema names others."
@@ -30,6 +31,8 @@ type record implements Shape & Sized {
     label: String!
     size: Int!
     parent: record
+    "An argument with the name of the parameter of the object, for $1"
+    scaled(source: Float!, source_: Float): record!
     owner: String @resolved
 }
 
@@ -106,4 +109,10 @@ type Root {
 
 type Changes {
     save(defaults: Defaults!): Query
+}
+
+type Events {
+    "Values that are no objects"
+    ticks(every: Int! = 1): Int!
+    new: String
 }

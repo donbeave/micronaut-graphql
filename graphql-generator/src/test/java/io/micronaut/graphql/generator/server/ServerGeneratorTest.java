@@ -71,6 +71,8 @@ class ServerGeneratorTest {
         assertTrue(author.contains("List<Types.Book> books"), author);
         String input = Fixtures.read(dir.resolve("out/example/model/NewBookDto.java"));
         assertTrue(input.contains("Types.Genre genre"), input);
+        String resolver = Fixtures.read(dir.resolve("out/example/resolver/BookResolver.java"));
+        assertTrue(resolver.contains("String title(@Source Types.Book source, @Argument(\"short\") @Nullable Boolean short_)"), resolver);
         assertCompiles();
     }
 
@@ -95,7 +97,7 @@ class ServerGeneratorTest {
         Path schema = Fixtures.write(dir, "schema.graphqls", """
             type Query { node: Node hit: Hit thing: Thing add(book: NewBook!): Book }
             interface Node { id: ID! }
-            type Book implements Node { id: ID! genre: Genre! }
+            type Book implements Node { id: ID! genre: Genre! title(short: Boolean): String! }
             type Author implements Node { id: ID! books: [Book!]! }
             union Hit = Book | Author
             union Thing = Author | Shelf
@@ -214,6 +216,17 @@ class ServerGeneratorTest {
         assertTrue(Files.notExists(model.resolve("A.java")));
         assertTrue(Files.exists(model.resolve("B.java")));
         assertTrue(Files.exists(own));
+    }
+
+    @Test
+    void resolverInterfacesOfOneName() {
+        assertProblems("""
+            type Query { book: Book }
+            type Book { id(short: Boolean): ID }
+            type BookQuery { id(short: Boolean): ID }
+            """, Map.of(), Set.of(), Set.of(), Set.of(),
+            "The resolver interfaces of the type BookQuery and Query.book would both have the name BookQueryResolver."
+                + " Rename one of them in the schema");
     }
 
     private void assertInvalid(String message, Map<String, String> scalars, Set<String> resolverFields) {

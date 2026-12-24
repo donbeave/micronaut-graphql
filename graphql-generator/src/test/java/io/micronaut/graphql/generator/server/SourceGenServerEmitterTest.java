@@ -27,7 +27,7 @@ class SourceGenServerEmitterTest {
         FieldModel id = new FieldModel("id", "id", new TypeRef.ClassRef("java.lang.String", false, false), null);
         Map<String, String> files = emitter.emit(model(new ServerModel(
                 List.of(new ObjectModel("Book", "Book", null, List.of(id), List.of("example.Node"))),
-                List.of(new AbstractModel("Node", "Node", null, false, List.of(id), List.of(), List.of("Book")))))).stream()
+                List.of(new AbstractModel("Node", "Node", null, false, List.of(id), List.of(), List.of("Book"))), List.of()))).stream()
             .collect(Collectors.toMap(SourceFile::fileName, SourceFile::content));
 
         assertEquals(3, files.size());

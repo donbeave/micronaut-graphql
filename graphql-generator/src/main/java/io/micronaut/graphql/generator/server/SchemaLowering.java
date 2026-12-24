@@ -41,9 +41,12 @@ import io.micronaut.graphql.generator.model.InputFieldModel;
 import io.micronaut.graphql.generator.model.InputFieldModel.Presence;
 import io.micronaut.graphql.generator.model.InputModel;
 import io.micronaut.graphql.generator.model.NullabilityMode;
+import io.micronaut.graphql.generator.model.OperationKind;
 import io.micronaut.graphql.generator.model.ServerModel;
 import io.micronaut.graphql.generator.model.ServerModel.AbstractModel;
+import io.micronaut.graphql.generator.model.ServerModel.ContractModel;
 import io.micronaut.graphql.generator.model.ServerModel.ObjectModel;
+import io.micronaut.graphql.generator.model.ServerModel.ResolverModel;
 import io.micronaut.graphql.generator.model.TypeRef;
 import org.jspecify.annotations.Nullable;
 
@@ -53,6 +56,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -72,6 +76,7 @@ final class SchemaLowering {
     private final ServerGeneratorConfig config;
     private final GraphQLSchema schema;
     private final String modelPackage;
+    private final String resolverPackage;
     private final JavaNames names;
     // sorted by name, without the scalars and the root types
     private final List<GraphQLNamedType> types;
@@ -83,6 +88,7 @@ final class SchemaLowering {
         this.config = config;
         this.schema = schema;
         this.modelPackage = config.packageName() + ".model";
+        this.resolverPackage = config.packageName() + ".resolver";
         this.names = new JavaNames(config.packageName(),
             Stream.of(ServerGeneratorConfig.DEFAULT_SCALARS, config.scalars(), config.typeMappings())
                 .flatMap(javaTypes -> javaTypes.values().stream()).toList());
@@ -109,13 +115,14 @@ final class SchemaLowering {
             })
             .filter(Objects::nonNull)
             .toList();
+        List<ContractModel> contracts = lowerContracts();
         checkOptions();
         checkCycles();
         if (!problems.isEmpty()) {
             throw new GraphQLSourceException("Unable to generate the GraphQL server:", problems);
         }
         return new GeneratorModel(modelPackage, false, NullabilityMode.JSPECIFY, enums, inputs, null,
-            new ServerModel(objects, abstracts));
+            new ServerModel(objects, abstracts, contracts));
     }
 
     List<String> warnings() {
@@ -267,6 +274,70 @@ final class SchemaLowering {
             javaNames.add(javaName(subtype));
         });
         return javaNames.stream().sorted().toList();
+    }
+
+    private List<ContractModel> lowerContracts() {
+        List<ContractModel> contracts = new ArrayList<>();
+        // also for the classes of the application
+        types(GraphQLObjectType.class).forEach(type -> {
+            TypeRef source = new TypeRef.ClassRef(qualifiedName(type), false, false);
+            List<ResolverModel> resolvers = type.getFieldDefinitions().stream()
+                .filter(field -> isResolved(type, field))
+                .map(field -> new ResolverModel(null, source, lowerField(type, field), lowerArguments(type, field)))
+                .toList();
+            if (!resolvers.isEmpty()) {
+                contracts.add(contract(type.getName(), type, resolvers));
+            }
+        });
+        lowerRoot(OperationKind.QUERY, "Query", schema.getQueryType(), contracts);
+        lowerRoot(OperationKind.MUTATION, "Mutation", schema.getMutationType(), contracts);
+        lowerRoot(OperationKind.SUBSCRIPTION, "Subscription", schema.getSubscriptionType(), contracts);
+        // a case-insensitive file system does not tell names apart that differ only in case
+        Map<String, ContractModel> byFoldedName = new TreeMap<>();
+        for (ContractModel contract : contracts) {
+            ContractModel other = byFoldedName.putIfAbsent(contract.javaName().toLowerCase(Locale.ROOT), contract);
+            if (other != null) {
+                problem(null, "The resolver interfaces of " + resolved(other) + " and " + resolved(contract) + " would both have the name "
+                    + contract.javaName() + ". Rename one of them in the schema");
+            }
+        }
+        return List.copyOf(byFoldedName.values());
+    }
+
+    private void lowerRoot(OperationKind kind, String suffix, @Nullable GraphQLObjectType type, List<ContractModel> contracts) {
+        if (type == null) {
+            return;
+        }
+        for (GraphQLFieldDefinition field : type.getFieldDefinitions()) {
+            FieldModel model = lowerField(type, field);
+            if (kind == OperationKind.SUBSCRIPTION) {
+                // the type argument of a publisher
+                Position position = new Position(type.getName(), field.getName(), field.getDefinition());
+                model = new FieldModel(model.javaName(), model.graphQLName(), boxedTypeRef(field.getType(), position), model.description());
+            }
+            contracts.add(contract(field.getName() + suffix, type, List.of(
+                new ResolverModel(kind, null, model, lowerArguments(type, field)))));
+        }
+    }
+
+    private ContractModel contract(String name, GraphQLObjectType type, List<ResolverModel> resolvers) {
+        return new ContractModel(resolverPackage, Character.toUpperCase(name.charAt(0)) + name.substring(1) + "Resolver",
+            type.getName(), resolvers);
+    }
+
+    private static String resolved(ContractModel contract) {
+        ResolverModel first = contract.resolvers().getFirst();
+        return first.root() == null ? "the type " + contract.graphQLType() : contract.graphQLType() + "." + first.field().graphQLName();
+    }
+
+    private List<InputFieldModel> lowerArguments(GraphQLObjectType type, GraphQLFieldDefinition field) {
+        return field.getArguments().stream()
+            .map(argument -> new InputFieldModel(new FieldModel(
+                JavaNames.member(argument.getName()),
+                argument.getName(),
+                typeRef(argument.getType(), new Position(type.getName() + "." + field.getName(), argument.getName(), argument.getDefinition())),
+                argument.getDescription()), Presence.WRITE))
+            .toList();
     }
 
     private FieldModel lowerField(GraphQLNamedType type, GraphQLFieldDefinition field) {

@@ -47,7 +47,7 @@ public interface SourceEmitter {
      * has to replace it in the references to them, also in those to their nested types.</p>
      *
      * @param model the model
-     * @return the files, in the package of the model or its subpackages
+     * @return the files, in the package of the model or its subpackages, or in the packages of the contracts of a server
      * @throws IllegalArgumentException if the model lacks the part that the style writes, such as
      *                                  {@link GeneratorModel#client()}
      */

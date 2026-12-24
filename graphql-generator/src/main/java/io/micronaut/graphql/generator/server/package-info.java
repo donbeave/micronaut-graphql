@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 /**
- * Generates the Java types of a server from its schema.
+ * Generates the Java types of a server, and the interfaces of its resolvers, from its schema.
  *
  * @since 6.0.0
  */

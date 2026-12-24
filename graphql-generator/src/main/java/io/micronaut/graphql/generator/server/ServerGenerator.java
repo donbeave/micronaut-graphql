@@ -29,8 +29,9 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * Generates the Java types of a server from its schema: a record per object type and input object, a sealed interface
- * per interface and union, and an enum per enum. A {@link SourceEmitter} whose target is a server can write them in
+ * Generates the Java types of a server from its schema, and the interfaces of its resolvers: a record per object type and input object, a sealed interface
+ * per interface and union, and an enum per enum. The resolvers implement an interface per root field, and one per object
+ * type that has fields which its record lacks. The annotation processor checks them as it does all resolvers. A {@link SourceEmitter} whose target is a server can write them in
  * another style.
  *
  * <p>The output is deterministic: the same schema always produces the same files.</p>

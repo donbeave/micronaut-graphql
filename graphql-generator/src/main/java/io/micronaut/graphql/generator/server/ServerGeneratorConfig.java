@@ -31,8 +31,10 @@ import java.util.TreeMap;
  *
  * @param schemaSources      the SDL files and directories
  * @param outputDirectory    the directory to write the Java sources to
- * @param packageName        the package of the generation: the types are in its subpackage {@code model}
- * @param scalars            the Java types of scalars, by scalar name or {@code Type.field}, in addition to
+ * @param packageName        the package of the generation: the types are in its subpackage {@code model}, and
+ *                           the interfaces of the resolvers in {@code resolver}
+ * @param scalars            the Java types of scalars, by scalar name, {@code Type.field} or
+ *                           {@code Type.field.argument}, in addition to
  *                           {@link #DEFAULT_SCALARS}: a primitive, or the qualified name of a class
  * @param typeMappings       the classes of the application to use for types of the schema, by GraphQL name, instead of
  *                           generating them: the qualified name of a class. An interface or union needs one when a

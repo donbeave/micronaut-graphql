@@ -392,7 +392,7 @@ java -cp micronaut-graphql-generator.jar:graphql-java.jar:... io.micronaut.graph
 
 The commands are `validate`, `diff`, `update-baseline` and `generate-client`, with the options `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars` and `--style <name>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
 
-The experimental command `generate-server` writes the Java types of a server from its schema, for a server that starts from the schema: a record for each object type and input object, a sealed interface for each interface and union, and an enum for each enum, in the subpackage `model` of `--package`. The build plugins have no task or goal for it yet.
+The experimental command `generate-server` writes the Java types of a server from its schema, for a server that starts from the schema: a record for each object type and input object, a sealed interface for each interface and union, and an enum for each enum, in the subpackage `model` of `--package`. The subpackage `resolver` has an interface for each root field, such as `BookQueryResolver`, and one for each object type with fields that its record lacks, such as `BookResolver`. The methods have the annotations of <<annotated-resolvers, annotated resolvers>>, which their implementations inherit: a `@GraphQLApi` bean implements any number of the interfaces, and the annotation processor reports the fields that nothing resolves. A query and a mutation field of the same name and arguments need two beans. The build plugins have no task or goal for it yet.
 
 [source,bash]
 ----

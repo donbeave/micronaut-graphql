@@ -21,14 +21,16 @@ import org.jspecify.annotations.Nullable;
 import java.util.List;
 
 /**
- * The output types of a server. The root types are not among them, as they have no value.
+ * The output types of a server, and the interfaces of its resolvers. The root types have no value, so they are not
+ * among the object types.
  *
  * @param objects   the object types, sorted by GraphQL name
  * @param abstracts the interfaces and unions, sorted by GraphQL name
+ * @param contracts the interfaces that the resolvers implement, sorted by Java name
  * @since 6.0.0
  */
 @Experimental
-public record ServerModel(List<ObjectModel> objects, List<AbstractModel> abstracts) {
+public record ServerModel(List<ObjectModel> objects, List<AbstractModel> abstracts, List<ContractModel> contracts) {
 
     /**
      * Copies the lists.
@@ -36,6 +38,7 @@ public record ServerModel(List<ObjectModel> objects, List<AbstractModel> abstrac
     public ServerModel {
         objects = List.copyOf(objects);
         abstracts = List.copyOf(abstracts);
+        contracts = List.copyOf(contracts);
     }
 
     /**
@@ -92,6 +95,48 @@ public record ServerModel(List<ObjectModel> objects, List<AbstractModel> abstrac
             fields = List.copyOf(fields);
             supertypes = List.copyOf(supertypes);
             subtypes = List.copyOf(subtypes);
+        }
+    }
+
+    /**
+     * An interface that a resolver implements: that of a root field, or that of the fields of an object type.
+     *
+     * @param packageName the package of the interface
+     * @param javaName    the simple name of the interface
+     * @param graphQLType the name of the type that has the fields, which is a root type for a root field
+     * @param resolvers   the methods, at least one
+     */
+    public record ContractModel(String packageName, String javaName, String graphQLType, List<ResolverModel> resolvers) {
+
+        /**
+         * Copies the list.
+         */
+        public ContractModel {
+            resolvers = List.copyOf(resolvers);
+        }
+    }
+
+    /**
+     * A method that resolves a field.
+     *
+     * @param root      the kind of operation that a root field belongs to, or {@code null} for a field of an object type.
+     *                  A method of a subscription returns a publisher of the type of the field, which is no primitive
+     * @param source    the type of the object that has the field, or {@code null} for a root field
+     * @param field     the field
+     * @param arguments the arguments of the field in the order of the schema
+     */
+    public record ResolverModel(
+        @Nullable OperationKind root,
+        @Nullable TypeRef source,
+        FieldModel field,
+        List<InputFieldModel> arguments
+    ) {
+
+        /**
+         * Copies the list.
+         */
+        public ResolverModel {
+            arguments = List.copyOf(arguments);
         }
     }
 }

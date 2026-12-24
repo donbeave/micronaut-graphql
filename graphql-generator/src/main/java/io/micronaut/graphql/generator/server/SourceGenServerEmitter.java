@@ -23,9 +23,12 @@ import io.micronaut.graphql.generator.model.GeneratorModel;
 import io.micronaut.graphql.generator.model.InputFieldModel;
 import io.micronaut.graphql.generator.model.InputFieldModel.Presence;
 import io.micronaut.graphql.generator.model.InputModel;
+import io.micronaut.graphql.generator.model.OperationKind;
 import io.micronaut.graphql.generator.model.ServerModel;
 import io.micronaut.graphql.generator.model.ServerModel.AbstractModel;
+import io.micronaut.graphql.generator.model.ServerModel.ContractModel;
 import io.micronaut.graphql.generator.model.ServerModel.ObjectModel;
+import io.micronaut.graphql.generator.model.ServerModel.ResolverModel;
 import io.micronaut.graphql.generator.model.SourceEmitter;
 import io.micronaut.graphql.generator.model.SourceFile;
 import io.micronaut.graphql.generator.model.SourceTarget;
@@ -37,6 +40,7 @@ import io.micronaut.sourcegen.model.EnumDef;
 import io.micronaut.sourcegen.model.InterfaceDef;
 import io.micronaut.sourcegen.model.MethodDef;
 import io.micronaut.sourcegen.model.ObjectDef;
+import io.micronaut.sourcegen.model.ParameterDef;
 import io.micronaut.sourcegen.model.PropertyDef;
 import io.micronaut.sourcegen.model.RecordDef;
 import io.micronaut.sourcegen.model.TypeDef;
@@ -50,11 +54,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Writes the Java types of a server as records, sealed interfaces and enums, with Micronaut SourceGen.
+ * Writes the Java types of a server as records, sealed interfaces and enums, and its contracts as interfaces, with Micronaut SourceGen.
  */
 final class SourceGenServerEmitter implements SourceEmitter {
 
-    private static final String GRAPHQL_NAME = "io.micronaut.graphql.annotation.GraphQLName";
+    private static final String ANNOTATIONS = "io.micronaut.graphql.annotation.";
+    private static final String GRAPHQL_NAME = ANNOTATIONS + "GraphQLName";
+    private static final ClassTypeDef PUBLISHER = ClassTypeDef.of("org.reactivestreams.Publisher");
     private static final ClassTypeDef INPUT_VALUE = ClassTypeDef.of("io.micronaut.graphql.InputValue");
     private static final AnnotationDef INTROSPECTED = annotation("io.micronaut.core.annotation.Introspected");
     private static final AnnotationDef NULLABLE = annotation("org.jspecify.annotations.Nullable");
@@ -84,6 +90,9 @@ final class SourceGenServerEmitter implements SourceEmitter {
         model.inputs().forEach(type -> files.add(file(packageName, type.javaName(), inputSource(packageName, type))));
         server.objects().forEach(type -> files.add(file(packageName, type.javaName(), objectSource(packageName, type))));
         server.abstracts().forEach(type -> files.add(file(packageName, type.javaName(), abstractSource(packageName, type))));
+        server.contracts().stream().map(ContractModel::packageName).distinct()
+            .forEach(name -> files.add(new SourceFile(name, "package-info.java", JavaText.nullMarkedPackage(name))));
+        server.contracts().forEach(contract -> files.add(file(contract.packageName(), contract.javaName(), contractSource(contract))));
         return files;
     }
 
@@ -171,6 +180,58 @@ final class SourceGenServerEmitter implements SourceEmitter {
     private static String permits(String source, List<String> subtypes) {
         int brace = source.indexOf('{', source.indexOf("\npublic sealed interface "));
         return source.substring(0, brace).stripTrailing() + " permits " + String.join(", ", subtypes) + " " + source.substring(brace);
+    }
+
+    private String contractSource(ContractModel contract) {
+        ResolverModel first = contract.resolvers().getFirst();
+        InterfaceDef.InterfaceDefBuilder builder = InterfaceDef.builder(contract.packageName() + "." + contract.javaName())
+            .addModifiers(Modifier.PUBLIC)
+            .addJavadoc(first.root() == null
+                ? "The resolvers of the fields of {@code " + contract.graphQLType() + "}."
+                : "The resolver of {@code " + contract.graphQLType() + "." + first.field().graphQLName() + "}.");
+        contract.resolvers().forEach(resolver -> builder.addMethod(resolverMethod(resolver)));
+        return render(builder.build());
+    }
+
+    private static MethodDef resolverMethod(ResolverModel resolver) {
+        FieldModel field = resolver.field();
+        AnnotationDef.AnnotationDefBuilder annotation = AnnotationDef.builder(ClassTypeDef.of(ANNOTATIONS + switch (resolver.root()) {
+            case QUERY -> "Query";
+            case MUTATION -> "Mutation";
+            case SUBSCRIPTION -> "Subscription";
+            case null -> "Field";
+        }));
+        if (!field.javaName().equals(field.graphQLName())) {
+            annotation.addMember("value", field.graphQLName());
+        }
+        TypeDef type = typeDef(field.type());
+        MethodDef.MethodDefBuilder method = MethodDef.builder(field.javaName())
+            .addModifiers(Modifier.PUBLIC, Modifier.ABSTRACT)
+            .addAnnotation(annotation.build())
+            .returns(resolver.root() == OperationKind.SUBSCRIPTION ? TypeDef.parameterized(PUBLISHER, type) : type);
+        if (field.description() != null) {
+            // the Javadoc of a method is a format to SourceGen, that of a type is not
+            method.addJavadoc(JavaText.javadoc(field.description()));
+        }
+        if (resolver.source() != null) {
+            String name = "source";
+            while (isArgument(resolver, name)) {
+                name += "_";
+            }
+            method.addParameter(ParameterDef.builder(name, typeDef(resolver.source())).addAnnotation(annotation(ANNOTATIONS + "Source")).build());
+        }
+        for (InputFieldModel argument : resolver.arguments()) {
+            // always with the name, so that neither the compiler option -parameters nor the implementation matters
+            method.addParameter(ParameterDef.builder(argument.field().javaName(), typeDef(argument.field().type()))
+                .addAnnotation(AnnotationDef.builder(ClassTypeDef.of(ANNOTATIONS + "Argument"))
+                    .addMember("value", argument.field().graphQLName()).build())
+                .build());
+        }
+        return method.build();
+    }
+
+    private static boolean isArgument(ResolverModel resolver, String name) {
+        return resolver.arguments().stream().anyMatch(argument -> argument.field().javaName().equals(name));
     }
 
     private static TypeDef typeDef(TypeRef type) {
