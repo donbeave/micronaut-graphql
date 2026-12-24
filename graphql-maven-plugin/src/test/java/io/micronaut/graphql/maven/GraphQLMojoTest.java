@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -385,6 +386,46 @@ class GraphQLMojoTest {
         mojo.failOnUnmappedScalars = false;
         write("src/main/graphql/book.graphql", "query GetBook { book(id: 1) { nope } }");
         assertThrows(MojoFailureException.class, mojo::execute);
+    }
+
+    @Test
+    void generatesTheServerAndDeletesStaleSources() throws Exception {
+        write("src/main/resources/graphql/schema.graphqls", "type Query { shelf: Shelf }\ntype Shelf { name: String! }\ntype Label { a: String }\n");
+        GenerateServerMojo mojo = generateServer();
+
+        mojo.execute();
+
+        Path model = dir.resolve("target/generated-sources/graphql-server/graphql/server/model");
+        assertTrue(Files.isRegularFile(model.resolve("Label.java")));
+        assertEquals(List.of(mojo.getOutputDirectory().getAbsolutePath()), mojo.getProject().getCompileSourceRoots());
+
+        write("src/main/resources/graphql/schema.graphqls", "type Query { shelf: Shelf }\ntype Shelf { name: String! }\n");
+        mojo.execute();
+        assertFalse(Files.exists(model.resolve("Label.java")));
+
+        write("target/generated-sources/graphql-server/Helper.java", "class Helper {}\n");
+        Files.delete(dir.resolve("src/main/resources/graphql/schema.graphqls"));
+        mojo.execute();
+        assertFalse(Files.exists(model.resolve("Shelf.java")));
+        assertTrue(Files.isRegularFile(dir.resolve("target/generated-sources/graphql-server/Helper.java")));
+    }
+
+    @Test
+    void generateServerFailsForWrongOptions() throws Exception {
+        write("src/main/resources/graphql/schema.graphqls", "type Query { shelf: String }\n");
+        GenerateServerMojo mojo = generateServer();
+        mojo.resolverFields = Set.of("Query");
+
+        MojoFailureException failure = assertThrows(MojoFailureException.class, mojo::execute);
+
+        assertTrue(failure.getMessage().contains("Invalid resolver field"), failure.getMessage());
+    }
+
+    private GenerateServerMojo generateServer() {
+        GenerateServerMojo mojo = new GenerateServerMojo();
+        configure(mojo);
+        mojo.outputDirectory = dir.resolve("target/generated-sources/graphql-server").toFile();
+        return mojo;
     }
 
     @Test

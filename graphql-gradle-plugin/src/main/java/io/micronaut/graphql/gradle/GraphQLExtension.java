@@ -48,6 +48,7 @@ public abstract class GraphQLExtension {
 
     private final ObjectFactory objects;
     private final GraphQLClientExtension client;
+    private final GraphQLServerExtension server;
     private FileCollection defaultSchemaFiles;
 
     /**
@@ -57,6 +58,7 @@ public abstract class GraphQLExtension {
     public GraphQLExtension(ObjectFactory objects) {
         this.objects = objects;
         client = objects.newInstance(GraphQLClientExtension.class);
+        server = objects.newInstance(GraphQLServerExtension.class);
     }
 
     /**
@@ -126,6 +128,25 @@ public abstract class GraphQLExtension {
     }
 
     /**
+     * @return the server generation settings
+     * @since 6.0.0
+     */
+    public GraphQLServerExtension getServer() {
+        return server;
+    }
+
+    /**
+     * Turns the server generation on, unless {@link GraphQLServerExtension#getEnabled()} is set, and configures it.
+     *
+     * @param action the configuration
+     * @since 6.0.0
+     */
+    public void server(Action<? super GraphQLServerExtension> action) {
+        server.getEnabled().convention(true);
+        action.execute(server);
+    }
+
+    /**
      * Reads the schema from the SDL file the annotation processor generates from the {@code @GraphQLApi}
      * classes of the project ({@link #getGeneratedSchemaPath()} in {@link #getClassesDirectories()}), so the
      * tasks that read the schema run after the compilation. The client generation keeps reading
@@ -139,19 +160,24 @@ public abstract class GraphQLExtension {
         ConfigurableFileCollection generated = objects.fileCollection();
         generated.from(pattern.map(path -> directories.getAsFileTree().matching(filter -> filter.include(path))));
         generated.builtBy(directories);
-        // the client reads the schema files of the extension unless set otherwise: it keeps the default ones
-        // instead of the generated schema, and the files given explicitly, which may be another API's schema
+        // the client and the server read the schema files of the extension unless set otherwise: they keep the
+        // default ones instead of the generated schema, and the files given explicitly, which may be another API's
         ConfigurableFileCollection schemaFiles = getSchemaFiles();
-        List<Object> clientSchemaFiles = new ArrayList<>(client.getSchemaFiles().getFrom());
-        if (defaultSchemaFiles != null && clientSchemaFiles.contains(schemaFiles)) {
-            clientSchemaFiles.replaceAll(files -> files == schemaFiles ? defaultSchemaFiles : files);
-            client.getSchemaFiles().setFrom(clientSchemaFiles);
-        }
+        keepDefaultSchemaFiles(client.getSchemaFiles(), schemaFiles);
+        keepDefaultSchemaFiles(server.getSchemaFiles(), schemaFiles);
         schemaFiles.setFrom(generated);
     }
 
+    private void keepDefaultSchemaFiles(ConfigurableFileCollection files, ConfigurableFileCollection schemaFiles) {
+        List<Object> sources = new ArrayList<>(files.getFrom());
+        if (defaultSchemaFiles != null && sources.contains(schemaFiles)) {
+            sources.replaceAll(source -> source == schemaFiles ? defaultSchemaFiles : source);
+            files.setFrom(sources);
+        }
+    }
+
     /**
-     * Sets the default schema files, which the client generation keeps in code-first mode.
+     * Sets the default schema files, which the client and server generation keep in code-first mode.
      *
      * @param files the default schema files
      */
