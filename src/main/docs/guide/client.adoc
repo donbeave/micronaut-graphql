@@ -213,10 +213,10 @@ In Kotlin, a query or a subscription may also return a `Flow`:
 [source,kotlin]
 ----
 @GraphQLOperation("{ books { id title pages } }")
-fun books(): Flow<Book>
+fun booksFlow(): Flow<Book>
 
 @GraphQLOperation("subscription (\$count: Int!) { ticks(count: \$count) }")
-fun ticks(count: Int): Flow<Int>
+fun ticksFlow(count: Int): Flow<Int>
 ----
 
 A `Flow` needs the Kotlin runtime of Micronaut, which converts a `Publisher` to it. Without this dependency, the build passes and the call fails:
