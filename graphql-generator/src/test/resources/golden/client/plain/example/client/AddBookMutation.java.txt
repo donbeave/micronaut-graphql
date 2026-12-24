@@ -3,6 +3,7 @@ package example.client;
 
 import java.lang.Object;
 import java.lang.String;
+import java.time.LocalDate;
 
 /**
  * The data of the {@code AddBook} mutation.
@@ -46,7 +47,7 @@ public record AddBookMutation(
       Genre genre,
       Object price,
       String toString_,
-      Object updated
+      LocalDate updated
   ) {
   }
 }

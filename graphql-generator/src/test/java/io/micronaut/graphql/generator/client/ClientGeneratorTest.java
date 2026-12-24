@@ -924,6 +924,27 @@ class ClientGeneratorTest {
     }
 
     @Test
+    void aFailedRunReportsTheProblemsOfAnAnonymousOperationAndTheWarnings() {
+        Fixtures.write(dir, "schema.graphqls", """
+            scalar Stamp
+            type Query { at: Stamp }
+            """);
+        Fixtures.write(dir, "ops/at.graphql", "{ at }");
+        Fixtures.write(dir, "ops/unused.graphql", "fragment Unused on Query { at }");
+        ClientGeneratorConfig config = new ClientGeneratorConfig(
+            List.of(dir.resolve("schema.graphqls")), List.of(dir.resolve("ops")),
+            dir.resolve("out"), "example.client", false, Map.of(), dir, NullabilityMode.JSPECIFY, true,
+            ClientGeneratorConfig.DEFAULT_STYLE, false);
+
+        GraphQLSourceException e = assertThrows(GraphQLSourceException.class, () -> ClientGenerator.generate(config));
+
+        assertEquals(2, e.getProblems().size(), e.getMessage());
+        assertTrue(e.getMessage().contains("ops/at.graphql:1:1: Anonymous operation"), e.getMessage());
+        assertTrue(e.getMessage().contains("The scalar Stamp has no Java type mapping"), e.getMessage());
+        assertTrue(e.getMessage().startsWith("warning: ops/unused.graphql:1:1: "), e.getMessage());
+    }
+
+    @Test
     void invalidOrAnonymousOperationsFail() {
         Fixtures.write(dir, "schema.graphqls", Fixtures.SCHEMA);
         Fixtures.write(dir, "ops/ops.graphql", "{ book(id: \"1\") { id } }\nquery Bad { book(id: \"1\") { nope } }\n");

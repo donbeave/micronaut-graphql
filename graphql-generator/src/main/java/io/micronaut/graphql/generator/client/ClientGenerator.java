@@ -96,6 +96,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -135,6 +136,7 @@ public final class ClientGenerator {
     private static final GeneratedSources SOURCES = new GeneratedSources(GENERATED_MARKER, "client",
         "rename the operation or type, move the file, or generate the client into another package");
     private static final String SERDEABLE = "Serdeable";
+    private static final String GENERATION_FAILED = "Unable to generate the GraphQL client:";
     // a record component must not have the name of these methods of Object (JLS 8.10.1)
     private static final Set<String> FORBIDDEN_COMPONENTS = Set.of(
         "clone", "finalize", "getClass", "hashCode", "notify", "notifyAll", "toString", "wait"
@@ -268,10 +270,12 @@ public final class ClientGenerator {
         OperationLoader.Validation validation = OperationLoader.validate(schema, document);
         // invalid operations cannot be lowered; the unsupported ones are reported with what lowering finds
         if (!validation.invalid().isEmpty()) {
-            throw new GraphQLSourceException("Invalid GraphQL operations:", validation.problems());
+            throw new GraphQLSourceException(withWarnings("Invalid GraphQL operations:",
+                validation.warnings().stream().map(Problem::format).toList()), validation.problems());
         }
         List<OperationDefinition> operations = document.getDefinitionsOfType(OperationDefinition.class).stream()
-            .filter(operation -> operation.getName() != null)
+            // the generation fails for an anonymous operation: a name lets it be lowered, to find its other problems
+            .map(operation -> operation.getName() != null ? operation : operation.transform(builder -> builder.name("Anonymous")))
             .toList();
         Map<String, FragmentDefinition> fragments = new TreeMap<>();
         document.getDefinitionsOfType(FragmentDefinition.class).forEach(fragment -> fragments.put(fragment.getName(), fragment));
@@ -370,14 +374,24 @@ public final class ClientGenerator {
             List.copyOf(inputModels.values()),
             new ClientModel(List.copyOf(operationModels.values()), fragmentModels)
         ));
-        return new Result(SOURCES.write(config.outputDirectory(), config.packageName(), config.style(), sources, config.baseDir()),
-            List.copyOf(warnings));
+        try {
+            return new Result(SOURCES.write(config.outputDirectory(), config.packageName(), config.style(), sources, config.baseDir()),
+                List.copyOf(warnings));
+        } catch (GraphQLSourceException e) {
+            throw new GraphQLSourceException(withWarnings(GENERATION_FAILED, warnings), e.getProblems());
+        }
     }
 
-    private static void failOnProblems(List<Problem> problems) {
+    private void failOnProblems(List<Problem> problems) {
         if (!problems.isEmpty()) {
-            throw new GraphQLSourceException("Unable to generate the GraphQL client:", problems);
+            throw new GraphQLSourceException(withWarnings(GENERATION_FAILED, warnings), problems);
         }
+    }
+
+    // a failed generation has no result to carry the warnings, so its message does
+    private static String withWarnings(String summary, Collection<String> warnings) {
+        return Stream.concat(warnings.stream().map(warning -> "warning: " + warning), Stream.of(summary))
+            .collect(Collectors.joining(System.lineSeparator()));
     }
 
     /**

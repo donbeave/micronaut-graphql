@@ -2,7 +2,7 @@
 package example.client;
 
 import java.lang.Boolean;
-import java.lang.Object;
+import java.lang.Long;
 import java.lang.String;
 
 /**
@@ -52,7 +52,7 @@ public record GetBookQuery(
       String class_,
       Book.Primary primary,
       Book.Author author,
-      Object pages
+      Long pages
   ) {
     /**
      * The selection of {@code Author}.
