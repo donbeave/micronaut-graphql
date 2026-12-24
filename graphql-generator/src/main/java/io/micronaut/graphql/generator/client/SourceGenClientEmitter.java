@@ -170,7 +170,8 @@ public final class SourceGenClientEmitter implements SourceEmitter {
     }
 
     private String renderRecord(RecordModel recordModel, GeneratorModel model, Set<String> packageTypeNames) {
-        String rendered = write(buildRecordDef(model.packageName() + "." + recordModel.name(), recordModel, model));
+        String rendered = injectNullChecks(write(buildRecordDef(model.packageName() + "." + recordModel.name(), recordModel, model)),
+            recordModel);
         return qualifyShadowedLangTypes(rendered, recordModel, model.packageName(), packageTypeNames);
     }
 
@@ -312,15 +313,55 @@ public final class SourceGenClientEmitter implements SourceEmitter {
         return rendered.substring(0, afterBrace) + "\n" + block + rendered.substring(afterBrace);
     }
 
+    /**
+     * Inserts a compact constructor that rejects {@code null} for the {@code InputValue} components of a record and
+     * of its nested records: the {@code InputValue} holds the {@code null}.
+     *
+     * <p>TODO: replace once Micronaut SourceGen supports compact constructors (not present in 2.2.4).</p>
+     */
+    private static String injectNullChecks(String rendered, RecordModel record) {
+        String result = rendered;
+        for (RecordModel nested : record.nested()) {
+            result = injectNullChecks(result, nested);
+        }
+        List<String> omittable = record.components().stream()
+            .filter(component -> component.presence() == Presence.OMITTABLE)
+            .map(component -> component.field().javaName())
+            .toList();
+        if (omittable.isEmpty()) {
+            return result;
+        }
+        Matcher matcher = Pattern.compile("(?m)^( *)public record " + Pattern.quote(record.name()) + "\\(").matcher(result);
+        if (!matcher.find()) {
+            throw new IllegalStateException("No record " + record.name() + " in the generated source");
+        }
+        String indent = matcher.group(1) + INDENT;
+        StringBuilder constructor = new StringBuilder("\n")
+            .append(indent).append("public ").append(record.name()).append(" {\n");
+        for (String name : omittable) {
+            constructor.append(indent).append(INDENT).append("if (").append(name).append(" == null) {\n")
+                .append(indent).append(INDENT).append(INDENT).append("throw new NullPointerException(")
+                .append(JavaText.literal(name + " is null: use InputValue.omitted() to leave it out, "
+                    + "or InputValue.nullValue() to send null"))
+                .append(");\n")
+                .append(indent).append(INDENT).append("}\n");
+        }
+        constructor.append(indent).append("}\n");
+        int afterBrace = openingBrace(result, matcher.start()) + 1;
+        return result.substring(0, afterBrace) + constructor + result.substring(afterBrace);
+    }
+
     private static int findTopLevelRecordOpeningBrace(String rendered) {
         Matcher matcher = Pattern.compile("(?m)^public record\\b").matcher(rendered);
-        if (!matcher.find()) {
-            return -1;
-        }
+        return matcher.find() ? openingBrace(rendered, matcher.start()) : -1;
+    }
+
+    // the brace that opens the body of the record declared at a position
+    private static int openingBrace(String rendered, int declaration) {
         int parenDepth = 0;
         boolean inString = false;
         boolean escaped = false;
-        for (int i = matcher.start(); i < rendered.length(); i++) {
+        for (int i = declaration; i < rendered.length(); i++) {
             char c = rendered.charAt(i);
             if (inString) {
                 if (escaped) {

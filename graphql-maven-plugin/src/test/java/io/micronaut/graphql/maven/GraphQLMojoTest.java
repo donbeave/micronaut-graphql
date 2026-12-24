@@ -147,6 +147,20 @@ class GraphQLMojoTest {
     }
 
     @Test
+    void generatesInputValuesByOption() throws Exception {
+        write("remote/books.graphqls", "type Query { books(title: String): [String] }");
+        write("src/main/graphql/books.graphql", "query Books($title: String) { books(title: $title) }");
+        GenerateClientMojo mojo = generateClient();
+        mojo.clientSchemaFiles = List.of(dir.resolve("remote").toFile());
+        mojo.inputValues = true;
+
+        mojo.execute();
+
+        String query = Files.readString(dir.resolve("target/generated-sources/graphql/example/client/BooksQuery.java"));
+        assertTrue(query.contains("InputValue<String> title"), query);
+    }
+
+    @Test
     void generatesTheClientFromTheClientSchema() throws Exception {
         write("remote/weather.graphqls", "type Query { weather(city: String!): Float }");
         write("src/main/graphql/weather.graphql", "query Weather($city: String!) { weather(city: $city) }");

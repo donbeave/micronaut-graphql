@@ -15,6 +15,7 @@ import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.RecordComponent;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -890,7 +891,7 @@ class ClientGeneratorTest {
     }
 
     @Test
-    void nullableVariablesAndInputFieldsAreInputValuesByOption() {
+    void nullableVariablesAndInputFieldsAreInputValuesByOption() throws Exception {
         Fixtures.write(dir, "schema.graphqls", """
             type Query { a: String }
             type Mutation { edit(edit: BookEdit!, key: Key, note: String = "x", count: Int): String }
@@ -920,7 +921,17 @@ class ClientGeneratorTest {
         String operation = Fixtures.read(dir.resolve("out/example/client/EditMutation.java"));
         assertTrue(operation.contains("InputValue<String> note"), operation);
         assertTrue(operation.contains("InputValue<Integer> count"), operation);
-        assertEquals(List.of(), Fixtures.compile(dir.resolve("out"), dir.resolve("classes")));
+        Path classes = dir.resolve("classes");
+        assertEquals(List.of(), Fixtures.compile(dir.resolve("out"), classes));
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {classes.toUri().toURL()}, getClass().getClassLoader())) {
+            // the input record and the nested Variables record
+            for (String type : List.of("example.client.BookEdit", "example.client.EditMutation$Variables")) {
+                var constructor = loader.loadClass(type).getDeclaredConstructors()[0];
+                Object[] nulls = new Object[constructor.getParameterCount()];
+                InvocationTargetException e = assertThrows(InvocationTargetException.class, () -> constructor.newInstance(nulls));
+                assertTrue(e.getCause().getMessage().contains("InputValue.omitted()"), e.getCause().toString());
+            }
+        }
     }
 
     @Test

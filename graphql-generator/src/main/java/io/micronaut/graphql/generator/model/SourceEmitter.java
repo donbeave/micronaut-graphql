@@ -25,6 +25,9 @@ import java.util.List;
  * <p>Implementations are discovered via {@link java.util.ServiceLoader} and selected by their
  * target and name.</p>
  *
+ * <p>A style that does not handle {@link InputFieldModel.Presence#OMITTABLE} ignores the {@code inputValues} option
+ * without any error.</p>
+ *
  * @since 6.0.0
  */
 @Experimental
