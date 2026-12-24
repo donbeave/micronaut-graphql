@@ -94,7 +94,7 @@ class GeneratorMainTest {
 
         assertEquals(GeneratorMain.FAILURE, run("generate-server", "--schema", schema, "--output-dir", dir.resolve("out").toString(),
             "--resolver-directive", "lazy"));
-        assertTrue(err().contains("The schema does not define the directive @lazy"), err());
+        assertTrue(err().contains("--resolver-directive lazy matches no field"), err());
 
         assertEquals(GeneratorMain.USAGE, run("generate-server", "--schema", schema, "--output-dir", dir.resolve("out").toString(),
             "--style", "beans"));

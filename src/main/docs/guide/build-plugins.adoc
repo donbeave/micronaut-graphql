@@ -401,9 +401,11 @@ java -cp ... io.micronaut.graphql.generator.GeneratorMain \
     --scalar Money=java.math.BigDecimal --resolver-field Book.author --input-value-field 'BookPatch.*'
 ----
 
-* `--scalar <Scalar|Type.field>=<Java type>` maps a scalar. The scalars that need no configuration at run time have a mapping; another one without mapping fails the generation.
+* `--scalar <Scalar|Type.field>=<Java type>` maps a scalar to a primitive or a class. The scalars that need no configuration at run time and those of the `META-INF/micronaut/graphql/scalars.properties` descriptors on the classpath have a mapping; another one without mapping fails the generation.
 * The record of a type lacks the fields that have arguments and those named by `--resolver-field <Type.field|Type.*>`, or marked with the schema directive `--resolver-directive <name>`: a resolver method resolves them. Records whose non-null fields need each other cannot be created, which fails the generation until one of the fields is such a field.
 * `--input-value-field <Input.field|Input.*>` gives nullable input fields the type `InputValue`, which tells `null` from a value that is not set.
-* `--type-mapping <Type>=<class>` uses a class of the application for a type of the schema instead of generating one. A generated interface is sealed, so an interface or union with such a type needs a mapping too.
+* `--type-mapping <Type>=<class>` uses a class of the application for a type of the schema instead of generating one. A generated interface is sealed, so an interface or union with such a type needs a mapping too. A root type has a Java type, a record without components, only if a field or a union uses it.
 * `--type-suffix <suffix>` ends the names of the generated types with a suffix, such as `Dto`.
 * `--style <name>` selects another `SourceEmitter` whose target is `SERVER`.
+
+An option that names a type, a field, a scalar or a directive and matches nothing fails the generation.

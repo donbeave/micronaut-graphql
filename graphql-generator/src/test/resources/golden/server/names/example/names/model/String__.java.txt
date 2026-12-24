@@ -7,6 +7,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The {@code String_} type.
+ *
+ * @param shape An interface can be a type of a field
  */
 @Introspected
 @GraphQLName("String_")

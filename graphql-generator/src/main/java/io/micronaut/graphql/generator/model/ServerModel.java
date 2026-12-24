@@ -73,7 +73,7 @@ public record ServerModel(List<ObjectModel> objects, List<AbstractModel> abstrac
      * @param union       whether it is a union
      * @param fields      the fields of an interface that the Java types of all its implementations hold
      * @param supertypes  the qualified names of the Java types of the interfaces that an interface implements
-     * @param subtypes    the simple names of the Java types that implement it, sorted: the generated sources have them all
+     * @param subtypes    the qualified names of the Java types that implement it, sorted: the generated sources have them all
      */
     public record AbstractModel(
         String javaName,
