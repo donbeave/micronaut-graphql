@@ -16,6 +16,12 @@ dependencies {
     serverGenerator(projects.micronautGraphqlGenerator)
     annotationProcessor(projects.micronautGraphqlProcessor)
     implementation(mnReactor.micronaut.reactor)
+
+    // the generated client of the same schema, which the tests call the server with
+    testAnnotationProcessor(projects.micronautGraphqlProcessor)
+    testAnnotationProcessor(mnSerde.micronaut.serde.processor)
+    testImplementation(projects.micronautGraphqlClient)
+    testImplementation(mnSerde.micronaut.serde.jackson)
 }
 
 // this build cannot apply the Gradle plugin that it builds, so it runs the generator
@@ -41,6 +47,26 @@ def generateServer = tasks.register("generateGraphQLServer", JavaExec) {
 }
 
 sourceSets.main.java.srcDir(files(generated).builtBy(generateServer))
+
+def operations = layout.projectDirectory.dir("src/test/graphql")
+def generatedClient = layout.buildDirectory.dir("generated/sources/graphql-client")
+def generateClient = tasks.register("generateGraphQLClient", JavaExec) {
+    classpath = configurations.serverGenerator
+    mainClass = "io.micronaut.graphql.generator.GeneratorMain"
+    inputs.dir(schema).withPropertyName("schema").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(operations).withPropertyName("operations").withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(generatedClient).withPropertyName("generated")
+    args("generate-client",
+        "--schema", schema.asFile.absolutePath,
+        "--operations", operations.asFile.absolutePath,
+        "--output-dir", generatedClient.get().asFile.absolutePath,
+        "--package", "example.shop.client",
+        "--serdeable", "--input-values",
+        "--interface-name", "ShopClient", "--client-id", "/",
+        "--scalar", "Url=java.net.URI")
+}
+
+sourceSets.test.java.srcDir(files(generatedClient).builtBy(generateClient))
 
 def mainClasspath = files(sourceSets.main.compileClasspath)
 def processorPath = files(configurations.annotationProcessor)
