@@ -59,6 +59,7 @@ import io.micronaut.graphql.generator.GraphQLSourceException;
 import io.micronaut.graphql.generator.OperationLoader;
 import io.micronaut.graphql.generator.Problem;
 import io.micronaut.graphql.generator.SchemaLoader;
+import io.micronaut.graphql.generator.SourceEmitters;
 import io.micronaut.graphql.generator.model.ClientModel;
 import io.micronaut.graphql.generator.model.EnumModel;
 import io.micronaut.graphql.generator.model.EnumModel.EnumValueModel;
@@ -76,7 +77,6 @@ import io.micronaut.graphql.generator.model.SelectionModel.FragmentSpreadModel;
 import io.micronaut.graphql.generator.model.SelectionModel.SelectedField;
 import io.micronaut.graphql.generator.model.SourceEmitter;
 import io.micronaut.graphql.generator.model.SourceFile;
-import io.micronaut.graphql.generator.model.SourceTarget;
 import io.micronaut.graphql.generator.model.TypeRef;
 import org.jspecify.annotations.Nullable;
 
@@ -93,7 +93,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -257,7 +256,7 @@ public final class ClientGenerator {
      * @throws GraphQLSourceException if the schema or the operations are invalid
      */
     public static Result generate(ClientGeneratorConfig config) {
-        SourceEmitter emitter = resolveEmitter(config.style());
+        SourceEmitter emitter = SourceEmitters.find(new SourceGenClientEmitter(), config.style());
         GraphQLSchema schema = SchemaLoader.loadOrFail(config.schemaSources(), config.baseDir());
         OperationLoader.Result loaded = OperationLoader.load(config.operationSources(), config.baseDir());
         if (loaded.document() == null) {
@@ -290,36 +289,6 @@ public final class ClientGenerator {
             ClientGeneratorConfig.loadClasspathScalars(tccl).forEach(merged::putIfAbsent);
         }
         return merged.isEmpty() ? Map.of() : Map.copyOf(merged);
-    }
-
-    private static SourceEmitter resolveEmitter(String style) {
-        Map<String, SourceEmitter> available = new TreeMap<>();
-        addEmitter(available, new SourceGenClientEmitter());
-        ClassLoader ownLoader = ClientGenerator.class.getClassLoader();
-        ServiceLoader.load(SourceEmitter.class, ownLoader).forEach(emitter -> addEmitter(available, emitter));
-        ClassLoader tccl = Thread.currentThread().getContextClassLoader();
-        if (tccl != null && tccl != ownLoader) {
-            ServiceLoader.load(SourceEmitter.class, tccl).forEach(emitter -> addEmitter(available, emitter));
-        }
-        SourceEmitter selected = available.get(style);
-        if (selected == null) {
-            throw new IllegalArgumentException("Unknown GraphQL client style '" + style
-                + "'. Available styles: " + String.join(", ", available.keySet()));
-        }
-        return selected;
-    }
-
-    private static void addEmitter(Map<String, SourceEmitter> available, SourceEmitter emitter) {
-        if (emitter.target() != SourceTarget.CLIENT) {
-            return;
-        }
-        SourceEmitter other = available.put(emitter.name(), emitter);
-        // both class loaders may find the same emitter
-        if (other != null && !other.getClass().getName().equals(emitter.getClass().getName())) {
-            throw new IllegalArgumentException("Two emitters write the GraphQL client style '" + emitter.name() + "': "
-                + other.getClass().getName() + " and " + emitter.getClass().getName()
-                + ". Rename one, or remove it from the classpath of the generator");
-        }
     }
 
     private Result generate(List<OperationDefinition> operations, SourceEmitter emitter) {

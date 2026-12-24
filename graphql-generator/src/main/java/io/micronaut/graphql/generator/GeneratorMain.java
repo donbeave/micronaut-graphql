@@ -53,7 +53,7 @@ import java.util.Set;
  *                 [--scalar &lt;Scalar|Type.field&gt;=&lt;Java type&gt;...]
  *                 [--type-mapping &lt;Type&gt;=&lt;class&gt;...] [--type-suffix &lt;suffix&gt;]
  *                 [--resolver-field &lt;Type.field|Type.*&gt;...] [--resolver-directive &lt;name&gt;...]
- *                 [--input-value-field &lt;Input.field|Input.*&gt;...]
+ *                 [--input-value-field &lt;Input.field|Input.*&gt;...] [--style &lt;name&gt;]
  * </pre>
  *
  * <p>Each {@code --schema} and {@code --operations} option takes a file or a directory to scan, and can be
@@ -102,7 +102,7 @@ public final class GeneratorMain {
                           [--scalar <Scalar|Type.field>=<Java type>...]
                           [--type-mapping <Type>=<class>...] [--type-suffix <suffix>]
                           [--resolver-field <Type.field|Type.*>...] [--resolver-directive <name>...]
-                          [--input-value-field <Input.field|Input.*>...]
+                          [--input-value-field <Input.field|Input.*>...] [--style <name>]
         """;
 
     private static final String SCHEMA = "--schema";
@@ -254,6 +254,7 @@ public final class GeneratorMain {
     private static int generateServer(Options options, PrintStream out, PrintStream err) {
         List<String> packages = options.values("--package");
         List<String> suffixes = options.values("--type-suffix");
+        List<String> styles = options.values("--style");
         ServerGenerator.Result result = ServerGenerator.generate(new ServerGeneratorConfig(
             options.required(SCHEMA),
             options.requiredSingle("--output-dir"),
@@ -264,6 +265,7 @@ public final class GeneratorMain {
             Set.copyOf(options.values("--resolver-field")),
             Set.copyOf(options.values("--resolver-directive")),
             Set.copyOf(options.values("--input-value-field")),
+            styles.isEmpty() ? ServerGeneratorConfig.DEFAULT_STYLE : styles.get(styles.size() - 1),
             options.baseDir()
         ));
         result.warnings().forEach(warning -> err.println("warning: " + warning));

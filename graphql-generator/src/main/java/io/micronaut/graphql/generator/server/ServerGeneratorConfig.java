@@ -16,6 +16,7 @@
 package io.micronaut.graphql.generator.server;
 
 import io.micronaut.core.annotation.Experimental;
+import io.micronaut.graphql.generator.model.SourceEmitter;
 import org.jspecify.annotations.Nullable;
 
 import javax.lang.model.SourceVersion;
@@ -42,6 +43,7 @@ import java.util.TreeMap;
  * @param resolverDirectives the names of the schema directives that mark such fields as well
  * @param inputValueFields   the nullable input fields whose Java type is an {@code InputValue}, to tell {@code null}
  *                           from a value that is not set: {@code Input.field}, or {@code Input.*}
+ * @param style              the {@link SourceEmitter#name()} of the style to write, such as {@value #DEFAULT_STYLE}
  * @param baseDir            the directory to show paths relative to in problems, or {@code null}
  * @since 6.0.0
  */
@@ -56,6 +58,7 @@ public record ServerGeneratorConfig(
     Set<String> resolverFields,
     Set<String> resolverDirectives,
     Set<String> inputValueFields,
+    String style,
     @Nullable Path baseDir
 ) {
 
@@ -63,6 +66,11 @@ public record ServerGeneratorConfig(
      * The package used when none is configured.
      */
     public static final String DEFAULT_PACKAGE = "graphql.server";
+
+    /**
+     * The style of records, sealed interfaces and enums.
+     */
+    public static final String DEFAULT_STYLE = "records";
 
     /**
      * The Java types of the scalars that the runtime binds without configuration.

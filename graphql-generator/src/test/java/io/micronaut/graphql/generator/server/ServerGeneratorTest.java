@@ -32,7 +32,7 @@ class ServerGeneratorTest {
     void shop() {
         ServerGenerator.Result result = ServerGenerator.generate(new ServerGeneratorConfig(
             List.of(SOURCES.resolve("shop.graphqls")), dir.resolve("out"), "example.shop.gql", Map.of("Url", "java.net.URI"),
-            Map.of(), "", Set.of("Book.author", "Author.books"), Set.of(), Set.of("BookPatch.*"), null));
+            Map.of(), "", Set.of("Book.author", "Author.books"), Set.of(), Set.of("BookPatch.*"), "records", null));
 
         assertEquals(List.of(), result.warnings());
         GoldenFiles.assertMatches("server/shop", dir.resolve("out"));
@@ -44,7 +44,7 @@ class ServerGeneratorTest {
         ServerGenerator.Result result = ServerGenerator.generate(new ServerGeneratorConfig(
             List.of(SOURCES.resolve("names.graphqls")), dir.resolve("out"), "example.names",
             Map.of("Money", "java.math.BigDecimal", "Price.display", "java.lang.String"),
-            Map.of(), "", Set.of(), Set.of("resolved"), Set.of("Defaults.price", "Defaults.names"), null));
+            Map.of(), "", Set.of(), Set.of("resolved"), Set.of("Defaults.price", "Defaults.names"), "records", null));
 
         assertEquals(List.of(
             "The Java type of the interface Ranked lacks the field rank, which the Java type of AlwaysRanked.rank cannot implement",
@@ -104,7 +104,7 @@ class ServerGeneratorTest {
             enum Genre { A }
             """);
         ServerGenerator.generate(new ServerGeneratorConfig(List.of(schema), dir.resolve("out"), "example", Map.of(), typeMappings,
-            suffix, Set.of(), Set.of(), Set.of(), dir));
+            suffix, Set.of(), Set.of(), Set.of(), "records", dir));
     }
 
     private Set<String> modelFiles() {
@@ -232,7 +232,7 @@ class ServerGeneratorTest {
     private void generate(String schema, Map<String, String> scalars, Set<String> resolverFields,
                           Set<String> resolverDirectives, Set<String> inputValueFields) {
         ServerGenerator.generate(new ServerGeneratorConfig(List.of(Fixtures.write(dir, "schema.graphqls", schema)),
-            dir.resolve("out"), "example", scalars, Map.of(), "", resolverFields, resolverDirectives, inputValueFields, dir));
+            dir.resolve("out"), "example", scalars, Map.of(), "", resolverFields, resolverDirectives, inputValueFields, "records", dir));
     }
 
     private void assertCompiles() {

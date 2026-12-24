@@ -20,7 +20,9 @@ import io.micronaut.core.annotation.Experimental;
 import io.micronaut.graphql.generator.GeneratedSources;
 import io.micronaut.graphql.generator.GraphQLSourceException;
 import io.micronaut.graphql.generator.SchemaLoader;
+import io.micronaut.graphql.generator.SourceEmitters;
 import io.micronaut.graphql.generator.model.GeneratorModel;
+import io.micronaut.graphql.generator.model.SourceEmitter;
 
 import java.nio.file.Path;
 import java.util.Collection;
@@ -28,7 +30,8 @@ import java.util.List;
 
 /**
  * Generates the Java types of a server from its schema: a record per object type and input object, a sealed interface
- * per interface and union, and an enum per enum.
+ * per interface and union, and an enum per enum. A {@link SourceEmitter} whose target is a server can write them in
+ * another style.
  *
  * <p>The output is deterministic: the same schema always produces the same files.</p>
  *
@@ -57,11 +60,11 @@ public final class ServerGenerator {
      * @throws GraphQLSourceException if the schema is invalid, or has a type that cannot be generated
      */
     public static Result generate(ServerGeneratorConfig config) {
+        SourceEmitter emitter = SourceEmitters.find(new SourceGenServerEmitter(), config.style());
         GraphQLSchema schema = SchemaLoader.loadOrFail(config.schemaSources(), config.baseDir());
         SchemaLowering lowering = new SchemaLowering(config, schema);
         GeneratorModel model = lowering.lower();
-        SourceGenServerEmitter emitter = new SourceGenServerEmitter();
-        List<Path> files = SOURCES.write(config.outputDirectory(), config.packageName(), emitter.name(), emitter.emit(model),
+        List<Path> files = SOURCES.write(config.outputDirectory(), config.packageName(), config.style(), emitter.emit(model),
             config.baseDir());
         return new Result(files, lowering.warnings());
     }

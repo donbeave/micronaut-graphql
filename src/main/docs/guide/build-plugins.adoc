@@ -406,3 +406,4 @@ java -cp ... io.micronaut.graphql.generator.GeneratorMain \
 * `--input-value-field <Input.field|Input.*>` gives nullable input fields the type `InputValue`, which tells `null` from a value that is not set.
 * `--type-mapping <Type>=<class>` uses a class of the application for a type of the schema instead of generating one. A generated interface is sealed, so an interface or union with such a type needs a mapping too.
 * `--type-suffix <suffix>` ends the names of the generated types with a suffix, such as `Dto`.
+* `--style <name>` selects another `SourceEmitter` whose target is `SERVER`.

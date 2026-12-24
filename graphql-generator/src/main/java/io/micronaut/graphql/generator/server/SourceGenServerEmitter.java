@@ -63,7 +63,7 @@ final class SourceGenServerEmitter implements SourceEmitter {
 
     @Override
     public String name() {
-        return "records";
+        return ServerGeneratorConfig.DEFAULT_STYLE;
     }
 
     @Override

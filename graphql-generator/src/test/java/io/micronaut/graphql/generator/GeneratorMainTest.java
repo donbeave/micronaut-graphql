@@ -95,6 +95,10 @@ class GeneratorMainTest {
         assertEquals(GeneratorMain.FAILURE, run("generate-server", "--schema", schema, "--output-dir", dir.resolve("out").toString(),
             "--resolver-directive", "lazy"));
         assertTrue(err().contains("The schema does not define the directive @lazy"), err());
+
+        assertEquals(GeneratorMain.USAGE, run("generate-server", "--schema", schema, "--output-dir", dir.resolve("out").toString(),
+            "--style", "beans"));
+        assertTrue(err().contains("Unknown GraphQL server style 'beans'. Available styles: records"), err());
     }
 
     @Test
