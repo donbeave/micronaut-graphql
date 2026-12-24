@@ -50,6 +50,12 @@ public interface LibraryClient {
   ShelfQuery shelf(@GraphQLVariable("default") String default_, @GraphQLVariable("wait") String wait_);
 
   /**
+   * The {@code TopBooks} query.
+   */
+  @GraphQLOperation(TopBooksQuery.DOCUMENT)
+  List<TopBooksQuery.Books> topBooks(@Nullable Integer limit);
+
+  /**
    * The {@code Wait} subscription.
    */
   @GraphQLOperation(WaitSubscription.DOCUMENT)

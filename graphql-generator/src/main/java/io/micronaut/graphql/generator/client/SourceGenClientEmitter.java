@@ -172,6 +172,11 @@ public final class SourceGenClientEmitter implements SourceEmitter {
         if (client.webSocketPath() != null) {
             annotation.addMember("webSocketPath", client.webSocketPath());
         }
+        if (client.subscriptionTransport() != null) {
+            ClassTypeDef transport = ClassTypeDef.of(CLIENT_ANNOTATIONS + "GraphQLClient$SubscriptionTransport", true);
+            annotation.addMember("subscriptionTransport",
+                transport.getStaticField(client.subscriptionTransport().name(), transport));
+        }
         InterfaceDef.InterfaceDefBuilder builder = InterfaceDef.builder(packageName + "." + client.javaName())
             .addModifiers(Modifier.PUBLIC)
             .addAnnotation(annotation.build())
@@ -206,13 +211,21 @@ public final class SourceGenClientEmitter implements SourceEmitter {
 
     private TypeDef returnType(ClientInterfaceModel.MethodModel method, NullabilityMode nullability) {
         TypeDef type = toTypeDef(method.resultType(), nullability, nullability);
+        if (method.response()) {
+            // the data of a response is nullable by itself
+            type = TypeDef.parameterized(ClassTypeDef.of("io.micronaut.graphql.client.GraphQLResponse"),
+                typeArgument(toTypeDef(method.resultType(), NullabilityMode.NONE, nullability)));
+        }
         if (method.resultKind() == ResultKind.PLAIN) {
             return type;
         }
-        // a type argument is never a primitive
-        TypeDef argument = type instanceof TypeDef.Primitive primitive ? primitive.wrapperType() : type;
         return TypeDef.parameterized(ClassTypeDef.of(method.resultKind() == ResultKind.PUBLISHER
-            ? "org.reactivestreams.Publisher" : "java.util.concurrent.CompletionStage"), argument);
+            ? "org.reactivestreams.Publisher" : "java.util.concurrent.CompletionStage"), typeArgument(type));
+    }
+
+    // a type argument is never a primitive
+    private static TypeDef typeArgument(TypeDef type) {
+        return type instanceof TypeDef.Primitive primitive ? primitive.wrapperType() : type;
     }
 
     private TypeDef componentType(InputFieldModel component, GeneratorModel model) {

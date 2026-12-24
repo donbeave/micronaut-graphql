@@ -29,12 +29,14 @@ import java.util.List;
  *                 string for none
  * @param path          the path of the endpoint, or {@code null} for the default
  * @param webSocketPath the path of the WebSocket endpoint, or {@code null} for the default
+ * @param subscriptionTransport how subscriptions are run, or {@code null} for the default
  * @param methods  the methods, in the order of {@link ClientModel#operations()}
  * @since 6.0.0
  */
 @Experimental
 public record ClientInterfaceModel(String javaName, String clientId, String schema, @Nullable String path,
-                                   @Nullable String webSocketPath, List<MethodModel> methods) {
+                                   @Nullable String webSocketPath,
+                                   @Nullable SubscriptionTransport subscriptionTransport, List<MethodModel> methods) {
 
     /**
      * Copies the list.
@@ -51,7 +53,9 @@ public record ClientInterfaceModel(String javaName, String clientId, String sche
      * @param resultType    the type of the value of the root field, when the operation selects one, and else of the
      *                      whole data
      * @param resultKind    how the method gives the value: always {@link ResultKind#PUBLISHER} for a subscription
+     * @param response      whether the value comes in a {@code GraphQLResponse}, with the errors of the service
      */
-    public record MethodModel(String javaName, String operationName, TypeRef resultType, ResultKind resultKind) {
+    public record MethodModel(String javaName, String operationName, TypeRef resultType, ResultKind resultKind,
+                              boolean response) {
     }
 }

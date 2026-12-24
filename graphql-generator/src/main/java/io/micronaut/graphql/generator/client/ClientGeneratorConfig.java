@@ -19,6 +19,7 @@ import graphql.Scalars;
 import io.micronaut.graphql.generator.model.NullabilityMode;
 import io.micronaut.graphql.generator.model.ResultKind;
 import io.micronaut.graphql.generator.model.SourceEmitter;
+import io.micronaut.graphql.generator.model.SubscriptionTransport;
 import org.jspecify.annotations.Nullable;
 
 import javax.lang.model.SourceVersion;
@@ -293,9 +294,14 @@ public record ClientGeneratorConfig(
      * @param path          the path of the endpoint, below the URL of the service, or {@code null} for the default of
      *                      {@code @GraphQLClient}
      * @param webSocketPath the path of the WebSocket endpoint of subscriptions, or {@code null} for the default
+     * @param responses     whether the methods give a {@code GraphQLResponse} with the data and the errors, instead
+     *                      of the data alone
+     * @param subscriptionTransport how subscriptions are run, or {@code null} for the default of
+     *                      {@code @GraphQLClient}
      */
     public record ClientInterface(String name, String clientId, String schema, ResultKind results,
-                                  @Nullable String path, @Nullable String webSocketPath) {
+                                  @Nullable String path, @Nullable String webSocketPath, boolean responses,
+                                  @Nullable SubscriptionTransport subscriptionTransport) {
 
         /**
          * Canonical compact constructor.
@@ -321,12 +327,15 @@ public record ClientGeneratorConfig(
          * @param results  {@code plain}, {@code CompletionStage} or {@code Publisher}, or {@code null} for {@code plain}
          * @param path          the path of the endpoint, or {@code null} for the default
          * @param webSocketPath the path of the WebSocket endpoint, or {@code null} for the default
+         * @param responses     whether the methods give a {@code GraphQLResponse}
+         * @param subscriptionTransport {@code WEBSOCKET} or {@code SSE}, or {@code null} for the default
          * @return the interface, or {@code null} without a name and a client id
          * @throws IllegalArgumentException if only one of the two is given, or a value is invalid
          */
         public static @Nullable ClientInterface of(@Nullable String name, @Nullable String clientId,
                                                    @Nullable String schema, @Nullable String results,
-                                                   @Nullable String path, @Nullable String webSocketPath) {
+                                                   @Nullable String path, @Nullable String webSocketPath,
+                                                   boolean responses, @Nullable String subscriptionTransport) {
             String interfaceName = name == null ? "" : name.strip();
             String id = clientId == null ? "" : clientId.strip();
             if (interfaceName.isEmpty() && id.isEmpty()) {
@@ -336,7 +345,7 @@ public record ClientGeneratorConfig(
                 throw new IllegalArgumentException("The GraphQL client " + id + " needs the name of its interface");
             }
             return new ClientInterface(interfaceName, id, schema == null ? "" : schema.strip(), ResultKind.parse(results),
-                path, webSocketPath);
+                path, webSocketPath, responses, SubscriptionTransport.parse(subscriptionTransport));
         }
     }
 }

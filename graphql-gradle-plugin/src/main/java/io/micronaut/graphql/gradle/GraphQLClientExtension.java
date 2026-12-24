@@ -114,4 +114,16 @@ public abstract class GraphQLClientExtension {
      * @return the path of the WebSocket endpoint of the interface, by default {@code /graphql-ws}
      */
     public abstract Property<String> getInterfaceWebSocketPath();
+
+    /**
+     * @return whether the methods of the interface give a {@code GraphQLResponse}, with the data and the errors, so
+     * that the data is not lost to an error; by default {@code false}
+     */
+    public abstract Property<Boolean> getInterfaceResponses();
+
+    /**
+     * @return how the interface runs subscriptions, {@code WEBSOCKET} or {@code SSE}; by default none, for the
+     * default of {@code @GraphQLClient}
+     */
+    public abstract Property<String> getInterfaceSubscriptionTransport();
 }

@@ -138,4 +138,14 @@ public interface GraphQLWorkParameters extends WorkParameters {
      * @return the path of the WebSocket endpoint of the interface, or none
      */
     Property<String> getInterfaceWebSocketPath();
+
+    /**
+     * @return whether the methods of the interface give a {@code GraphQLResponse}
+     */
+    Property<Boolean> getInterfaceResponses();
+
+    /**
+     * @return how the interface runs subscriptions, or none
+     */
+    Property<String> getInterfaceSubscriptionTransport();
 }

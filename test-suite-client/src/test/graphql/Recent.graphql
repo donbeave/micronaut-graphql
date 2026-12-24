@@ -1,0 +1,3 @@
+query Recent($limit: Int! = 10) {
+    recent(limit: $limit)
+}

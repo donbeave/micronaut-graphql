@@ -139,6 +139,7 @@ public final class GraphQLGradlePlugin implements Plugin<Project> {
         client.getInputValues().convention(false);
         client.getInterfaceSchema().convention("");
         client.getInterfaceResults().convention("plain");
+        client.getInterfaceResponses().convention(false);
         client.getOutputDirectory().convention(layout.getBuildDirectory().dir("generated/sources/graphql-client"));
 
         TaskContainer tasks = project.getTasks();
@@ -187,6 +188,8 @@ public final class GraphQLGradlePlugin implements Plugin<Project> {
             task.getInterfaceResults().convention(client.getInterfaceResults());
             task.getInterfacePath().convention(client.getInterfacePath());
             task.getInterfaceWebSocketPath().convention(client.getInterfaceWebSocketPath());
+            task.getInterfaceResponses().convention(client.getInterfaceResponses());
+            task.getInterfaceSubscriptionTransport().convention(client.getInterfaceSubscriptionTransport());
             task.getOutputDirectory().convention(client.getOutputDirectory());
             task.getBaseDirectory().convention(projectDirectory);
         });

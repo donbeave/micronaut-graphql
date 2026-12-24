@@ -51,6 +51,12 @@ public interface LibraryClient {
   CompletionStage<ShelfQuery> shelf(@GraphQLVariable("default") String default_, @GraphQLVariable("wait") String wait_);
 
   /**
+   * The {@code TopBooks} query.
+   */
+  @GraphQLOperation(TopBooksQuery.DOCUMENT)
+  CompletionStage<List<TopBooksQuery.Books>> topBooks(@Nullable Integer limit);
+
+  /**
    * The {@code Wait} subscription.
    */
   @GraphQLOperation(WaitSubscription.DOCUMENT)

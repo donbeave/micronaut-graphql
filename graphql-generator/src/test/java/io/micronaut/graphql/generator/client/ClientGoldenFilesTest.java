@@ -42,13 +42,14 @@ class ClientGoldenFilesTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"plain, interface", "CompletionStage, interface-completion-stage"})
-    void clientInterface(String results, String name) {
+    @CsvSource({"plain, false, , interface", "CompletionStage, false, , interface-completion-stage",
+        "plain, true, SSE, interface-responses", "Publisher, true, , interface-publisher-responses"})
+    void clientInterface(String results, boolean responses, String transport, String name) {
         ClientGenerator.generate(new ClientGeneratorConfig(
             List.of(SOURCES.resolve("schema.graphqls")), List.of(SOURCES.resolve("interface.graphql")),
             dir.resolve("out"), "example.client", true, Map.of("Date", "java.time.LocalDate", "Long", "long"), null,
             NullabilityMode.JSPECIFY, false, ClientGeneratorConfig.DEFAULT_STYLE, true,
-            ClientGeneratorConfig.ClientInterface.of("LibraryClient", "library", null, results, null, null)));
+            ClientGeneratorConfig.ClientInterface.of("LibraryClient", "library", null, results, null, null, responses, transport)));
 
         assertEquals(List.of(), Fixtures.compile(dir.resolve("out"), dir.resolve("classes")));
         Path only = dir.resolve("interface");

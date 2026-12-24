@@ -146,7 +146,8 @@ final class GeneratorRunner {
                 ClientGeneratorConfig.ClientInterface.of(parameters.getInterfaceName().getOrNull(),
                     parameters.getClientId().getOrNull(), parameters.getInterfaceSchema().get(),
                     parameters.getInterfaceResults().get(), parameters.getInterfacePath().getOrNull(),
-                    parameters.getInterfaceWebSocketPath().getOrNull())
+                    parameters.getInterfaceWebSocketPath().getOrNull(), parameters.getInterfaceResponses().get(),
+                    parameters.getInterfaceSubscriptionTransport().getOrNull())
             ));
         } catch (GraphQLSourceException e) {
             throw new GradleException(e.getMessage());

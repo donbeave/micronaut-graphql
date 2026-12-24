@@ -154,6 +154,19 @@ public class GenerateClientMojo extends AbstractGraphQLMojo {
     String interfaceWebSocketPath;
 
     /**
+     * Whether the methods of the interface give a {@code GraphQLResponse}, with the data and the errors.
+     */
+    @Parameter(property = "graphql.interfaceResponses", defaultValue = "false")
+    boolean interfaceResponses;
+
+    /**
+     * How the interface runs subscriptions, {@code WEBSOCKET} or {@code SSE}; by default that of
+     * {@code @GraphQLClient}.
+     */
+    @Parameter(property = "graphql.interfaceSubscriptionTransport")
+    String interfaceSubscriptionTransport;
+
+    /**
      * The directory of the generated sources.
      */
     @Parameter(property = "graphql.outputDirectory", defaultValue = "${project.build.directory}/generated-sources/graphql")
@@ -198,7 +211,7 @@ public class GenerateClientMojo extends AbstractGraphQLMojo {
                 outputDirectory.toPath(), packageName, serdeable, scalars == null ? Map.of() : scalars, baseDirectory(),
                 NullabilityMode.parse(nullability), failOnUnmappedScalars, style, inputValues,
                 ClientGeneratorConfig.ClientInterface.of(interfaceName, clientId, interfaceSchema, interfaceResults,
-                    interfacePath, interfaceWebSocketPath)));
+                    interfacePath, interfaceWebSocketPath, interfaceResponses, interfaceSubscriptionTransport)));
         } catch (GraphQLSourceException e) {
             throw new MojoFailureException(e.getMessage(), e);
         }

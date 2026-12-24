@@ -11,6 +11,10 @@ query Shelf($default: ID!, $wait: ID!) {
   second: book(id: $wait) { title }
 }
 
+query TopBooks($limit: Int! = 10) {
+  books(first: $limit) { id }
+}
+
 query ShadowCount {
   count: __typename
 }

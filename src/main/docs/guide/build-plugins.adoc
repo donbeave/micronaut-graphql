@@ -83,6 +83,8 @@ graphql {
         // clientId = "books"
         interfaceSchema = ""
         interfaceResults = "plain"
+        interfaceResponses = false
+        // interfaceSubscriptionTransport = "SSE"
         outputDirectory = layout.buildDirectory.dir("generated/sources/graphql-client")
     }
 }
@@ -211,6 +213,73 @@ As with Gradle, the records that `generate-client` writes use the JSpecify annot
 </dependency>
 ----
 
+An application that only calls a service, and serves no GraphQL of its own, names the schema of that service in `clientSchemaFiles` and binds `generate-client` alone. With its operations in `src/main/graphql` and `micronaut-parent` as the parent of the project, it writes the records and the <<build-plugins-client-interface, client interface>> `BooksClient`:
+
+[source,xml,subs="attributes+"]
+.pom.xml
+----
+<dependencies>
+    <dependency>
+        <groupId>io.micronaut.graphql</groupId>
+        <artifactId>micronaut-graphql-client</artifactId>
+        <version>{version}</version>
+    </dependency>
+    <dependency>
+        <groupId>io.micronaut</groupId>
+        <artifactId>micronaut-http-client</artifactId>
+    </dependency>
+    <dependency>
+        <groupId>io.micronaut.serde</groupId>
+        <artifactId>micronaut-serde-jackson</artifactId>
+    </dependency>
+</dependencies>
+<build>
+    <plugins>
+        <plugin>
+            <groupId>io.micronaut.graphql</groupId>
+            <artifactId>micronaut-graphql-maven-plugin</artifactId>
+            <version>{version}</version>
+            <executions>
+                <execution>
+                    <goals>
+                        <goal>generate-client</goal>
+                    </goals>
+                </execution>
+            </executions>
+            <configuration>
+                <clientSchemaFiles>
+                    <clientSchemaFile>src/main/resources/graphql-client/schema.graphqls</clientSchemaFile>
+                </clientSchemaFiles>
+                <packageName>example.books</packageName>
+                <serdeable>true</serdeable>
+                <interfaceName>BooksClient</interfaceName>
+                <clientId>books</clientId>
+            </configuration>
+        </plugin>
+        <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-compiler-plugin</artifactId>
+            <configuration>
+                <annotationProcessorPaths combine.children="append">
+                    <path>
+                        <groupId>io.micronaut.graphql</groupId>
+                        <artifactId>micronaut-graphql-processor</artifactId>
+                        <version>{version}</version>
+                    </path>
+                    <path>
+                        <groupId>io.micronaut.serde</groupId>
+                        <artifactId>micronaut-serde-processor</artifactId>
+                        <version>${micronaut.serialization.version}</version>
+                    </path>
+                </annotationProcessorPaths>
+            </configuration>
+        </plugin>
+    </plugins>
+</build>
+----
+
+The URL of the service is configured as for any Micronaut HTTP client, with `micronaut.http.services.books.url`.
+
 [cols="1,1,3"]
 |===
 |Goal |Default phase |Purpose
@@ -316,6 +385,14 @@ The parameters mirror the Gradle extension, with Maven paths:
 
 |`interfaceResults` (`graphql.interfaceResults`)
 |`plain` (`plain`, `CompletionStage` or `Publisher`)
+|`generate-client`
+
+|`interfaceResponses` (`graphql.interfaceResponses`)
+|`false`: when `true`, the methods give a `GraphQLResponse`
+|`generate-client`
+
+|`interfaceSubscriptionTransport` (`graphql.interfaceSubscriptionTransport`)
+|none: the default of `@GraphQLClient`, `WEBSOCKET` (`WEBSOCKET` or `SSE`)
 |`generate-client`
 
 |`interfacePath` (`graphql.interfacePath`), `interfaceWebSocketPath` (`graphql.interfaceWebSocketPath`)
@@ -449,6 +526,9 @@ The project compiles it with the dependencies and the annotation processors of t
 * The parameters are the variables of the operation, with `@GraphQLVariable` where the Java name differs, and api:graphql.InputValue[] with `inputValues`.
 * A method has the document constant of its record, so the client sends exactly that text, and its hash is that of the persisted query.
 * Queries and mutations return the value itself. Set `interfaceResults` to `CompletionStage` or `Publisher` for all of them to give it that way. Subscriptions always return a `Publisher`.
+* A method that returns the data alone fails when the response has any error, and the rest of the data is lost. Set `interfaceResponses` to `true` for every method to return api:graphql.client.GraphQLResponse[] of that value, which holds the data beside the errors: `GraphQLResponse<T>`, and with `interfaceResults` a `CompletionStage` or `Publisher` of it. A subscription then returns a `Publisher<GraphQLResponse<T>>`.
+* A query variable that is non-null and has a default value, such as `$limit: Int! = 10`, is a `@Nullable` parameter: `null` leaves it out, so the default applies.
+* Subscriptions run over a WebSocket. Set `interfaceSubscriptionTransport` to `SSE` to run them over server-sent events, which the <<testing, stub server>> of the tests answers.
 * The annotation processor does not check the documents against a schema again, as `schema = ""` says: the generation has done it. To check them in the compilation too, set `interfaceSchema` to a file of the client directory, such as `schema.graphqls`.
 * The interface calls `/graphql`, and runs subscriptions over `/graphql-ws`, below the URL of the service. Set `interfacePath` or `interfaceWebSocketPath` for other paths.
 * One generation writes one interface, for one service. For another service, add an execution in Maven, or a task in Gradle, with its own schema, operations, package and output directory. The `graphql { client { } }` settings configure only `graphqlGenerateClient`, so a task of your own sets each of them, and adds its output to the sources:
@@ -471,8 +551,39 @@ def generateAdminClient = tasks.register("generateAdminClient", io.micronaut.gra
     clientId = "admin"
     interfaceSchema = ""
     interfaceResults = "plain"
+    interfaceResponses = false
 }
 sourceSets.main.java.srcDir(generateAdminClient.flatMap { it.outputDirectory })
+----
+
+A generated interface takes no annotation of your own, and no `@Header`. To change the requests of its service, bind a https://docs.micronaut.io/latest/guide/#clientFilter[client filter] by the client id:
+
+[source,java]
+----
+@ClientFilter(serviceId = "books")
+public class BooksClientFilter {
+
+    @RequestFilter
+    void authorize(MutableHttpRequest<?> request) {
+        request.bearerAuth("token");
+    }
+}
+----
+
+A filter does not see the handshake of the WebSocket that runs subscriptions. A api:graphql.client.GraphQLClientHeaderProvider[] bean adds headers to the handshake as well as to HTTP requests, and receives the client id to choose by:
+
+[source,java]
+----
+@Singleton
+public class BooksHeaders implements GraphQLClientHeaderProvider {
+
+    @Override
+    public Publisher<Map<String, String>> headers(String clientId) {
+        return "books".equals(clientId)
+            ? Publishers.just(Map.of("Authorization", "Bearer token"))
+            : Publishers.empty();
+    }
+}
 ----
 
 == Command line
@@ -485,4 +596,4 @@ java -cp micronaut-graphql-generator.jar:graphql-java.jar:... io.micronaut.graph
     validate --schema src/main/resources/graphql --operations src/main/graphql
 ----
 
-The commands are `validate`, `diff`, `update-baseline` and `generate-client`, with the options `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars`, `--style <name>`, `--input-values`, `--interface-name <name>`, `--client-id <id>`, `--interface-schema <file>`, `--interface-results <plain|CompletionStage|Publisher>`, `--interface-path <path>` and `--interface-websocket-path <path>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
+The commands are `validate`, `diff`, `update-baseline` and `generate-client`, with the options `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars`, `--style <name>`, `--input-values`, `--interface-name <name>`, `--client-id <id>`, `--interface-schema <file>`, `--interface-results <plain|CompletionStage|Publisher>`, `--interface-path <path>`, `--interface-websocket-path <path>`, `--interface-responses` and `--interface-subscription-transport <WEBSOCKET|SSE>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
