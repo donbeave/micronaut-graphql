@@ -4,5 +4,5 @@ package example.names.model;
 /**
  * Anything for $1
  */
-public sealed interface Anything permits List, Price, record_ {
+public sealed interface Anything permits example.names.model.List, example.names.model.Nullable, example.names.model.Price, example.names.model.Root, example.names.model.record_ {
 }

@@ -19,6 +19,8 @@ public interface RecordResolver {
 
   /**
    * An argument with the name of the parameter of the object, for $1
+   *
+   * @param source The $1 factor
    */
   @Field
   record_ scaled(@Source record_ source__, @Argument("source") double source, @Argument("source_") @Nullable Double source_);

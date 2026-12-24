@@ -6,6 +6,6 @@ import java.lang.String;
 /**
  * Anything that has an id.
  */
-public sealed interface Node permits Author, Book, Titled {
+public sealed interface Node permits example.shop.gql.model.Author, example.shop.gql.model.Book, example.shop.gql.model.Titled {
   String id();
 }

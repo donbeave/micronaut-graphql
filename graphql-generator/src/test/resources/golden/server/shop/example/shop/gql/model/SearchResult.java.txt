@@ -4,5 +4,5 @@ package example.shop.gql.model;
 /**
  * The {@code SearchResult} union.
  */
-public sealed interface SearchResult permits Author, Book {
+public sealed interface SearchResult permits example.shop.gql.model.Author, example.shop.gql.model.Book {
 }

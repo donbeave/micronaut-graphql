@@ -52,6 +52,9 @@ import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Writes the Java types of a server as records, sealed interfaces and enums, and its contracts as interfaces, with Micronaut SourceGen.
@@ -89,7 +92,8 @@ final class SourceGenServerEmitter implements SourceEmitter {
         model.enums().forEach(type -> files.add(file(packageName, type.javaName(), enumSource(packageName, type))));
         model.inputs().forEach(type -> files.add(file(packageName, type.javaName(), inputSource(packageName, type))));
         server.objects().forEach(type -> files.add(file(packageName, type.javaName(), objectSource(packageName, type))));
-        server.abstracts().forEach(type -> files.add(file(packageName, type.javaName(), abstractSource(packageName, type))));
+        Set<String> sealedTypes = server.abstracts().stream().map(type -> packageName + "." + type.javaName()).collect(Collectors.toSet());
+        server.abstracts().forEach(type -> files.add(file(packageName, type.javaName(), abstractSource(packageName, type, sealedTypes))));
         server.contracts().stream().map(ContractModel::packageName).distinct()
             .forEach(name -> files.add(new SourceFile(name, "package-info.java", JavaText.nullMarkedPackage(name))));
         server.contracts().forEach(contract -> files.add(file(contract.packageName(), contract.javaName(), contractSource(contract))));
@@ -123,7 +127,8 @@ final class SourceGenServerEmitter implements SourceEmitter {
     }
 
     private String inputSource(String packageName, InputModel type) {
-        RecordDef.RecordDefBuilder builder = recordBuilder(packageName, type.javaName(), type.graphQLName(), type.description(), "input");
+        RecordDef.RecordDefBuilder builder = recordBuilder(packageName, type.javaName(), type.graphQLName(), type.description(), "input",
+            type.fields().stream().map(InputFieldModel::field).toList());
         for (InputFieldModel input : type.fields()) {
             TypeRef fieldType = input.field().type();
             builder.addProperty(component(input.field(), input.presence() == Presence.OMITTABLE
@@ -133,19 +138,26 @@ final class SourceGenServerEmitter implements SourceEmitter {
     }
 
     private String objectSource(String packageName, ObjectModel type) {
-        RecordDef.RecordDefBuilder builder = recordBuilder(packageName, type.javaName(), type.graphQLName(), type.description(), "type");
+        RecordDef.RecordDefBuilder builder = recordBuilder(packageName, type.javaName(), type.graphQLName(), type.description(), "type",
+            type.fields());
         type.supertypes().forEach(supertype -> builder.addSuperinterface(ClassTypeDef.of(supertype)));
         type.fields().forEach(field -> builder.addProperty(component(field, typeDef(field.type()))));
         return render(builder.build());
     }
 
     private static RecordDef.RecordDefBuilder recordBuilder(String packageName, String javaName, String graphQLName,
-                                                            @Nullable String description, String kind) {
+                                                            @Nullable String description, String kind, List<FieldModel> components) {
+        String params = params(components);
         return RecordDef.builder(packageName + "." + javaName)
             .addModifiers(Modifier.PUBLIC)
             .addAnnotation(INTROSPECTED)
             .addAnnotations(graphQLName(javaName, graphQLName))
-            .addJavadoc(javadoc(description, graphQLName, kind));
+            .addJavadoc(javadoc(description, graphQLName, kind) + (params.isEmpty() ? "" : "\n\n" + params));
+    }
+
+    private static String params(List<FieldModel> fields) {
+        return fields.stream().filter(field -> field.description() != null)
+            .map(field -> JavaText.param(field.javaName(), field.description())).collect(Collectors.joining("\n"));
     }
 
     private static PropertyDef component(FieldModel field, TypeDef type) {
@@ -155,23 +167,27 @@ final class SourceGenServerEmitter implements SourceEmitter {
             .build();
     }
 
-    private String abstractSource(String packageName, AbstractModel type) {
+    private String abstractSource(String packageName, AbstractModel type, Set<String> sealedTypes) {
         InterfaceDef.InterfaceDefBuilder builder = InterfaceDef.builder(packageName + "." + type.javaName())
             .addModifiers(Modifier.PUBLIC)
             .addAnnotations(graphQLName(type.javaName(), type.graphQLName()))
             .addJavadoc(javadoc(type.description(), type.graphQLName(), type.union() ? "union" : "interface"));
         type.supertypes().forEach(supertype -> builder.addSuperinterface(ClassTypeDef.of(supertype)));
         for (FieldModel field : type.fields()) {
-            builder.addMethod(MethodDef.builder(field.javaName())
+            MethodDef.MethodDefBuilder accessor = MethodDef.builder(field.javaName())
                 .addModifiers(Modifier.PUBLIC, Modifier.ABSTRACT)
-                .returns(typeDef(field.type()))
-                .build());
+                .returns(typeDef(field.type()));
+            if (field.description() != null) {
+                // the Javadoc of a method is a format to SourceGen, that of a type is not
+                accessor.addJavadoc(JavaText.javadoc(field.description()));
+            }
+            builder.addMethod(accessor.build());
         }
         if (!type.subtypes().isEmpty()) {
             return permits(render(builder.addModifiers(Modifier.SEALED).build()), type.subtypes());
         }
-        // a sealed interface needs a subtype, and one that extends a sealed interface has to say that it is not sealed
-        return render(type.supertypes().isEmpty() ? builder.build() : builder.addModifiers(Modifier.NON_SEALED).build());
+        // a sealed interface needs a subtype, and one that extends a sealed interface, not a class of the application, has to say that it is not sealed
+        return render(type.supertypes().stream().noneMatch(sealedTypes::contains) ? builder.build() : builder.addModifiers(Modifier.NON_SEALED).build());
     }
 
     /**
@@ -189,11 +205,11 @@ final class SourceGenServerEmitter implements SourceEmitter {
             .addJavadoc(first.root() == null
                 ? "The resolvers of the fields of {@code " + contract.graphQLType() + "}."
                 : "The resolver of {@code " + contract.graphQLType() + "." + first.field().graphQLName() + "}.");
-        contract.resolvers().forEach(resolver -> builder.addMethod(resolverMethod(resolver)));
+        contract.resolvers().forEach(resolver -> builder.addMethod(resolverMethod(contract.source(), resolver)));
         return render(builder.build());
     }
 
-    private static MethodDef resolverMethod(ResolverModel resolver) {
+    private static MethodDef resolverMethod(@Nullable TypeRef source, ResolverModel resolver) {
         FieldModel field = resolver.field();
         AnnotationDef.AnnotationDefBuilder annotation = AnnotationDef.builder(ClassTypeDef.of(ANNOTATIONS + switch (resolver.root()) {
             case QUERY -> "Query";
@@ -209,16 +225,19 @@ final class SourceGenServerEmitter implements SourceEmitter {
             .addModifiers(Modifier.PUBLIC, Modifier.ABSTRACT)
             .addAnnotation(annotation.build())
             .returns(resolver.root() == OperationKind.SUBSCRIPTION ? TypeDef.parameterized(PUBLISHER, type) : type);
-        if (field.description() != null) {
+        String javadoc = Stream.of(field.description() == null ? "" : JavaText.escapeJavadoc(field.description()),
+                params(resolver.arguments().stream().map(InputFieldModel::field).toList()))
+            .filter(text -> !text.isEmpty()).collect(Collectors.joining("\n\n"));
+        if (!javadoc.isEmpty()) {
             // the Javadoc of a method is a format to SourceGen, that of a type is not
-            method.addJavadoc(JavaText.javadoc(field.description()));
+            method.addJavadoc(JavaText.escapeForJavaPoet(javadoc));
         }
-        if (resolver.source() != null) {
+        if (source != null) {
             String name = "source";
             while (isArgument(resolver, name)) {
                 name += "_";
             }
-            method.addParameter(ParameterDef.builder(name, typeDef(resolver.source())).addAnnotation(annotation(ANNOTATIONS + "Source")).build());
+            method.addParameter(ParameterDef.builder(name, typeDef(source)).addAnnotation(annotation(ANNOTATIONS + "Source")).build());
         }
         for (InputFieldModel argument : resolver.arguments()) {
             // always with the name, so that neither the compiler option -parameters nor the implementation matters

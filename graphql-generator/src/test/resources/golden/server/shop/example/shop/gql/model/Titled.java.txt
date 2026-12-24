@@ -6,7 +6,7 @@ import java.lang.String;
 /**
  * The {@code Titled} interface.
  */
-public sealed interface Titled extends Node permits Book {
+public sealed interface Titled extends Node permits example.shop.gql.model.Book {
   String id();
 
   String title();

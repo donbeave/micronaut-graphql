@@ -2,7 +2,9 @@
 package example.names.resolver;
 
 import example.names.model.String__;
+import io.micronaut.graphql.annotation.Argument;
 import io.micronaut.graphql.annotation.Query;
+import java.lang.String;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -10,5 +12,5 @@ import org.jspecify.annotations.Nullable;
  */
 public interface StringQueryResolver {
   @Query
-  @Nullable String__ string();
+  @Nullable String__ string(@Argument("default") @Nullable String default_);
 }

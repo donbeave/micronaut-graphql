@@ -4,5 +4,5 @@ package example.names.model;
 /**
  * The {@code Ranked} interface.
  */
-public sealed interface Ranked permits AlwaysRanked {
+public sealed interface Ranked permits example.names.model.AlwaysRanked {
 }

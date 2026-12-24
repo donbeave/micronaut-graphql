@@ -54,8 +54,10 @@ import graphql.schema.GraphQLType;
 import graphql.schema.GraphQLTypeUtil;
 import graphql.schema.GraphQLUnionType;
 import graphql.schema.idl.TypeInfo;
+import io.micronaut.graphql.generator.ClasspathScalars;
 import io.micronaut.graphql.generator.GeneratedSources;
 import io.micronaut.graphql.generator.GraphQLSourceException;
+import io.micronaut.graphql.generator.JavaNames;
 import io.micronaut.graphql.generator.OperationLoader;
 import io.micronaut.graphql.generator.Problem;
 import io.micronaut.graphql.generator.SchemaLoader;
@@ -80,7 +82,6 @@ import io.micronaut.graphql.generator.model.SourceFile;
 import io.micronaut.graphql.generator.model.TypeRef;
 import org.jspecify.annotations.Nullable;
 
-import javax.lang.model.SourceVersion;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -96,7 +97,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -136,25 +136,7 @@ public final class ClientGenerator {
     private static final GeneratedSources SOURCES = new GeneratedSources(GENERATED_MARKER, "client",
         "rename the operation or type, move the file, or generate the client into another package");
     private static final String SERDEABLE = "Serdeable";
-    // a record component must not have the name of these methods of Object (JLS 8.10.1)
-    private static final Set<String> FORBIDDEN_COMPONENTS = Set.of(
-        "clone", "finalize", "getClass", "hashCode", "notify", "notifyAll", "toString", "wait"
-    );
-    // contextual keywords that cannot name a type (JLS 3.9)
-    private static final Set<String> RESTRICTED_TYPE_NAMES = Set.of("permits", "record", "sealed", "var", "yield");
-    // the java.lang types the generated sources refer to, which a generated type of the same name would shadow
-    private static final Set<String> LANG_TYPES = Set.of("String", "Integer", "Double", "Boolean", "Object");
     private static final Set<String> JSPECIFY_ANNOTATIONS = Set.of("Nullable", "NullMarked");
-    private static final Map<String, String> BOXES = Map.of(
-        "boolean", "java.lang.Boolean",
-        "byte", "java.lang.Byte",
-        "short", "java.lang.Short",
-        "char", "java.lang.Character",
-        "int", "java.lang.Integer",
-        "long", "java.lang.Long",
-        "float", "java.lang.Float",
-        "double", "java.lang.Double"
-    );
     private static final Set<String> OPERATION_CONSTANTS = Set.of("OPERATION_NAME", "DOCUMENT");
     private static final String VARIABLES = "Variables";
     // the scalar of the files of a multipart request
@@ -220,32 +202,11 @@ public final class ClientGenerator {
                 config.scalars().values().stream())
             .forEach(type -> qualifiedNameRoots.addAll(qualifiedNameRoots(type)));
         reservedNames.addAll(qualifiedNameRoots);
-        typeNames.putAll(escape(generatedTypes, name ->
-            isReservedTypeName(name)
-                || qualifiedNameRoots.contains(name)
-                || (config.nullability() == NullabilityMode.JSPECIFY && JSPECIFY_ANNOTATIONS.contains(name))));
-        reservedNames.addAll(typeNames.values());
-    }
-
-    /**
-     * Assigns a Java name to each GraphQL name: itself, or for a reserved word the name followed by as many
-     * {@code _} as needed to differ from the other names, which keep their own, and from the reserved words.
-     */
-    private static Map<String, String> escape(List<String> names, Predicate<String> reserved) {
-        Set<String> taken = new HashSet<>();
-        names.stream().filter(name -> !reserved.test(name)).forEach(taken::add);
-        Map<String, String> javaNames = new LinkedHashMap<>();
-        for (String name : names) {
-            String javaName = name;
-            if (reserved.test(name)) {
-                javaName = name + "_";
-                while (reserved.test(javaName) || !taken.add(javaName)) {
-                    javaName = javaName + "_";
-                }
-            }
-            javaNames.put(name, javaName);
+        if (config.nullability() == NullabilityMode.JSPECIFY) {
+            qualifiedNameRoots.addAll(JSPECIFY_ANNOTATIONS);
         }
-        return javaNames;
+        generatedTypes.forEach(name -> typeNames.put(name, JavaNames.type(name, qualifiedNameRoots)));
+        reservedNames.addAll(typeNames.values());
     }
 
     /**
@@ -276,19 +237,7 @@ public final class ClientGenerator {
         }
         Map<String, FragmentDefinition> fragments = new TreeMap<>();
         document.getDefinitionsOfType(FragmentDefinition.class).forEach(fragment -> fragments.put(fragment.getName(), fragment));
-        Map<String, String> classpathScalars = loadClasspathScalars();
-        return new ClientGenerator(config, schema, fragments, classpathScalars).generate(operations, emitter);
-    }
-
-    private static Map<String, String> loadClasspathScalars() {
-        Map<String, String> merged = new LinkedHashMap<>();
-        ClassLoader ownLoader = ClientGenerator.class.getClassLoader();
-        merged.putAll(ClientGeneratorConfig.loadClasspathScalars(ownLoader));
-        ClassLoader tccl = Thread.currentThread().getContextClassLoader();
-        if (tccl != null && tccl != ownLoader) {
-            ClientGeneratorConfig.loadClasspathScalars(tccl).forEach(merged::putIfAbsent);
-        }
-        return merged.isEmpty() ? Map.of() : Map.copyOf(merged);
+        return new ClientGenerator(config, schema, fragments, ClasspathScalars.load()).generate(operations, emitter);
     }
 
     private Result generate(List<OperationDefinition> operations, SourceEmitter emitter) {
@@ -333,11 +282,9 @@ public final class ClientGenerator {
 
         List<SourceFile> sources = emitter.emit(new GeneratorModel(
             config.packageName(),
-            config.serdeable(),
-            config.nullability(),
             List.copyOf(enumModels.values()),
             List.copyOf(inputModels.values()),
-            new ClientModel(List.copyOf(operationModels.values()), fragmentModels),
+            new ClientModel(config.serdeable(), config.nullability(), List.copyOf(operationModels.values()), fragmentModels),
             null
         ));
         return new Result(SOURCES.write(config.outputDirectory(), config.packageName(), config.style(), sources, config.baseDir()),
@@ -393,7 +340,7 @@ public final class ClientGenerator {
             case SUBSCRIPTION -> "Subscription";
         };
         String name = capitalize(operation.getName());
-        return typeName(name.endsWith(suffix) ? name : name + suffix);
+        return JavaNames.type(name.endsWith(suffix) ? name : name + suffix, Set.of());
     }
 
     private OperationModel lowerOperation(OperationDefinition operation, String className) {
@@ -412,12 +359,11 @@ public final class ClientGenerator {
             List.of(new TypedSelectionSet(rootType, operation.getSelectionSet(), Set.of(), true)), "",
             new ArrayDeque<>(), Set.of(VARIABLES), OPERATION_CONSTANTS);
         List<InputFieldModel> variables = new ArrayList<>();
-        Set<String> used = new HashSet<>();
         for (VariableDefinition variable : operation.getVariableDefinitions()) {
             checkNoUpload(schema.getType(TypeInfo.typeInfo(variable.getType()).getName()),
                 "The variable $" + variable.getName() + " of the operation " + operation.getName(), variable);
             variables.add(new InputFieldModel(new FieldModel(
-                componentName(variable.getName(), used, Set.of()),
+                JavaNames.member(variable.getName()),
                 variable.getName(),
                 variableTypeRef(variable.getType()),
                 null), Presence.WRITE));
@@ -488,7 +434,6 @@ public final class ClientGenerator {
         List<SelectedField> fields = new ArrayList<>();
         enclosing.push(name);
         Set<String> nestedNames = new HashSet<>(reservedNested);
-        Set<String> componentNames = new HashSet<>();
         for (FieldGroup group : groups.values()) {
             GraphQLNamedType fieldType = (GraphQLNamedType) GraphQLTypeUtil.unwrapAll(group.type);
             SelectionModel selection = null;
@@ -504,7 +449,7 @@ public final class ClientGenerator {
                 ? GraphQLTypeUtil.unwrapNonNull(group.type) : group.type;
             TypeRef typeRef = schemaTypeRef(componentType, nestedFqn, group.parentTypeName, group.fieldName, false, false);
             fields.add(new SelectedField(new FieldModel(
-                componentName(group.key, componentNames, reservedComponents),
+                JavaNames.member(group.key, reservedComponents),
                 group.key,
                 typeRef,
                 group.description), group.direct, selection));
@@ -647,13 +592,12 @@ public final class ClientGenerator {
 
     private InputModel lowerInput(GraphQLInputObjectType input) {
         List<InputFieldModel> fields = new ArrayList<>();
-        Set<String> used = new HashSet<>();
         for (GraphQLInputObjectField field : input.getFieldDefinitions()) {
             checkNoUpload(GraphQLTypeUtil.unwrapAll(field.getType()), "The input field " + input.getName() + "." + field.getName(),
                 field.getDefinition());
             boolean omitNull = input.isOneOf() || field.hasSetDefaultValue() && !GraphQLTypeUtil.isNonNull(field.getType());
             fields.add(new InputFieldModel(new FieldModel(
-                componentName(field.getName(), used, Set.of()),
+                JavaNames.member(field.getName()),
                 field.getName(),
                 schemaTypeRef(field.getType(), null, input.getName(), field.getName(), false, false),
                 field.getDescription()), omitNull ? Presence.OMIT_NULL : Presence.WRITE));
@@ -679,10 +623,9 @@ public final class ClientGenerator {
 
     private EnumModel lowerEnum(GraphQLEnumType enumType) {
         List<GraphQLEnumValueDefinition> values = enumType.getValues();
-        Map<String, String> constants = escape(values.stream().map(GraphQLEnumValueDefinition::getName).toList(), SourceVersion::isKeyword);
         List<EnumValueModel> valueModels = new ArrayList<>(values.size());
         for (GraphQLEnumValueDefinition value : values) {
-            valueModels.add(new EnumValueModel(constants.get(value.getName()), value.getName(), value.getDescription()));
+            valueModels.add(new EnumValueModel(JavaNames.constant(value.getName()), value.getName(), value.getDescription()));
         }
         return new EnumModel(typeNames.get(enumType.getName()), enumType.getName(), enumType.getDescription(), valueModels);
     }
@@ -773,40 +716,23 @@ public final class ClientGenerator {
             }
             return new TypeRef.ClassRef("java.lang.Object", false, nullable);
         }
-        if (BOXES.containsKey(javaType)) {
+        if (JavaNames.isPrimitive(javaType)) {
             if (nullable || inTypeArgument) {
-                return new TypeRef.ClassRef(BOXES.get(javaType), false, nullable);
+                return new TypeRef.ClassRef(JavaNames.box(javaType), false, nullable);
             }
             return new TypeRef.Primitive(javaType);
         }
-        String qualified = LANG_TYPES.contains(javaType) ? "java.lang." + javaType : javaType;
-        return new TypeRef.ClassRef(qualified, false, nullable);
+        return new TypeRef.ClassRef(JavaNames.box(javaType), false, nullable);
     }
 
     private String nestedName(String candidate, Deque<String> enclosing, Set<String> siblings) {
-        String base = typeName(candidate);
+        String base = JavaNames.type(candidate, Set.of());
         String name = base;
         int i = 2;
         while (reservedNames.contains(name) || enclosing.contains(name) || siblings.stream().anyMatch(name::equalsIgnoreCase)) {
             name = base + i++;
         }
         return name;
-    }
-
-    private static String componentName(String graphQLName, Set<String> used, Set<String> reserved) {
-        String name = graphQLName;
-        if (SourceVersion.isKeyword(name) || FORBIDDEN_COMPONENTS.contains(name) || reserved.contains(name)) {
-            name = name + "_";
-        }
-        while (used.contains(name)) {
-            name = name + "_";
-        }
-        used.add(name);
-        return name;
-    }
-
-    private static String typeName(String name) {
-        return isReservedTypeName(name) ? name + "_" : name;
     }
 
     private static Set<String> qualifiedNameRoots(String type) {
@@ -816,10 +742,6 @@ public final class ClientGenerator {
             roots.add(matcher.group(1));
         }
         return roots;
-    }
-
-    private static boolean isReservedTypeName(String name) {
-        return SourceVersion.isKeyword(name) || RESTRICTED_TYPE_NAMES.contains(name);
     }
 
     private static String capitalize(String name) {

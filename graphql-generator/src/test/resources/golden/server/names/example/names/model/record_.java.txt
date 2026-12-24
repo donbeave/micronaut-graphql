@@ -4,6 +4,7 @@ package example.names.model;
 import io.micronaut.core.annotation.Introspected;
 import io.micronaut.graphql.annotation.GraphQLName;
 import java.lang.String;
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -14,6 +15,7 @@ import org.jspecify.annotations.Nullable;
 public record record_(
     String label,
     int size,
+    @Nullable List<@Nullable String> tags,
     @Nullable record_ parent
 ) implements Shape, Sized, Anything {
 }
