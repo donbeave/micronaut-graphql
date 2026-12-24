@@ -87,6 +87,22 @@ class GraphQLGradlePluginFunctionalTest {
     }
 
     @Test
+    void anUnusedFragmentIsAWarningOfValidationAndGeneration() {
+        write("build.gradle", BUILD);
+        write("src/main/resources/graphql/schema.graphqls", SCHEMA);
+        write("src/main/graphql/book.graphql", "query GetBook($id: ID!) { book(id: $id) { id } }\nfragment Unused on Book { id }");
+
+        BuildResult result = run("graphqlValidate", "graphqlGenerateClient");
+
+        assertEquals(TaskOutcome.SUCCESS, result.task(":graphqlValidate").getOutcome());
+        assertEquals(TaskOutcome.SUCCESS, result.task(":graphqlGenerateClient").getOutcome());
+        long warnings = result.getOutput().lines()
+            .filter(line -> line.startsWith("warning: src/main/graphql/book.graphql:2:1: "))
+            .count();
+        assertEquals(2, warnings, result.getOutput());
+    }
+
+    @Test
     void validateFailsWithTheLocationOfEachProblem() {
         write("build.gradle", BUILD);
         write("src/main/resources/graphql/schema.graphqls", SCHEMA);

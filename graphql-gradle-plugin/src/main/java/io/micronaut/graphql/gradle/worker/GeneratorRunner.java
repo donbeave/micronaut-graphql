@@ -22,10 +22,10 @@ import io.micronaut.graphql.generator.SchemaLoader;
 import io.micronaut.graphql.generator.SourceFiles;
 import io.micronaut.graphql.generator.client.ClientGenerator;
 import io.micronaut.graphql.generator.client.ClientGeneratorConfig;
-import io.micronaut.graphql.generator.client.NullabilityMode;
 import io.micronaut.graphql.generator.diff.SchemaBaseline;
 import io.micronaut.graphql.generator.diff.SchemaDiffReport;
 import io.micronaut.graphql.generator.diff.SchemaDiffer;
+import io.micronaut.graphql.generator.model.NullabilityMode;
 import org.gradle.api.GradleException;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.logging.Logger;
@@ -60,6 +60,7 @@ final class GeneratorRunner {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+        result.warnings().forEach(warning -> LOG.warn("warning: {}", warning.format()));
         if (!result.isValid()) {
             StringBuilder message = new StringBuilder("GraphQL validation failed with ")
                 .append(result.problems().size()).append(" problem(s):");

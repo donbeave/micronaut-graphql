@@ -1,5 +1,8 @@
 package io.micronaut.graphql.maven;
 
+import java.util.ArrayList;
+import org.apache.maven.plugin.logging.SystemStreamLog;
+import org.apache.maven.plugin.logging.Log;
 import org.apache.maven.model.Build;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.MojoFailureException;
@@ -67,6 +70,28 @@ class GraphQLMojoTest {
 
         String report = Files.readString(dir.resolve("target/graphql/validation.txt"));
         assertTrue(report.contains("1 schema file(s), 1 operation file(s), 0 problem(s)"), report);
+    }
+
+    @Test
+    void anUnusedFragmentIsAWarningOfValidationAndGeneration() throws Exception {
+        write("src/main/graphql/book.graphql", "query GetBook { book(id: 1) { id } }\nfragment Unused on Book { id }");
+        List<String> warnings = new ArrayList<>();
+        Log log = new SystemStreamLog() {
+            @Override
+            public void warn(CharSequence content) {
+                warnings.add(content.toString());
+            }
+        };
+        ValidateMojo validate = validate();
+        validate.setLog(log);
+        GenerateClientMojo generate = generateClient();
+        generate.setLog(log);
+
+        validate.execute();
+        generate.execute();
+
+        assertEquals(2, warnings.size(), warnings.toString());
+        warnings.forEach(warning -> assertTrue(warning.startsWith("src/main/graphql/book.graphql:2:1: "), warning));
     }
 
     @Test
@@ -361,7 +386,8 @@ class GraphQLMojoTest {
     @Test
     void generateClientAddsTheCompileSourceRoot() throws Exception {
         GenerateClientMojo mojo = generateClient();
-        mojo.scalars = Map.of("Date", "java.time.LocalDate");
+        mojo.scalars = Map.of("Stamp", "java.time.LocalDate");
+        write("src/main/resources/graphql/schema.graphqls", SCHEMA.replace("Date", "Stamp"));
         mojo.execute();
         assertTrue(project.getCompileSourceRoots().isEmpty(), "skipped without operations");
 

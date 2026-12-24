@@ -15,12 +15,23 @@
  */
 package io.micronaut.graphql.generator.client;
 
-import io.micronaut.graphql.generator.client.ClientModel.ComponentModel;
-import io.micronaut.graphql.generator.client.ClientModel.ConstantModel;
-import io.micronaut.graphql.generator.client.ClientModel.EnumModel;
-import io.micronaut.graphql.generator.client.ClientModel.EnumValueModel;
-import io.micronaut.graphql.generator.client.ClientModel.RecordModel;
-import io.micronaut.graphql.generator.client.ClientModel.TypeRef;
+import io.micronaut.graphql.generator.JavaText;
+import io.micronaut.graphql.generator.model.ClientModel;
+import io.micronaut.graphql.generator.model.EnumModel;
+import io.micronaut.graphql.generator.model.EnumModel.EnumValueModel;
+import io.micronaut.graphql.generator.model.FieldModel;
+import io.micronaut.graphql.generator.model.GeneratorModel;
+import io.micronaut.graphql.generator.model.InputFieldModel;
+import io.micronaut.graphql.generator.model.InputFieldModel.Presence;
+import io.micronaut.graphql.generator.model.InputModel;
+import io.micronaut.graphql.generator.model.NullabilityMode;
+import io.micronaut.graphql.generator.model.OperationModel;
+import io.micronaut.graphql.generator.model.SelectionModel;
+import io.micronaut.graphql.generator.model.SelectionModel.SelectedField;
+import io.micronaut.graphql.generator.model.SourceEmitter;
+import io.micronaut.graphql.generator.model.SourceFile;
+import io.micronaut.graphql.generator.model.SourceTarget;
+import io.micronaut.graphql.generator.model.TypeRef;
 import io.micronaut.sourcegen.JavaPoetSourceGenerator;
 import io.micronaut.sourcegen.model.AnnotationDef;
 import io.micronaut.sourcegen.model.ClassTypeDef;
@@ -35,26 +46,24 @@ import java.io.IOException;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Default {@link ClientEmitter} backed by Micronaut SourceGen ({@link JavaPoetSourceGenerator}).
+ * The default {@link SourceEmitter} of clients, backed by Micronaut SourceGen ({@link JavaPoetSourceGenerator}).
  *
  * @since 6.0.0
  */
-public final class SourceGenClientEmitter implements ClientEmitter {
+public final class SourceGenClientEmitter implements SourceEmitter {
 
     private static final String SERDEABLE_ANNOTATION = "io.micronaut.serde.annotation.Serdeable";
     private static final String JSON_PROPERTY_ANNOTATION = "com.fasterxml.jackson.annotation.JsonProperty";
     private static final String JSON_INCLUDE_ANNOTATION = "com.fasterxml.jackson.annotation.JsonInclude";
     private static final String NULLABLE_ANNOTATION = "org.jspecify.annotations.Nullable";
-    private static final String NULL_MARKED_ANNOTATION = "org.jspecify.annotations.NullMarked";
     private static final String STRING = "String";
     private static final Set<String> LANG_TYPES = Set.of(
         STRING, "Object", "Boolean", "Byte", "Short", "Character", "Integer", "Long", "Float", "Double"
@@ -88,49 +97,90 @@ public final class SourceGenClientEmitter implements ClientEmitter {
     }
 
     @Override
-    public Map<String, String> emit(ClientModel model) {
-        Map<String, String> files = new TreeMap<>();
-        boolean stringShadowed = model.packageTypeNames().contains(STRING);
+    public SourceTarget target() {
+        return SourceTarget.CLIENT;
+    }
+
+    @Override
+    public List<SourceFile> emit(GeneratorModel model) {
+        ClientModel client = model.client();
+        if (client == null) {
+            throw new IllegalArgumentException("The style " + name() + " writes the sources of a client");
+        }
+        String packageName = model.packageName();
+        Set<String> packageTypeNames = new HashSet<>();
+        client.operations().forEach(operation -> packageTypeNames.add(operation.data().javaName()));
+        model.inputs().forEach(input -> packageTypeNames.add(input.javaName()));
+        model.enums().forEach(enumModel -> packageTypeNames.add(enumModel.javaName()));
+        List<SourceFile> files = new ArrayList<>();
         if (model.nullability() == NullabilityMode.JSPECIFY) {
-            files.put("package-info.java", packageInfo(model.packageName()));
+            files.add(new SourceFile(packageName, "package-info.java", JavaText.nullMarkedPackage(packageName)));
         }
-        for (RecordModel operation : model.operations()) {
-            String fqn = model.packageName() + "." + operation.name();
-            RecordDef recordDef = buildRecordDef(fqn, operation, model, true);
-            String rendered = write(recordDef);
-            rendered = qualifyShadowedLangTypes(rendered, operation, model);
-            rendered = injectRecordConstants(rendered, operation.constants(), stringShadowed);
-            files.put(fileName(operation.name()), rendered);
+        for (OperationModel operation : client.operations()) {
+            RecordModel operationRecord = operationRecord(operation);
+            String rendered = renderRecord(operationRecord, model, packageTypeNames);
+            rendered = injectRecordConstants(rendered, List.of(
+                new ConstantModel("OPERATION_NAME", "The name of the operation.", operation.graphQLName()),
+                new ConstantModel("DOCUMENT", "The document of the operation, with the fragments it uses.", operation.document())
+            ), packageTypeNames.contains(STRING));
+            files.add(new SourceFile(packageName, fileName(operationRecord.name()), rendered));
         }
-        for (RecordModel input : model.inputs()) {
-            String fqn = model.packageName() + "." + input.name();
-            RecordDef recordDef = buildRecordDef(fqn, input, model, true);
-            String rendered = write(recordDef);
-            rendered = qualifyShadowedLangTypes(rendered, input, model);
-            files.put(fileName(input.name()), rendered);
+        for (InputModel input : model.inputs()) {
+            RecordModel inputRecord = new RecordModel(input.javaName(),
+                input.description() == null ? "The {@code " + input.graphQLName() + "} input." : input.description(),
+                input.fields(), List.of());
+            files.add(new SourceFile(packageName, fileName(input.javaName()), renderRecord(inputRecord, model, packageTypeNames)));
         }
         for (EnumModel enumModel : model.enums()) {
-            String fqn = model.packageName() + "." + enumModel.javaName();
-            EnumDef enumDef = buildEnumDef(fqn, enumModel, model);
-            String rendered = write(enumDef);
+            String rendered = write(buildEnumDef(packageName + "." + enumModel.javaName(), enumModel, model));
             rendered = injectEnumConstantJsonProperties(rendered, enumModel, model.serdeable());
-            files.put(fileName(enumModel.javaName()), rendered);
+            files.add(new SourceFile(packageName, fileName(enumModel.javaName()), rendered));
         }
         return files;
+    }
+
+    private static RecordModel operationRecord(OperationModel operation) {
+        String what = "{@code " + operation.graphQLName() + "} " + operation.kind().name().toLowerCase(Locale.ROOT) + ".";
+        RecordModel data = selectionRecord(operation.data(), "The data of the " + what);
+        if (operation.variables().isEmpty()) {
+            return data;
+        }
+        List<RecordModel> nested = new ArrayList<>();
+        nested.add(new RecordModel("Variables", "The variables of the " + what, operation.variables(), List.of()));
+        nested.addAll(data.nested());
+        return new RecordModel(data.name(), data.javadoc(), data.components(), nested);
+    }
+
+    private static RecordModel selectionRecord(SelectionModel selection, String javadoc) {
+        List<InputFieldModel> components = new ArrayList<>();
+        List<RecordModel> nested = new ArrayList<>();
+        for (SelectedField field : selection.fields()) {
+            components.add(new InputFieldModel(field.field(), Presence.WRITE));
+            if (field.selection() != null) {
+                nested.add(selectionRecord(field.selection(), "The selection of {@code " + field.selection().graphQLType() + "}."));
+            }
+        }
+        return new RecordModel(selection.javaName(), javadoc, components, nested);
+    }
+
+    private String renderRecord(RecordModel recordModel, GeneratorModel model, Set<String> packageTypeNames) {
+        String rendered = write(buildRecordDef(model.packageName() + "." + recordModel.name(), recordModel, model));
+        return qualifyShadowedLangTypes(rendered, recordModel, model.packageName(), packageTypeNames);
     }
 
     private static String fileName(String typeName) {
         return typeName + ".java";
     }
 
-    private RecordDef buildRecordDef(String fqn, RecordModel record, ClientModel model, boolean topLevel) {
+    private RecordDef buildRecordDef(String fqn, RecordModel record, GeneratorModel model) {
         RecordDef.RecordDefBuilder builder = RecordDef.builder(fqn)
             .addModifiers(Modifier.PUBLIC);
         if (model.serdeable()) {
             builder.addAnnotation(SERDEABLE_DEF);
         }
         builder.addJavadoc(formatRecordJavadoc(record));
-        for (ComponentModel component : record.components()) {
+        for (InputFieldModel recordComponent : record.components()) {
+            FieldModel component = recordComponent.field();
             PropertyDef.PropertyDefBuilder propBuilder = PropertyDef.builder(component.javaName())
                 .ofType(toTypeDef(component.type(), model.nullability()));
             if (model.serdeable() && !component.javaName().equals(component.graphQLName())) {
@@ -138,29 +188,30 @@ public final class SourceGenClientEmitter implements ClientEmitter {
                     .addMember("value", component.graphQLName())
                     .build());
             }
-            if (model.serdeable() && component.omitNull()) {
+            if (model.serdeable() && recordComponent.presence() == Presence.OMIT_NULL) {
                 propBuilder.addAnnotation(INCLUDE_NON_NULL_DEF);
             }
             builder.addProperty(propBuilder.build());
         }
         for (RecordModel nested : record.nested()) {
             String nestedFqn = fqn + "$" + nested.name();
-            builder.addInnerType(buildRecordDef(nestedFqn, nested, model, false));
+            builder.addInnerType(buildRecordDef(nestedFqn, nested, model));
         }
         return builder.build();
     }
 
-    private EnumDef buildEnumDef(String fqn, EnumModel enumModel, ClientModel model) {
+    private EnumDef buildEnumDef(String fqn, EnumModel enumModel, GeneratorModel model) {
         EnumDef.EnumDefBuilder builder = EnumDef.builder(fqn)
             .addModifiers(Modifier.PUBLIC);
         if (model.serdeable()) {
             builder.addAnnotation(SERDEABLE_DEF);
         }
-        builder.addJavadoc(formatJavadoc(enumModel.javadoc()));
+        builder.addJavadoc(JavaText.javadoc(enumModel.description() == null
+            ? "The {@code " + enumModel.graphQLName() + "} enum." : enumModel.description()));
         for (EnumValueModel value : enumModel.values()) {
             EnumDef.EnumConstantDefBuilder constantBuilder = EnumDef.EnumConstantDef.builder(value.javaName());
             if (value.description() != null) {
-                constantBuilder.addJavadoc(formatJavadoc(value.description()));
+                constantBuilder.addJavadoc(JavaText.javadoc(value.description()));
             }
             builder.addEnumConstant(constantBuilder.build());
         }
@@ -208,10 +259,6 @@ public final class SourceGenClientEmitter implements ClientEmitter {
             throw new UncheckedIOException("Failed to emit source for " + objectDef.getSimpleName(), e);
         }
         return writer.toString();
-    }
-
-    private static String packageInfo(String packageName) {
-        return "@NullMarked\npackage " + packageName + ";\n\nimport " + NULL_MARKED_ANNOTATION + ";\n";
     }
 
     /**
@@ -302,13 +349,8 @@ public final class SourceGenClientEmitter implements ClientEmitter {
         }
         String result = rendered;
         for (EnumValueModel value : escaped) {
-            Pattern pattern = Pattern.compile("(?m)^(\\s+)" + Pattern.quote(value.javaName()) + "(?=[,;/\\s]*$)");
-            Matcher matcher = pattern.matcher(result);
-            if (matcher.find()) {
-                String indent = matcher.group(1);
-                String annotation = indent + "@" + JSON_PROPERTY_ANNOTATION + "(" + literal(value.graphQLName()) + ")\n";
-                result = result.substring(0, matcher.start()) + annotation + result.substring(matcher.start());
-            }
+            result = JavaText.annotateEnumConstant(result, value.javaName(),
+                "@" + JSON_PROPERTY_ANNOTATION + "(" + JavaText.literal(value.graphQLName()) + ")");
         }
         return result;
     }
@@ -319,17 +361,18 @@ public final class SourceGenClientEmitter implements ClientEmitter {
      * {@code java.lang.} when the sibling type is not itself referenced in the same file, or writes a
      * bare {@code Long} next to a nested {@code record Long}).
      */
-    private static String qualifyShadowedLangTypes(String source, RecordModel root, ClientModel model) {
+    private static String qualifyShadowedLangTypes(String source, RecordModel root, String packageName,
+                                                   Set<String> packageTypeNames) {
         String result = source;
-        java.util.Set<String> refs = new java.util.HashSet<>();
+        Set<String> refs = new HashSet<>();
         collectReferencedTypes(root, refs);
-        java.util.Set<String> nestedNames = new java.util.HashSet<>();
+        Set<String> nestedNames = new HashSet<>();
         collectNestedNames(root, nestedNames);
         for (String langType : LANG_TYPES) {
             String langFqn = "java.lang." + langType;
-            String pkgFqn = model.packageName() + "." + langType;
+            String pkgFqn = packageName + "." + langType;
             boolean shadowedByNested = nestedNames.contains(langType);
-            boolean shadowedBySibling = model.packageTypeNames().contains(langType) && !refs.contains(pkgFqn);
+            boolean shadowedBySibling = packageTypeNames.contains(langType) && !refs.contains(pkgFqn);
             if (!refs.contains(langFqn) || (!shadowedByNested && !shadowedBySibling)) {
                 continue;
             }
@@ -357,8 +400,8 @@ public final class SourceGenClientEmitter implements ClientEmitter {
     }
 
     private static void collectReferencedTypes(RecordModel record, Set<String> refs) {
-        for (ComponentModel component : record.components()) {
-            collectReferencedTypes(component.type(), refs);
+        for (InputFieldModel component : record.components()) {
+            collectReferencedTypes(component.field().type(), refs);
         }
         for (RecordModel nested : record.nested()) {
             collectReferencedTypes(nested, refs);
@@ -525,18 +568,18 @@ public final class SourceGenClientEmitter implements ClientEmitter {
     }
 
     private static String formatRecordJavadoc(RecordModel record) {
-        StringBuilder sb = new StringBuilder(escapeForJavaPoet(escapeJavadoc(record.javadoc())));
+        StringBuilder sb = new StringBuilder(JavaText.javadoc(record.javadoc()));
         if (!record.components().isEmpty()) {
             sb.append("\n\n");
             for (int i = 0; i < record.components().size(); i++) {
-                ComponentModel component = record.components().get(i);
+                FieldModel component = record.components().get(i).field();
                 String desc = component.description() == null
                     ? "The {@code " + component.graphQLName() + "} field."
                     : component.description();
-                String[] lines = escapeJavadoc(desc).split("\\R", -1);
-                sb.append("@param ").append(component.javaName()).append(' ').append(escapeForJavaPoet(lines[0]));
+                String[] lines = JavaText.escapeJavadoc(desc).split("\\R", -1);
+                sb.append("@param ").append(component.javaName()).append(' ').append(JavaText.escapeForJavaPoet(lines[0]));
                 for (int j = 1; j < lines.length; j++) {
-                    sb.append("\n       ").append(escapeForJavaPoet(lines[j]));
+                    sb.append("\n       ").append(JavaText.escapeForJavaPoet(lines[j]));
                 }
                 if (i < record.components().size() - 1) {
                     sb.append('\n');
@@ -546,50 +589,12 @@ public final class SourceGenClientEmitter implements ClientEmitter {
         return sb.toString();
     }
 
-    private static String formatJavadoc(String text) {
-        return escapeForJavaPoet(escapeJavadoc(text));
-    }
-
     private static void appendJavadoc(StringBuilder sb, String indent, String text) {
         sb.append(indent).append("/**\n");
-        for (String line : escapeJavadoc(text).split("\\R", -1)) {
+        for (String line : JavaText.escapeJavadoc(text).split("\\R", -1)) {
             sb.append((indent + " * " + line).stripTrailing()).append('\n');
         }
         sb.append(indent).append(" */\n");
-    }
-
-    private static String escapeForJavaPoet(String text) {
-        // JavaPoet treats '$' as a format specifier in addJavadoc(String, Object...)
-        return text.replace("$", "$$");
-    }
-
-    private static String escapeJavadoc(String text) {
-        // keep the {@code ...} tags the generator writes, escape everything that comes from the schema
-        StringBuilder sb = new StringBuilder();
-        int i = 0;
-        while (i < text.length()) {
-            if (text.startsWith("{@code ", i)) {
-                int end = text.indexOf('}', i);
-                if (end > 0) {
-                    sb.append("{@code ").append(escapeHtml(text.substring(i + 7, end))).append('}');
-                    i = end + 1;
-                    continue;
-                }
-            }
-            sb.append(escapeHtml(String.valueOf(text.charAt(i))));
-            i++;
-        }
-        return sb.toString().replace("*/", "*&#47;");
-    }
-
-    private static String escapeHtml(String text) {
-        return text.replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("@", "&#64;")
-            .replace("\\", "&#92;")
-            .replace("{", "&#123;")
-            .replace("}", "&#125;");
     }
 
     /**
@@ -599,7 +604,7 @@ public final class SourceGenClientEmitter implements ClientEmitter {
     private static String constantValue(String value) {
         List<String> chunks = new ArrayList<>();
         for (int start = 0; start < value.length() || start == 0; start += MAX_LITERAL_CHARS) {
-            chunks.add(literal(value.substring(start, Math.min(value.length(), start + MAX_LITERAL_CHARS))));
+            chunks.add(JavaText.literal(value.substring(start, Math.min(value.length(), start + MAX_LITERAL_CHARS))));
         }
         return joined(chunks);
     }
@@ -612,25 +617,9 @@ public final class SourceGenClientEmitter implements ClientEmitter {
         return joined(chunks.subList(0, middle)) + ".concat(" + joined(chunks.subList(middle, chunks.size())) + ")";
     }
 
-    private static String literal(String value) {
-        StringBuilder sb = new StringBuilder(value.length() + 2).append('"');
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            switch (c) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
-                default -> {
-                    if (c < 0x20 || c > 0x7e) {
-                        sb.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
-                    } else {
-                        sb.append(c);
-                    }
-                }
-            }
-        }
-        return sb.append('"').toString();
+    private record RecordModel(String name, String javadoc, List<InputFieldModel> components, List<RecordModel> nested) {
+    }
+
+    private record ConstantModel(String name, String javadoc, String value) {
     }
 }

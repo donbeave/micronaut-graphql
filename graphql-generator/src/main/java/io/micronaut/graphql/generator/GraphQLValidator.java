@@ -36,7 +36,9 @@ public final class GraphQLValidator {
     }
 
     /**
-     * Validates a schema and operations.
+     * Validates a schema and operations. The problems of the operations include what the client generator cannot
+     * have, see {@link OperationLoader#validate}; those that depend on its configuration, such as two types with
+     * one name, are only found by generating.
      *
      * @param schemaSources    the SDL files and directories
      * @param operationSources the operation files and directories, possibly empty
@@ -46,6 +48,7 @@ public final class GraphQLValidator {
     public static Result validate(Collection<Path> schemaSources, Collection<Path> operationSources, @Nullable Path baseDir) {
         SchemaLoader.Result schema = SchemaLoader.load(schemaSources, baseDir);
         List<Problem> problems = new ArrayList<>(schema.problems());
+        List<Problem> warnings = new ArrayList<>();
         List<Path> operationFiles = List.of();
         if (!operationSources.isEmpty()) {
             OperationLoader.Result operations = OperationLoader.load(operationSources, baseDir);
@@ -53,10 +56,12 @@ public final class GraphQLValidator {
             problems.addAll(operations.problems());
             GraphQLSchema graphQLSchema = schema.schema();
             if (graphQLSchema != null && operations.document() != null) {
-                problems.addAll(OperationLoader.validate(graphQLSchema, operations.document()));
+                OperationLoader.Validation validation = OperationLoader.validate(graphQLSchema, operations.document());
+                problems.addAll(validation.problems());
+                warnings.addAll(validation.warnings());
             }
         }
-        return new Result(schema.files(), operationFiles, problems);
+        return new Result(schema.files(), operationFiles, problems, warnings);
     }
 
     /**
@@ -91,7 +96,7 @@ public final class GraphQLValidator {
         Result client = validate(clientSchemaSources, operationSources, baseDir);
         files.addAll(client.schemaFiles());
         problems.addAll(client.problems());
-        return new Result(List.copyOf(files), client.operationFiles(), problems);
+        return new Result(List.copyOf(files), client.operationFiles(), problems, client.warnings());
     }
 
     /**
@@ -100,8 +105,10 @@ public final class GraphQLValidator {
      * @param schemaFiles    the SDL files that were read
      * @param operationFiles the operation files that were read
      * @param problems       the problems found
+     * @param warnings       what was found that does not make the validation fail
      */
-    public record Result(List<Path> schemaFiles, List<Path> operationFiles, List<Problem> problems) {
+    public record Result(List<Path> schemaFiles, List<Path> operationFiles, List<Problem> problems,
+                         List<Problem> warnings) {
 
         /**
          * @return whether no problem was found
@@ -111,7 +118,7 @@ public final class GraphQLValidator {
         }
 
         /**
-         * @return a report of the validation, listing the problems
+         * @return a report of the validation, listing the problems and then the warnings
          */
         public String toReport() {
             StringBuilder sb = new StringBuilder();
@@ -120,6 +127,7 @@ public final class GraphQLValidator {
                 .append(operationFiles.size()).append(" operation file(s), ")
                 .append(problems.size()).append(" problem(s)").append('\n');
             problems.forEach(problem -> sb.append(problem.format()).append('\n'));
+            warnings.forEach(warning -> sb.append("warning: ").append(warning.format()).append('\n'));
             return sb.toString();
         }
     }

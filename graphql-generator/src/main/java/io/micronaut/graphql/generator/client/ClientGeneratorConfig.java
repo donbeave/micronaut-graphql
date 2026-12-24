@@ -16,6 +16,8 @@
 package io.micronaut.graphql.generator.client;
 
 import graphql.Scalars;
+import io.micronaut.graphql.generator.model.NullabilityMode;
+import io.micronaut.graphql.generator.model.SourceEmitter;
 import org.jspecify.annotations.Nullable;
 
 import javax.lang.model.SourceVersion;
@@ -50,7 +52,7 @@ import java.util.TreeMap;
  * @param nullability           the nullability annotation mode, defaulting to {@link NullabilityMode#JSPECIFY}
  * @param failOnUnmappedScalars whether an unmapped custom scalar causes generation to fail instead of
  *                              generating {@code Object} with a warning
- * @param style                 the {@link ClientEmitter#name()} style to use, defaulting to {@value #DEFAULT_STYLE}
+ * @param style                 the {@link SourceEmitter#name()} style to use, defaulting to {@value #DEFAULT_STYLE}
  * @since 6.0.0
  */
 public record ClientGeneratorConfig(
@@ -67,14 +69,22 @@ public record ClientGeneratorConfig(
 ) {
 
     /**
-     * The Java types of the built-in scalars.
+     * The Java types of the scalars of the GraphQL specification, and of the scalars that Micronaut GraphQL
+     * provides to code-first schemas. A {@code Time} can have an offset or not, so it is a {@code String}.
      */
-    public static final Map<String, String> DEFAULT_SCALARS = Map.of(
-        Scalars.GraphQLID.getName(), "String",
-        Scalars.GraphQLInt.getName(), "Integer",
-        Scalars.GraphQLFloat.getName(), "Double",
-        Scalars.GraphQLBoolean.getName(), "Boolean",
-        Scalars.GraphQLString.getName(), "String"
+    public static final Map<String, String> DEFAULT_SCALARS = Map.ofEntries(
+        Map.entry(Scalars.GraphQLID.getName(), "String"),
+        Map.entry(Scalars.GraphQLInt.getName(), "Integer"),
+        Map.entry(Scalars.GraphQLFloat.getName(), "Double"),
+        Map.entry(Scalars.GraphQLBoolean.getName(), "Boolean"),
+        Map.entry(Scalars.GraphQLString.getName(), "String"),
+        Map.entry("Long", "java.lang.Long"),
+        Map.entry("BigInteger", "java.math.BigInteger"),
+        Map.entry("BigDecimal", "java.math.BigDecimal"),
+        Map.entry("Date", "java.time.LocalDate"),
+        Map.entry("Time", "String"),
+        Map.entry("LocalDateTime", "java.time.LocalDateTime"),
+        Map.entry("DateTime", "java.time.OffsetDateTime")
     );
 
     /**
@@ -83,7 +93,7 @@ public record ClientGeneratorConfig(
     public static final String DEFAULT_PACKAGE = "graphql.client";
 
     /**
-     * The default {@link ClientEmitter} style backed by Micronaut SourceGen.
+     * The default {@link SourceEmitter} style backed by Micronaut SourceGen.
      */
     public static final String DEFAULT_STYLE = "records";
 
