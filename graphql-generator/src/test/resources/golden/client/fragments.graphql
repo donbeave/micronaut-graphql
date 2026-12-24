@@ -1,0 +1,95 @@
+query NestedFragment($id: ID!) {
+  book(id: $id) {
+    ...BookParts
+    author { id }
+  }
+}
+
+query UnionOfFragments($text: String!) {
+  search(text: $text) {
+    __typename
+    ...BookHit
+    ...AuthorParts
+    ... on Magazine { issue }
+  }
+}
+
+query Conditions($id: ID!, $a: Boolean!, $b: Boolean!) {
+  book(id: $id) {
+    id
+    pages @include(if: $a)
+    ...AlwaysPages
+    title
+    ...SometimesTitle
+    words @include(if: $a)
+    ...Words @include(if: $b)
+    author @include(if: $a) { name }
+    ...AlwaysAuthor
+  }
+}
+
+fragment BookParts on Book {
+  title
+  author { ...AuthorParts }
+}
+
+fragment AuthorParts on Author {
+  name
+}
+
+fragment BookHit on Book {
+  title
+  pages
+}
+
+fragment AlwaysPages on Book {
+  pages
+}
+
+fragment SometimesTitle on Book {
+  title @include(if: $a)
+}
+
+fragment Words on Book {
+  count: pages
+  words
+}
+
+fragment AlwaysAuthor on Book {
+  author { id }
+}
+
+query NestedSpread($id: ID!, $b: Boolean!) {
+  book(id: $id) {
+    ...Words @include(if: $b)
+    ...WordsAndTitle
+  }
+}
+
+query NullableFragment($id: ID!, $b: Boolean!) {
+  book(id: $id) {
+    id
+    ...Details @include(if: $b)
+  }
+}
+
+query SameName($id: ID!) {
+  book(id: $id) {
+    id
+    ...Book
+  }
+}
+
+fragment WordsAndTitle on Book {
+  title
+  ...Words
+}
+
+fragment Details on Book {
+  words
+  kind: class
+}
+
+fragment Book on Book {
+  title
+}

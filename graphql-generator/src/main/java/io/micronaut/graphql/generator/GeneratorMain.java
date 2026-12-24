@@ -17,10 +17,10 @@ package io.micronaut.graphql.generator;
 
 import io.micronaut.graphql.generator.client.ClientGenerator;
 import io.micronaut.graphql.generator.client.ClientGeneratorConfig;
-import io.micronaut.graphql.generator.client.NullabilityMode;
 import io.micronaut.graphql.generator.diff.SchemaBaseline;
 import io.micronaut.graphql.generator.diff.SchemaDiffReport;
 import io.micronaut.graphql.generator.diff.SchemaDiffer;
+import io.micronaut.graphql.generator.model.NullabilityMode;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
