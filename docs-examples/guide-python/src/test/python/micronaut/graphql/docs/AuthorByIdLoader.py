@@ -1,14 +1,12 @@
 # tag::imports[]
 from java.util.concurrent import CompletableFuture, CompletionStage
 from jakarta.inject import Named, Singleton
-from micronaut.context.annotation import Requires
 from org.dataloader import MappedBatchLoader
 
 from .Author import Author
 # end::imports[]
 
 
-@Requires(property="spec.name", value="AuthorByIdLoaderTest")
 # tag::clazz[]
 @Singleton
 @Named("authorById")

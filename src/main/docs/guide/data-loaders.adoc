@@ -16,13 +16,15 @@ snippet::io.micronaut.graphql.docs.AuthorByIdLoader[project-base="docs-examples/
 
 A resolver method takes it as a parameter `DataLoader<String, Author> authorById`, and `DataFetchingEnvironment#getDataLoader("authorById")` returns it. A batch loader bean without a name is not registered.
 
-* Each operation gets a data loader of its own, created when the operation first asks for it, so a cached value is never shared between requests. Each event of a subscription starts with empty caches.
+* Each operation gets a data loader of its own, so a cached value is never shared between requests. Each event of a subscription starts with empty caches.
 * The batch function runs in the propagated context of the operation. The context of its `BatchLoaderEnvironment` is the `GraphQLContext`.
-* The bean can be a singleton, a prototype, of which each operation that asks for the loader gets a new one that is not destroyed when the operation ends, or request scoped.
-* To set the maximum batch size, the caching or other options, declare a `org.dataloader.DataLoaderOptions` bean with the same name. A `CacheMap` or a `ValueCache` that it holds is shared by all operations, and is not emptied between the events of a subscription.
-* A `DataLoaderRegistry` bean that registers a loader of the same name wins over the bean. A registry bean that does not register all of them is copied into a plain registry for each operation, as it is when there is a registrar.
+* The bean can be a singleton, a prototype, of which each operation that loads with the loader gets a new one that is not destroyed when the operation ends, or request scoped.
+* The beans of `@EachBean` and `@EachProperty` are registered too, each under its own name.
+* To set the maximum batch size, the caching or other options, declare a `org.dataloader.DataLoaderOptions` bean with the same name. A `BatchLoaderContextProvider` that it sets replaces the one that gives the `GraphQLContext`. A `CacheMap` or a `ValueCache` that it holds is shared by all operations, and is not emptied between the events of a subscription.
 
-The application does not start when two loader beans have one name, when a `DataLoaderRegistrar` declares the name of one, when a `DataLoader` parameter of a resolver method names no loader, or when its key or value type does not fit the one the bean states. A registrar that registers the name of a bean without declaring it fails the operation.
+A loader that the application registers itself under the name of a bean wins over the bean, whether a `DataLoaderRegistrar` or a `DataLoaderRegistry` bean registers it. Where there is a `DataLoaderRegistry` bean and no registrar, that bean stays the registry of the operation: the loaders of the beans that it lacks are added to it if it is a `@Prototype` bean, and are not available if it is a singleton or request scoped, which is logged.
+
+Building the `GraphQL` of `@GraphQLApi` beans fails when a `DataLoader` parameter of a resolver method names no loader, when two loader beans have its name, or when its key or value type does not fit the one the bean states. That is at startup only if the application creates `GraphQL` then, and otherwise on the first request. The parameters are not checked when there is a `DataLoaderRegistry` bean or a registrar that does not declare its names, with `check-data-loaders=false`, or when the application provides a `GraphQL` bean of its own. Two loader beans may have a name that nothing asks for.
 
 == Request-scoped loaders with `DataLoaderRegistrar`
 

@@ -20,11 +20,14 @@ import io.micronaut.context.BeanContext;
 import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.core.annotation.AnnotationUtil;
 import io.micronaut.core.annotation.Internal;
+import io.micronaut.core.naming.NameResolver;
 import io.micronaut.core.propagation.PropagatedContext;
 import io.micronaut.core.type.Argument;
+import io.micronaut.core.util.SupplierUtil;
 import io.micronaut.inject.BeanDefinition;
 import io.micronaut.inject.qualifiers.Qualifiers;
 import org.dataloader.BatchLoader;
+import org.dataloader.BatchLoaderContextProvider;
 import org.dataloader.BatchLoaderWithContext;
 import org.dataloader.BatchPublisher;
 import org.dataloader.BatchPublisherWithContext;
@@ -36,19 +39,22 @@ import org.dataloader.MappedBatchLoaderWithContext;
 import org.dataloader.MappedBatchPublisher;
 import org.dataloader.MappedBatchPublisherWithContext;
 import org.dataloader.Try;
+import org.dataloader.instrumentation.DataLoaderInstrumentation;
 import org.jspecify.annotations.Nullable;
 
-import java.util.Collection;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * The batch loader beans that have a {@code @Named} name. Each operation gets a data loader of
  * that name for each of them that it asks for, which a {@link DataLoaderOptions} bean of the
- * same name configures.
+ * same name configures. A loader of the same name that the application registers itself wins.
  *
  * @since 6.0.0
  */
@@ -62,44 +68,56 @@ public final class BatchLoaderBeans {
             MappedBatchPublisherWithContext.class, MappedBatchPublisher.class,
             BatchLoaderWithContext.class, BatchLoader.class);
 
-    private final BeanContext beanContext;
-    private final Map<String, Loader> loaders;
+    // that of the options that set none
+    private static final BatchLoaderContextProvider NO_PROVIDER =
+            DataLoaderOptions.newOptions().build().getBatchLoaderContextProvider();
 
-    private BatchLoaderBeans(BeanContext beanContext, Map<String, Loader> loaders) {
+    private final BeanContext beanContext;
+    // more than one bean of a name is a mistake only if the name is used
+    private final Map<String, List<Loader>> loaders;
+
+    private BatchLoaderBeans(BeanContext beanContext, Map<String, List<Loader>> loaders) {
         this.beanContext = beanContext;
         this.loaders = loaders;
     }
 
     /**
      * @param beanContext the bean context
-     * @param registrars  the registrars, whose declared names no bean may have
      * @return the batch loader beans
-     * @throws ConfigurationException if two loaders have one name
      */
-    public static BatchLoaderBeans of(BeanContext beanContext, Collection<DataLoaderRegistrar> registrars) {
-        Map<String, Loader> loaders = new TreeMap<>();
+    public static BatchLoaderBeans of(BeanContext beanContext) {
+        Map<String, List<Loader>> loaders = new TreeMap<>();
         for (Class<?> kind : KINDS) {
             for (BeanDefinition<?> definition : beanContext.getBeanDefinitions(kind)) {
-                String name = definition.stringValue(AnnotationUtil.NAMED).orElse("");
+                String name = name(definition);
                 if (name.isEmpty()) {
                     continue;
                 }
+                List<Loader> named = loaders.computeIfAbsent(name, ignored -> new ArrayList<>(1));
                 // a bean of several kinds is found once for each
-                Loader previous = loaders.putIfAbsent(name, new Loader(definition, kind));
-                if (previous != null && !previous.definition().equals(definition)) {
-                    throw new ConfigurationException("Two batch loader beans are named '" + name + "': "
-                            + previous.definition().getBeanType().getName() + " and " + definition.getBeanType().getName());
+                if (named.stream().noneMatch(loader -> loader.definition().equals(definition))) {
+                    named.add(new Loader(definition, kind));
                 }
             }
         }
-        BatchLoaderBeans beans = new BatchLoaderBeans(beanContext, loaders);
-        for (DataLoaderRegistrar registrar : registrars) {
-            Set<String> declared = registrar.getDataLoaderNames();
-            if (declared != null) {
-                beans.checkRegistered(declared);
-            }
+        return new BatchLoaderBeans(beanContext, loaders);
+    }
+
+    // the name of a bean of @EachBean or @EachProperty is not in its annotations
+    private static String name(BeanDefinition<?> definition) {
+        Optional<String> resolved = definition instanceof NameResolver resolver ? resolver.resolveName() : Optional.empty();
+        return resolved.or(() -> definition.stringValue(AnnotationUtil.NAMED)).orElse("");
+    }
+
+    private Loader loader(String name) {
+        List<Loader> named = loaders.get(name);
+        if (named.size() > 1) {
+            throw new ConfigurationException("The data loader '" + name + "' is used, but " + named.size()
+                    + " batch loader beans have that name: " + named.stream()
+                    .map(loader -> loader.definition().getBeanType().getName())
+                    .collect(Collectors.joining(", ")) + ". Give each a name of its own");
         }
-        return beans;
+        return named.get(0);
     }
 
     /**
@@ -116,13 +134,13 @@ public final class BatchLoaderBeans {
      * @param name       the name of the loader, which need not be that of a bean
      * @param parameter  the parameter
      * @param coordinate the field whose resolver method has the parameter
-     * @throws ConfigurationException if the types do not fit
+     * @throws ConfigurationException if the types do not fit, or two beans have the name
      */
     public void checkTypes(String name, Argument<?> parameter, String coordinate) {
-        Loader loader = loaders.get(name);
-        if (loader == null) {
+        if (!loaders.containsKey(name)) {
             return;
         }
+        Loader loader = loader(name);
         Argument<?>[] asked = parameter.getTypeParameters();
         List<Argument<?>> stated = loader.definition().getTypeArguments(loader.kind());
         if (asked.length != 2 || stated.size() != 2) {
@@ -162,34 +180,31 @@ public final class BatchLoaderBeans {
     }
 
     /**
-     * @throws ConfigurationException if a registrar registers a name that a bean has
+     * @param name            the name of one of the loaders
+     * @param context         the propagated context of the operation, read when a batch is loaded
+     * @param graphQLContext  the GraphQL context of the operation, once it has one
+     * @param instrumentation that of the registry that the loader is created for, which it must not
+     *                        have too
+     * @return a data loader of the operation, whose batch function runs in its context. The bean
+     * is created when the first batch is loaded
      */
-    void checkRegistered(Set<String> registered) {
-        for (String name : registered) {
-            Loader loader = loaders.get(name);
-            if (loader != null) {
-                throw new ConfigurationException("The data loader '" + name + "' is both registered by a DataLoaderRegistrar"
-                        + " and the batch loader bean " + loader.definition().getBeanType().getName() + ". Remove one of them");
-            }
-        }
-    }
-
-    /**
-     * @param name           the name of one of the loaders
-     * @param context        the propagated context of the operation, read when a batch is loaded
-     * @param graphQLContext the GraphQL context of the operation, once it has one
-     * @return a data loader of the operation, whose batch function runs in its context
-     */
-    DataLoader<?, ?> create(String name, Supplier<@Nullable PropagatedContext> context, @Nullable GraphQLContext graphQLContext) {
+    DataLoader<?, ?> create(String name, Supplier<@Nullable PropagatedContext> context, @Nullable GraphQLContext graphQLContext,
+                            @Nullable DataLoaderInstrumentation instrumentation) {
         DataLoaderOptions configured = beanContext.findBean(DataLoaderOptions.class, Qualifiers.byName(name))
                 .orElseGet(() -> DataLoaderOptions.newOptions().build());
-        return DataLoaderFactory.builder()
+        DataLoaderOptions.Builder options = DataLoaderOptions.newOptions(configured);
+        if (configured.getBatchLoaderContextProvider() == NO_PROVIDER) {
+            options.setBatchLoaderContextProvider(new OperationContextProvider(graphQLContext));
+        }
+        Supplier<Object> bean = SupplierUtil.memoized(() -> beanContext.getBean(loader(name).definition()));
+        DataLoader<?, ?> created = DataLoaderFactory.builder()
                 .name(name)
-                .options(DataLoaderOptions.newOptions(configured)
-                        .setBatchLoaderContextProvider(new OperationContextProvider(graphQLContext))
-                        .build())
-                .batchLoadFunction(inOperationContext(beanContext.getBean(loaders.get(name).definition()), context))
+                .options(options.build())
+                .batchLoadFunction(inOperationContext(loaders.get(name).get(0).kind(), bean, context))
                 .build();
+        return instrumentation == null
+                ? created
+                : OperationDataLoaderInstrumentation.withoutInstrumentationOf(created, instrumentation);
     }
 
     /**
@@ -198,25 +213,36 @@ public final class BatchLoaderBeans {
      * level, which may run outside the request
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static Object inOperationContext(Object function, Supplier<@Nullable PropagatedContext> context) {
-        // in the order of KINDS
-        return switch (function) {
-            case MappedBatchLoaderWithContext loader -> (MappedBatchLoaderWithContext) (keys, environment) ->
-                    call(context, () -> loader.load(keys, environment));
-            case MappedBatchLoader loader -> (MappedBatchLoader) keys -> call(context, () -> loader.load(keys));
-            case BatchPublisherWithContext loader -> (BatchPublisherWithContext) (keys, subscriber, environment) ->
-                    run(context, () -> loader.load(keys, subscriber, environment));
-            case BatchPublisher loader -> (BatchPublisher) (keys, subscriber) ->
-                    run(context, () -> loader.load(keys, subscriber));
-            case MappedBatchPublisherWithContext loader -> (MappedBatchPublisherWithContext) (keys, subscriber, environment) ->
-                    run(context, () -> loader.load(keys, subscriber, environment));
-            case MappedBatchPublisher loader -> (MappedBatchPublisher) (keys, subscriber) ->
-                    run(context, () -> loader.load(keys, subscriber));
-            case BatchLoaderWithContext loader -> (BatchLoaderWithContext) (keys, environment) ->
-                    call(context, () -> loader.load(keys, environment));
-            case BatchLoader loader -> (BatchLoader) keys -> call(context, () -> loader.load(keys));
-            default -> throw new IllegalStateException("Not a batch loader: " + function.getClass().getName());
-        };
+    private static Object inOperationContext(Class<?> kind, Supplier<Object> bean, Supplier<@Nullable PropagatedContext> context) {
+        if (kind == MappedBatchLoaderWithContext.class) {
+            return (MappedBatchLoaderWithContext) (keys, environment) ->
+                    call(context, () -> ((MappedBatchLoaderWithContext) bean.get()).load(keys, environment));
+        }
+        if (kind == MappedBatchLoader.class) {
+            return (MappedBatchLoader) keys ->
+                    call(context, () -> ((MappedBatchLoader) bean.get()).load(keys));
+        }
+        if (kind == BatchPublisherWithContext.class) {
+            return (BatchPublisherWithContext) (keys, subscriber, environment) ->
+                    run(context, () -> ((BatchPublisherWithContext) bean.get()).load(keys, subscriber, environment));
+        }
+        if (kind == BatchPublisher.class) {
+            return (BatchPublisher) (keys, subscriber) ->
+                    run(context, () -> ((BatchPublisher) bean.get()).load(keys, subscriber));
+        }
+        if (kind == MappedBatchPublisherWithContext.class) {
+            return (MappedBatchPublisherWithContext) (keys, subscriber, environment) ->
+                    run(context, () -> ((MappedBatchPublisherWithContext) bean.get()).load(keys, subscriber, environment));
+        }
+        if (kind == MappedBatchPublisher.class) {
+            return (MappedBatchPublisher) (keys, subscriber) ->
+                    run(context, () -> ((MappedBatchPublisher) bean.get()).load(keys, subscriber));
+        }
+        if (kind == BatchLoaderWithContext.class) {
+            return (BatchLoaderWithContext) (keys, environment) ->
+                    call(context, () -> ((BatchLoaderWithContext) bean.get()).load(keys, environment));
+        }
+        return (BatchLoader) keys -> call(context, () -> ((BatchLoader) bean.get()).load(keys));
     }
 
     private static <T> T call(Supplier<@Nullable PropagatedContext> context, Supplier<T> batch) {

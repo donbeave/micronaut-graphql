@@ -48,6 +48,8 @@ final class RegistrarDataLoaders extends DataLoaderRegistry {
     private volatile @Nullable PropagatedContext context;
     private volatile @Nullable GraphQLContext graphQLContext;
     private volatile @Nullable BatchLoaderBeans loaderBeans;
+    // the registry bean of the operation, when that is its registry and this only holds its state
+    private volatile @Nullable DataLoaderRegistry beanRegistry;
 
     RegistrarDataLoaders(@Nullable DataLoaderInstrumentation instrumentation) {
         super(new HashMap<>(), instrumentation);
@@ -74,6 +76,19 @@ final class RegistrarDataLoaders extends DataLoaderRegistry {
         this.loaderBeans = beans;
     }
 
+    /**
+     * The loaders of the batch loader beans are added to the registry bean of the operation, which
+     * stays its registry, once the operation starts. This instance is then not a registry of the
+     * operation.
+     *
+     * @param registry the registry bean, which no other operation uses
+     * @param beans    the batch loader beans
+     */
+    void offerTo(DataLoaderRegistry registry, BatchLoaderBeans beans) {
+        this.beanRegistry = registry;
+        this.loaderBeans = beans;
+    }
+
     @Override
     public <K, V> @Nullable DataLoader<K, V> getDataLoader(String key) {
         DataLoader<K, V> existing = super.getDataLoader(key);
@@ -81,7 +96,12 @@ final class RegistrarDataLoaders extends DataLoaderRegistry {
         if (existing != null || beans == null || !beans.names().contains(key)) {
             return existing;
         }
-        DataLoader<K, V> created = computeIfAbsent(key, name -> beans.create(name, () -> context, graphQLContext));
+        return create(this, beans, key);
+    }
+
+    private <K, V> DataLoader<K, V> create(DataLoaderRegistry registry, BatchLoaderBeans beans, String key) {
+        DataLoader<K, V> created = registry.computeIfAbsent(key,
+                name -> beans.create(name, () -> context, graphQLContext, registry.getInstrumentation()));
         beanLoaders.addIfAbsent(created);
         return created;
     }
@@ -91,6 +111,11 @@ final class RegistrarDataLoaders extends DataLoaderRegistry {
      */
     void graphQLContext(GraphQLContext graphQLContext) {
         this.graphQLContext = graphQLContext;
+        DataLoaderRegistry registry = beanRegistry;
+        BatchLoaderBeans beans = loaderBeans;
+        if (registry != null && beans != null) {
+            beans.names().forEach(name -> create(registry, beans, name));
+        }
     }
 
     /**

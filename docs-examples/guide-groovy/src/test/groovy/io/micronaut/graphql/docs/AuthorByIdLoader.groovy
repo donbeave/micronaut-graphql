@@ -17,7 +17,6 @@ package io.micronaut.graphql.docs
 
 // tag::imports[]
 import groovy.transform.CompileStatic
-import io.micronaut.context.annotation.Requires
 import jakarta.inject.Named
 import jakarta.inject.Singleton
 import org.dataloader.MappedBatchLoader
@@ -26,7 +25,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 // end::imports[]
 
-@Requires(property = "spec.name", value = "AuthorByIdLoaderTest")
 // tag::clazz[]
 @Singleton
 @Named("authorById")

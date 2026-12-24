@@ -171,14 +171,9 @@ final class GraphQLApiFactory {
         if (configuration.isCheckUnwiredDirectives() && schemaFactory == null) {
             SchemaDirectiveCheck.check(registry, runtimeWiring, configuration.getInertDirectives());
         }
-        BatchLoaderBeans loaderBeans = BatchLoaderBeans.of(beanContext, beanContext.getBeansOfType(DataLoaderRegistrar.class));
+        BatchLoaderBeans loaderBeans = BatchLoaderBeans.of(beanContext);
         if (configuration.isCheckDataLoaders()) {
-            checkDataLoaders(beanContext, loaderBeans, resolverBinder.requiredDataLoaders());
-            // a registry bean may replace the loader of a bean with one of its own types
-            if (!beanContext.containsBean(DataLoaderRegistry.class)) {
-                resolverBinder.dataLoaderParameters().forEach(parameter ->
-                        loaderBeans.checkTypes(parameter.loaderName(), parameter.argument(), parameter.coordinate()));
-            }
+            checkDataLoaders(beanContext, loaderBeans, resolverBinder.requiredDataLoaders(), resolverBinder.dataLoaderParameters());
         }
         GraphQLSchema schema = schemaFactory != null
                 ? schemaFactory.build(registry, runtimeWiring)
@@ -310,11 +305,12 @@ final class GraphQLApiFactory {
      * Checks at startup that resolver {@code DataLoader} parameters correspond to registered
      * loaders when no custom {@link DataLoaderRegistry} bean is present.
      */
-    static void checkDataLoaders(BeanContext beanContext, BatchLoaderBeans loaderBeans, Map<String, Set<String>> requiredDataLoaders) {
+    static void checkDataLoaders(BeanContext beanContext, BatchLoaderBeans loaderBeans, Map<String, Set<String>> requiredDataLoaders,
+                                 List<DataLoaderParameter> parameters) {
         if (requiredDataLoaders.isEmpty() || beanContext.containsBean(DataLoaderRegistry.class)) {
             return;
         }
-        Set<String> available = new TreeSet<>(loaderBeans.names());
+        Set<String> registered = new TreeSet<>();
         for (DataLoaderRegistrar registrar : beanContext.getBeansOfType(DataLoaderRegistrar.class)) {
             if (registrar instanceof BatchedFieldsRegistrar) {
                 continue;
@@ -323,8 +319,10 @@ final class GraphQLApiFactory {
             if (names == null || names.isEmpty()) {
                 return;
             }
-            available.addAll(names);
+            registered.addAll(names);
         }
+        Set<String> available = new TreeSet<>(loaderBeans.names());
+        available.addAll(registered);
         Map<String, Set<String>> missing = new TreeMap<>(requiredDataLoaders);
         missing.keySet().removeAll(available);
         if (!missing.isEmpty()) {
@@ -335,6 +333,10 @@ final class GraphQLApiFactory {
                     + " (and include it in getDataLoaderNames()) or in a DataLoaderRegistry bean,"
                     + " or disable this check with " + GraphQLSchemaConfiguration.PREFIX + ".check-data-loaders=false");
         }
+        // a registrar's loader wins over a bean, whose types then say nothing
+        parameters.stream()
+                .filter(parameter -> !registered.contains(parameter.loaderName()))
+                .forEach(parameter -> loaderBeans.checkTypes(parameter.loaderName(), parameter.argument(), parameter.coordinate()));
     }
 
     private static String formatRequiredDataLoaders(Map<String, Set<String>> loaders) {

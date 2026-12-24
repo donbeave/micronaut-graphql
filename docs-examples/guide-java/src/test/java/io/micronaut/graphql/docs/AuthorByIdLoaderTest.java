@@ -15,25 +15,21 @@
  */
 package io.micronaut.graphql.docs;
 
-import io.micronaut.context.annotation.Property;
+import io.micronaut.graphql.test.GraphQLTester;
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
-import java.util.Set;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-
 @MicronautTest
-@Property(name = "spec.name", value = "AuthorByIdLoaderTest")
 class AuthorByIdLoaderTest {
 
     @Inject
-    AuthorByIdLoader loader;
+    GraphQLTester tester;
 
     @Test
     void loadsAuthorsByTheirIds() {
-        var authors = loader.load(Set.of("banks")).toCompletableFuture().join();
-        assertEquals("Iain M. Banks", authors.get("banks").name());
+        tester.document("{ writer(id: \"banks\") { name } }")
+            .execute()
+            .path("writer.name").entity(String.class).isEqualTo("Iain M. Banks");
     }
 }

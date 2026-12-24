@@ -16,7 +16,6 @@
 package io.micronaut.graphql.docs;
 
 // tag::imports[]
-import io.micronaut.context.annotation.Requires;
 import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 import org.dataloader.MappedBatchLoader;
@@ -29,7 +28,6 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 // end::imports[]
 
-@Requires(property = "spec.name", value = "AuthorByIdLoaderTest")
 // tag::clazz[]
 @Singleton
 @Named("authorById")

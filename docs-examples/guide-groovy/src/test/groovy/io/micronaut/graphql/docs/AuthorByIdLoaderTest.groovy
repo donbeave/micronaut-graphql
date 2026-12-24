@@ -15,23 +15,21 @@
  */
 package io.micronaut.graphql.docs
 
-import io.micronaut.context.annotation.Property
+import io.micronaut.graphql.test.GraphQLTester
 import io.micronaut.test.extensions.spock.annotation.MicronautTest
 import jakarta.inject.Inject
 import spock.lang.Specification
 
 @MicronautTest
-@Property(name = "spec.name", value = "AuthorByIdLoaderTest")
 class AuthorByIdLoaderTest extends Specification {
 
     @Inject
-    AuthorByIdLoader loader
+    GraphQLTester tester
 
     void "loads authors by their ids"() {
-        when:
-        def authors = loader.load(["banks"] as Set).toCompletableFuture().join()
-
-        then:
-        authors.banks.name() == "Iain M. Banks"
+        expect:
+        tester.document('{ writer(id: "banks") { name } }')
+                .execute()
+                .path("writer.name").entity(String).isEqualTo("Iain M. Banks")
     }
 }

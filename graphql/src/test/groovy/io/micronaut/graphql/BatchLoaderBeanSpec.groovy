@@ -21,7 +21,11 @@ import graphql.GraphQLContext
 import graphql.schema.idl.SchemaParser
 import graphql.schema.idl.TypeDefinitionRegistry
 import io.micronaut.context.ApplicationContext
+import io.micronaut.context.annotation.Bean
+import io.micronaut.context.annotation.EachBean
+import io.micronaut.context.annotation.EachProperty
 import io.micronaut.context.annotation.Factory
+import io.micronaut.context.annotation.Parameter
 import io.micronaut.context.annotation.Prototype
 import io.micronaut.context.annotation.Requires
 import io.micronaut.context.exceptions.ConfigurationException
@@ -40,6 +44,7 @@ import io.micronaut.runtime.http.scope.RequestScope
 import jakarta.inject.Named
 import jakarta.inject.Singleton
 import org.dataloader.BatchLoader
+import org.dataloader.BatchLoaderContextProvider
 import org.dataloader.BatchLoaderEnvironment
 import org.dataloader.BatchLoaderWithContext
 import org.dataloader.DataLoader
@@ -52,6 +57,9 @@ import org.dataloader.BatchPublisherWithContext
 import org.dataloader.MappedBatchLoaderWithContext
 import org.dataloader.MappedBatchPublisher
 import org.dataloader.MappedBatchPublisherWithContext
+import org.dataloader.registries.ScheduledDataLoaderRegistry
+import org.dataloader.instrumentation.DataLoaderInstrumentation
+import org.dataloader.instrumentation.DataLoaderInstrumentationContext
 import org.reactivestreams.Subscriber
 import org.reactivestreams.Publisher
 import reactor.core.publisher.Flux
@@ -249,25 +257,88 @@ class BatchLoaderBeanSpec extends Specification {
 
         where:
         problem                  | broken      | parts
-        "a name of a registrar"  | "registrar" | ["'name'", "NameLoader", "DataLoaderRegistrar"]
-        "two beans of one name"  | "twice"     | ["Two batch loader beans are named 'name'", "NameLoader", "SecondNameLoader"]
+        "two beans of a used name" | "twice"   | ["'name' is used, but 2 batch loader beans", "NameLoader", "SecondNameLoader"]
         "a name no loader has"   | "missing"   | ["'unnamed'", "Query.unnamed", "@Named"]
         "a key type that differs" | "key"      | ["Query.wrongKey", "DataLoader<Integer, String> 'name'", "by String"]
         "a value type that differs" | "value"  | ["Query.wrongValue", "DataLoader<String, Integer> 'name'", "loads String"]
     }
 
-    void "a registrar that does not declare its names fails the operation"() {
+    void "a registrar that #declares wins over the bean of its name"() {
         given:
-        ApplicationContext context = run("spec.broken": "dynamic")
+        ApplicationContext context = run(["spec.registrar": registrar] + properties)
 
         when:
-        context.getBean(GraphQLExecutor).execute(GraphQLRequest.builder('{ name(id: "1") }').build())
-                .toCompletableFuture().get(10, TimeUnit.SECONDS)
+        context.getBean(GraphQL)
 
         then:
-        def e = thrown(Exception)
-        e.cause instanceof ConfigurationException
-        e.cause.message.contains("'name'")
+        execute(context, '{ name(id: "1") }') == [name: "own-1"]
+        BATCHES.empty
+
+        cleanup:
+        context.close()
+
+        where:
+        declares                  | registrar  | properties
+        "declares its name"       | "declared" | ["spec.broken": "value"]
+        "does not declare a name" | "dynamic"  | [:]
+    }
+
+    void "two beans of a name that nothing asks for do not fail anything"() {
+        given:
+        ApplicationContext context = run("spec.unused": true)
+
+        when:
+        context.getBean(GraphQL)
+
+        then:
+        execute(context, '{ name(id: "1") }') == [name: "name-1"]
+
+        cleanup:
+        context.close()
+    }
+
+    void "a shared registry bean is used as it is"() {
+        given:
+        ApplicationContext context = run("spec.scheduled": "singleton")
+
+        expect:
+        execute(context, '{ scheduled }') == [scheduled: true]
+
+        cleanup:
+        context.close()
+    }
+
+    void "a prototype registry bean stays the registry and gets the loader beans"() {
+        given:
+        ApplicationContext context = run("spec.scheduled": "prototype")
+
+        expect:
+        execute(context, '{ scheduled name(id: "1") }') == [scheduled: true, name: "name-1"]
+        execute(context, '{ scheduled name(id: "1") }') == [scheduled: true, name: "name-1"]
+        BATCHES == [["1"], ["1"]]
+
+        cleanup:
+        context.close()
+    }
+
+    void "a bean of @EachBean is a data loader of its name"() {
+        given:
+        ApplicationContext context = run("spec.each.first.on": true, "spec.each.second.on": true)
+
+        expect:
+        execute(context, '{ a: each(name: "first") b: each(name: "second") }') == [a: "first", b: "second"]
+
+        cleanup:
+        context.close()
+    }
+
+    void "the context provider of the options is kept, and their instrumentation runs once"() {
+        given:
+        ApplicationContext context = run("spec.own": true)
+
+        expect:
+        execute(context, '{ who(id: "1") }') == [who: "nobody false"]
+        context.getBean(CountingInstrumentation).batches.get() == 1
 
         cleanup:
         context.close()
@@ -589,10 +660,11 @@ class BatchLoaderBeanSpec extends Specification {
     }
 
     @Singleton
-    @Requires(property = "spec.broken", value = "registrar")
-    static class ClashingRegistrar implements DataLoaderRegistrar {
+    @Requires(property = "spec.registrar", value = "declared")
+    static class DeclaringRegistrar implements DataLoaderRegistrar {
         @Override
         void registerDataLoaders(DataLoaderRegistry registry, GraphQLRequest request) {
+            registry.register("name", ownLoader())
         }
 
         @Override
@@ -602,11 +674,140 @@ class BatchLoaderBeanSpec extends Specification {
     }
 
     @Singleton
-    @Requires(property = "spec.broken", value = "dynamic")
+    @Requires(property = "spec.registrar", value = "dynamic")
     static class DynamicRegistrar implements DataLoaderRegistrar {
         @Override
         void registerDataLoaders(DataLoaderRegistry registry, GraphQLRequest request) {
-            registry.register("name", DataLoaderFactory.newDataLoader({ ids -> CompletableFuture.completedFuture(ids) } as BatchLoader))
+            registry.register("name", ownLoader())
+        }
+    }
+
+    static DataLoader<String, String> ownLoader() {
+        DataLoaderFactory.newDataLoader({ ids -> CompletableFuture.completedFuture(ids.collect { "own-" + it }) } as BatchLoader<String, String>)
+    }
+
+    @Singleton
+    @Named("other")
+    @Requires(property = "spec.unused", value = "true")
+    static class OtherLoader implements BatchLoader<String, String> {
+        @Override
+        CompletionStage<List<String>> load(List<String> ids) {
+            CompletableFuture.completedFuture(ids)
+        }
+    }
+
+    @Singleton
+    @Named("other")
+    @Requires(property = "spec.unused", value = "true")
+    static class OtherPublisher implements BatchPublisher<String, String> {
+        @Override
+        void load(List<String> ids, Subscriber<String> subscriber) {
+            Flux.fromIterable(ids).subscribe(subscriber)
+        }
+    }
+
+    @Factory
+    @Requires(property = "spec.scheduled", value = "singleton")
+    static class SharedScheduledRegistry {
+        @Singleton
+        @Bean(preDestroy = "close")
+        ScheduledDataLoaderRegistry registry() {
+            ScheduledDataLoaderRegistry.newScheduledRegistry().build()
+        }
+    }
+
+    @Factory
+    @Requires(property = "spec.scheduled", value = "prototype")
+    static class OwnScheduledRegistry {
+        @Prototype
+        @Bean(preDestroy = "close")
+        ScheduledDataLoaderRegistry registry() {
+            ScheduledDataLoaderRegistry.newScheduledRegistry().build()
+        }
+    }
+
+    @GraphQLApi
+    @Requires(property = "spec.scheduled")
+    static class ScheduledApi {
+        @Query
+        boolean scheduled(graphql.schema.DataFetchingEnvironment environment) {
+            environment.dataLoaderRegistry instanceof ScheduledDataLoaderRegistry
+        }
+    }
+
+    @Singleton
+    @Requires(property = "spec.scheduled")
+    static class ScheduledSchema implements TypeDefinitionRegistryConfigurer {
+        @Override
+        void configure(TypeDefinitionRegistry registry) {
+            registry.merge(new SchemaParser().parse('extend type Query { scheduled: Boolean }'))
+        }
+    }
+
+    @EachProperty("spec.each")
+    static class Source {
+        final String name
+        boolean on
+
+        Source(@Parameter String name) {
+            this.name = name
+        }
+    }
+
+    @EachBean(Source)
+    static class EachLoader implements BatchLoader<String, String> {
+        private final Source source
+
+        EachLoader(Source source) {
+            this.source = source
+        }
+
+        @Override
+        CompletionStage<List<String>> load(List<String> ids) {
+            CompletableFuture.completedFuture(ids.collect { source.name })
+        }
+    }
+
+    @GraphQLApi
+    @Requires(property = "spec.each")
+    static class EachApi {
+        @Query
+        CompletionStage<String> each(String name, graphql.schema.DataFetchingEnvironment environment) {
+            environment.<String, String> getDataLoader(name).load("1")
+        }
+    }
+
+    @Singleton
+    @Requires(property = "spec.each")
+    static class EachSchema implements TypeDefinitionRegistryConfigurer {
+        @Override
+        void configure(TypeDefinitionRegistry registry) {
+            registry.merge(new SchemaParser().parse('extend type Query { each(name: String!): String }'))
+        }
+    }
+
+    @Singleton
+    @Requires(property = "spec.own", value = "true")
+    static class CountingInstrumentation implements DataLoaderInstrumentation {
+        final AtomicInteger batches = new AtomicInteger()
+
+        @Override
+        DataLoaderInstrumentationContext<List<?>> beginBatchLoader(DataLoader<?, ?> loader, List<?> keys, BatchLoaderEnvironment environment) {
+            batches.incrementAndGet()
+            null
+        }
+    }
+
+    @Factory
+    @Requires(property = "spec.own", value = "true")
+    static class OwnOptions {
+        @Singleton
+        @Named("who")
+        DataLoaderOptions who(CountingInstrumentation instrumentation) {
+            DataLoaderOptions.newOptions()
+                    .setInstrumentation(instrumentation)
+                    .setBatchLoaderContextProvider({ -> "mine" } as BatchLoaderContextProvider)
+                    .build()
         }
     }
 
