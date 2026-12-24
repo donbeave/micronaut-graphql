@@ -1,0 +1,212 @@
+/*
+ * Copyright 2017-2026 original authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package io.micronaut.graphql.generator.server;
+
+import io.micronaut.graphql.generator.JavaText;
+import io.micronaut.graphql.generator.model.EnumModel;
+import io.micronaut.graphql.generator.model.EnumModel.EnumValueModel;
+import io.micronaut.graphql.generator.model.FieldModel;
+import io.micronaut.graphql.generator.model.GeneratorModel;
+import io.micronaut.graphql.generator.model.InputFieldModel;
+import io.micronaut.graphql.generator.model.InputFieldModel.Presence;
+import io.micronaut.graphql.generator.model.InputModel;
+import io.micronaut.graphql.generator.model.ServerModel;
+import io.micronaut.graphql.generator.model.ServerModel.AbstractModel;
+import io.micronaut.graphql.generator.model.ServerModel.ObjectModel;
+import io.micronaut.graphql.generator.model.SourceEmitter;
+import io.micronaut.graphql.generator.model.SourceFile;
+import io.micronaut.graphql.generator.model.TypeRef;
+import io.micronaut.sourcegen.JavaPoetSourceGenerator;
+import io.micronaut.sourcegen.model.AnnotationDef;
+import io.micronaut.sourcegen.model.ClassTypeDef;
+import io.micronaut.sourcegen.model.EnumDef;
+import io.micronaut.sourcegen.model.InterfaceDef;
+import io.micronaut.sourcegen.model.MethodDef;
+import io.micronaut.sourcegen.model.ObjectDef;
+import io.micronaut.sourcegen.model.PropertyDef;
+import io.micronaut.sourcegen.model.RecordDef;
+import io.micronaut.sourcegen.model.TypeDef;
+import org.jspecify.annotations.Nullable;
+
+import javax.lang.model.element.Modifier;
+import java.io.IOException;
+import java.io.StringWriter;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Writes the Java types of a server as records, sealed interfaces and enums, with Micronaut SourceGen.
+ */
+final class SourceGenServerEmitter implements SourceEmitter {
+
+    private static final String GRAPHQL_NAME = "io.micronaut.graphql.annotation.GraphQLName";
+    private static final ClassTypeDef INPUT_VALUE = ClassTypeDef.of("io.micronaut.graphql.InputValue");
+    private static final AnnotationDef INTROSPECTED = annotation("io.micronaut.core.annotation.Introspected");
+    private static final AnnotationDef NULLABLE = annotation("org.jspecify.annotations.Nullable");
+
+    private final JavaPoetSourceGenerator generator = new JavaPoetSourceGenerator();
+
+    @Override
+    public String name() {
+        return "records";
+    }
+
+    @Override
+    public List<SourceFile> emit(GeneratorModel model) {
+        ServerModel server = model.server();
+        if (server == null) {
+            throw new IllegalArgumentException("The style " + name() + " writes the sources of a server");
+        }
+        String packageName = model.packageName();
+        List<SourceFile> files = new ArrayList<>();
+        files.add(new SourceFile(packageName, "package-info.java", JavaText.nullMarkedPackage(packageName)));
+        model.enums().forEach(type -> files.add(file(packageName, type.javaName(), enumSource(packageName, type))));
+        model.inputs().forEach(type -> files.add(file(packageName, type.javaName(), inputSource(packageName, type))));
+        server.objects().forEach(type -> files.add(file(packageName, type.javaName(), objectSource(packageName, type))));
+        server.abstracts().forEach(type -> files.add(file(packageName, type.javaName(), abstractSource(packageName, type))));
+        return files;
+    }
+
+    private static SourceFile file(String packageName, String javaName, String content) {
+        return new SourceFile(packageName, javaName + ".java", content);
+    }
+
+    private String enumSource(String packageName, EnumModel type) {
+        EnumDef.EnumDefBuilder builder = EnumDef.builder(packageName + "." + type.javaName())
+            .addModifiers(Modifier.PUBLIC)
+            .addAnnotations(graphQLName(type.javaName(), type.graphQLName()))
+            .addJavadoc(javadoc(type.description(), type.graphQLName(), "enum"));
+        for (EnumValueModel value : type.values()) {
+            EnumDef.EnumConstantDefBuilder constant = EnumDef.EnumConstantDef.builder(value.javaName());
+            if (value.description() != null) {
+                constant.addJavadoc(JavaText.escapeJavadoc(value.description()));
+            }
+            builder.addEnumConstant(constant.build());
+        }
+        String source = render(builder.build());
+        for (EnumValueModel value : type.values()) {
+            if (!value.javaName().equals(value.graphQLName())) {
+                source = JavaText.annotateEnumConstant(source, value.javaName(),
+                    "@" + GRAPHQL_NAME + "(" + JavaText.literal(value.graphQLName()) + ")");
+            }
+        }
+        return source;
+    }
+
+    private String inputSource(String packageName, InputModel type) {
+        RecordDef.RecordDefBuilder builder = recordBuilder(packageName, type.javaName(), type.graphQLName(), type.description(), "input");
+        for (InputFieldModel input : type.fields()) {
+            TypeRef fieldType = input.field().type();
+            builder.addProperty(component(input.field(), input.presence() == Presence.OMITTABLE
+                ? TypeDef.parameterized(INPUT_VALUE, nonNullTypeDef(fieldType)) : typeDef(fieldType)));
+        }
+        return render(builder.build());
+    }
+
+    private String objectSource(String packageName, ObjectModel type) {
+        RecordDef.RecordDefBuilder builder = recordBuilder(packageName, type.javaName(), type.graphQLName(), type.description(), "type");
+        type.supertypes().forEach(supertype -> builder.addSuperinterface(ClassTypeDef.of(supertype)));
+        type.fields().forEach(field -> builder.addProperty(component(field, typeDef(field.type()))));
+        return render(builder.build());
+    }
+
+    private static RecordDef.RecordDefBuilder recordBuilder(String packageName, String javaName, String graphQLName,
+                                                            @Nullable String description, String kind) {
+        return RecordDef.builder(packageName + "." + javaName)
+            .addModifiers(Modifier.PUBLIC)
+            .addAnnotation(INTROSPECTED)
+            .addAnnotations(graphQLName(javaName, graphQLName))
+            .addJavadoc(javadoc(description, graphQLName, kind));
+    }
+
+    private static PropertyDef component(FieldModel field, TypeDef type) {
+        return PropertyDef.builder(field.javaName())
+            .ofType(type)
+            .addAnnotations(graphQLName(field.javaName(), field.graphQLName()))
+            .build();
+    }
+
+    private String abstractSource(String packageName, AbstractModel type) {
+        InterfaceDef.InterfaceDefBuilder builder = InterfaceDef.builder(packageName + "." + type.javaName())
+            .addModifiers(Modifier.PUBLIC)
+            .addAnnotations(graphQLName(type.javaName(), type.graphQLName()))
+            .addJavadoc(javadoc(type.description(), type.graphQLName(), type.union() ? "union" : "interface"));
+        type.supertypes().forEach(supertype -> builder.addSuperinterface(ClassTypeDef.of(supertype)));
+        for (FieldModel field : type.fields()) {
+            builder.addMethod(MethodDef.builder(field.javaName())
+                .addModifiers(Modifier.PUBLIC, Modifier.ABSTRACT)
+                .returns(typeDef(field.type()))
+                .build());
+        }
+        if (!type.subtypes().isEmpty()) {
+            return permits(render(builder.addModifiers(Modifier.SEALED).build()), type.subtypes());
+        }
+        // a sealed interface needs a subtype, and one that extends a sealed interface has to say that it is not sealed
+        return render(type.supertypes().isEmpty() ? builder.build() : builder.addModifiers(Modifier.NON_SEALED).build());
+    }
+
+    /**
+     * Adds the {@code permits} clause, which Micronaut SourceGen 2.2.4 cannot write.
+     */
+    private static String permits(String source, List<String> subtypes) {
+        int brace = source.indexOf('{', source.indexOf("\npublic sealed interface "));
+        return source.substring(0, brace).stripTrailing() + " permits " + String.join(", ", subtypes) + " " + source.substring(brace);
+    }
+
+    private static TypeDef typeDef(TypeRef type) {
+        boolean nullable = switch (type) {
+            case TypeRef.Primitive ignored -> false;
+            case TypeRef.ClassRef classRef -> classRef.nullable();
+            case TypeRef.ListRef list -> list.nullable();
+        };
+        return nullable ? nonNullTypeDef(type).annotated(NULLABLE) : nonNullTypeDef(type);
+    }
+
+    private static TypeDef nonNullTypeDef(TypeRef type) {
+        return switch (type) {
+            case TypeRef.Primitive primitive -> TypeDef.primitive(primitive.name());
+            case TypeRef.ClassRef classRef -> ClassTypeDef.of(classRef.qualifiedName(), classRef.nested());
+            case TypeRef.ListRef list -> TypeDef.parameterized(ClassTypeDef.of(List.class), typeDef(list.element()));
+        };
+    }
+
+    private static AnnotationDef annotation(String name) {
+        return AnnotationDef.builder(ClassTypeDef.of(name)).build();
+    }
+
+    /**
+     * @return the annotation that gives a type or member its GraphQL name, if the Java name differs
+     */
+    private static List<AnnotationDef> graphQLName(String javaName, String graphQLName) {
+        return javaName.equals(graphQLName) ? List.of()
+            : List.of(AnnotationDef.builder(ClassTypeDef.of(GRAPHQL_NAME)).addMember("value", graphQLName).build());
+    }
+
+    private static String javadoc(@Nullable String description, String graphQLName, String kind) {
+        return JavaText.escapeJavadoc(description == null ? "The {@code " + graphQLName + "} " + kind + "." : description);
+    }
+
+    private String render(ObjectDef type) {
+        StringWriter writer = new StringWriter();
+        try {
+            generator.write(type, writer);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to emit source for " + type.getSimpleName(), e);
+        }
+        return writer.toString();
+    }
+}

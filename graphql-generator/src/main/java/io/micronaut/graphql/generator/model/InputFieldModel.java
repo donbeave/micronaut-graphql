@@ -18,7 +18,7 @@ package io.micronaut.graphql.generator.model;
 import io.micronaut.core.annotation.Experimental;
 
 /**
- * A value that is sent to a service: a field of an input object, or a variable of an operation.
+ * A value that a client sends and a server receives: a field of an input object, or a variable of an operation.
  *
  * @param field    the name and type
  * @param presence what a {@code null} means
@@ -41,6 +41,12 @@ public record InputFieldModel(FieldModel field, Presence presence) {
          * It is left out: for the fields of a {@code @oneOf} input, which takes one field, and the nullable input
          * fields that have a default value, which an explicit {@code null} would replace.
          */
-        OMIT_NULL
+        OMIT_NULL,
+
+        /**
+         * It differs from a value that is left out, so the Java type is an {@code io.micronaut.graphql.InputValue} of
+         * the type of the field, which says whether there is a value.
+         */
+        OMITTABLE
     }
 }

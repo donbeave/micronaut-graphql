@@ -32,6 +32,7 @@ import java.util.List;
  * @param enums       the enums, sorted by Java name
  * @param inputs      the input objects, sorted by Java name
  * @param client      the operations of a client, or {@code null} if the sources are not those of a client
+ * @param server      the output types of a server, or {@code null} if the sources are not those of a server
  * @since 6.0.0
  */
 @Experimental
@@ -41,7 +42,8 @@ public record GeneratorModel(
     NullabilityMode nullability,
     List<EnumModel> enums,
     List<InputModel> inputs,
-    @Nullable ClientModel client
+    @Nullable ClientModel client,
+    @Nullable ServerModel server
 ) {
 
     /**

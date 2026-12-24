@@ -348,7 +348,8 @@ public final class ClientGenerator {
             config.nullability(),
             List.copyOf(enumModels.values()),
             List.copyOf(inputModels.values()),
-            new ClientModel(List.copyOf(operationModels.values()), lowerFragments(operations, operationModels.keySet()))
+            new ClientModel(List.copyOf(operationModels.values()), lowerFragments(operations, operationModels.keySet())),
+            null
         ));
         return new Result(SOURCES.write(config.outputDirectory(), config.packageName(), config.style(), sources, config.baseDir()),
             List.copyOf(warnings));
