@@ -126,6 +126,40 @@ class ServerGeneratorTest {
     }
 
     @Test
+    void recordsThatNeedEachOther() {
+        String schema = """
+            type Query { shelf: Shelf }
+            type Shelf { first: Book! }
+            type Book { id: ID! author: Author! }
+            type Author { best: Work! }
+            union Work = Book | Essay
+            type Essay { author: Author! }
+            type Tree { parent: Tree! }
+            """;
+        assertProblems(schema, Map.of(), Set.of(), Set.of(), Set.of(),
+            "schema.graphqls:4:15: No record of Author can be created, as its non-null fields need another one: Author.best -> Book.author"
+                + " -> Author. Name one of these fields in the resolver fields, or make it nullable",
+            "schema.graphqls:7:13: No record of Tree can be created, as its non-null fields need another one: Tree.parent -> Tree."
+                + " Name one of these fields in the resolver fields, or make it nullable");
+
+        generate(schema, Map.of(), Set.of("Author.best", "Tree.parent"), Set.of(), Set.of());
+        assertCompiles();
+    }
+
+    @Test
+    void recordsThatCanEndACycle() {
+        generate("""
+            type Query { book: Book }
+            type Book { author: Author! similar: [Book!]! next: Book }
+            type Author { best: Work! }
+            union Work = Book | Essay
+            type Essay { title: String! }
+            """, Map.of(), Set.of(), Set.of(), Set.of());
+
+        assertCompiles();
+    }
+
+    @Test
     void optionsThatMatchNothing() {
         assertProblems("""
             type Query { a: A }

@@ -51,9 +51,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 
@@ -107,6 +110,7 @@ final class SchemaLowering {
             .filter(Objects::nonNull)
             .toList();
         checkOptions();
+        checkCycles();
         if (!problems.isEmpty()) {
             throw new GraphQLSourceException("Unable to generate the GraphQL server:", problems);
         }
@@ -141,6 +145,62 @@ final class SchemaLowering {
             .forEach(selector -> problem(null, "The InputValue field " + selector + " matches no nullable field of an input object"));
         config.resolverDirectives().stream().sorted().filter(directive -> schema.getDirective(directive) == null)
             .forEach(directive -> problem(null, "The schema does not define the directive @" + directive + " of resolver fields"));
+    }
+
+    /**
+     * A record takes its components in the constructor, so nobody can create records that need each other.
+     */
+    private void checkCycles() {
+        // at first all the generated types, then those that need one of the others
+        Map<String, GraphQLObjectType> impossible = new TreeMap<>();
+        generated(GraphQLObjectType.class).forEach(type -> impossible.put(type.getName(), type));
+        boolean removed;
+        do {
+            removed = impossible.values().removeIf(type -> impossibleField(type, impossible) == null);
+        } while (removed);
+        Set<String> visited = new HashSet<>();
+        for (GraphQLObjectType start : impossible.values()) {
+            Map<String, GraphQLFieldDefinition> path = new LinkedHashMap<>();
+            GraphQLObjectType type = start;
+            while (visited.add(type.getName())) {
+                GraphQLFieldDefinition field = Objects.requireNonNull(impossibleField(type, impossible));
+                path.put(type.getName(), field);
+                type = objectTypes(field).getFirst();
+            }
+            String first = type.getName();
+            // not when the path leads to a cycle of an earlier one
+            if (path.containsKey(first)) {
+                List<String> cycle = path.entrySet().stream().dropWhile(entry -> !entry.getKey().equals(first))
+                    .map(entry -> entry.getKey() + "." + entry.getValue().getName()).toList();
+                problem(path.get(first).getDefinition(), "No record of " + first + " can be created, as its non-null fields need another one: "
+                    + String.join(" -> ", cycle) + " -> " + first + ". Name one of these fields in the resolver fields, or make it nullable");
+            }
+        }
+    }
+
+    /**
+     * @return the first component of the record of a type that needs a value of one of the given types, or {@code null}
+     */
+    private @Nullable GraphQLFieldDefinition impossibleField(GraphQLObjectType type, Map<String, GraphQLObjectType> impossible) {
+        return type.getFieldDefinitions().stream()
+            .filter(field -> !isResolved(type, field) && GraphQLTypeUtil.isNonNull(field.getType()))
+            .filter(field -> !objectTypes(field).isEmpty()
+                && objectTypes(field).stream().allMatch(object -> impossible.containsKey(object.getName())))
+            .findFirst().orElse(null);
+    }
+
+    /**
+     * @return the object types that a value of a field can have, or an empty list if the generator does not know them
+     * or the field needs none of them, as a list
+     */
+    private List<GraphQLObjectType> objectTypes(GraphQLFieldDefinition field) {
+        return switch (GraphQLTypeUtil.unwrapNonNull(field.getType())) {
+            case GraphQLNamedType type when config.typeMappings().containsKey(type.getName()) -> List.of();
+            case GraphQLObjectType object -> List.of(object);
+            case GraphQLInterfaceType anInterface -> schema.getImplementations(anInterface);
+            case GraphQLUnionType union -> union.getTypes().stream().map(GraphQLObjectType.class::cast).toList();
+            default -> List.of();
+        };
     }
 
     private EnumModel lowerEnum(GraphQLEnumType type) {
