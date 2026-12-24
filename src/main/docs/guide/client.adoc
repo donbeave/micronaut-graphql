@@ -85,7 +85,7 @@ Java, kapt and KSP read the option only from the compiler's processor options, s
 
 === Interfaces and unions
 
-A result whose type in the schema is an interface or a union is read into a Java interface or abstract class, whose `@JsonTypeInfo` names the property that tells the client which subtype to create. The document is sent as written, so select that property yourself, usually `__typename`:
+A result whose type in the schema is an interface or a union is read into a Java interface or abstract class, whose `@JsonTypeInfo` names the property that tells the client which subtype to create. When that property is `__typename`, the processor adds it where the operation lacks it:
 
 [source,java]
 ----
@@ -99,14 +99,18 @@ public sealed interface Item permits Book, Film {
 }
 
 @GraphQLOperation("""
-    { items { __typename ... on Book { title } ... on Film { minutes } } }
+    { items { ... on Book { title } ... on Film { minutes } } }
     """)
 List<Item> items();
 ----
 
+The client sends this as `{ items { __typename ... on Book { title } ... on Film { minutes } } }`. The field is added only with a schema, and only where `@JsonTypeInfo` has no `defaultImpl` and a value could not be read without it. It is inserted into the text of the document, so comments and layout stay, and a document that needs nothing is sent as written. It is added inside the fragments of the document too, in the copy that this method sends. A `__typename` that the operation selects under `@skip`, `@include` or `@defer` is left as it is, and a subscription cannot select it on its root: the build fails in both cases. It is not added when `@JsonTypeInfo` reads class names.
+
+Adding the field changes the hash of the document, which Automatic Persisted Queries take from the text that is sent. The compiler reports each changed document in a note with the method and the text sent. For <<persisted-documents, trusted documents>>, the manifest needs that text, not the text of your file, so write `__typename` yourself to keep the two the same.
+
 With a schema, the processor checks that:
 
-* the property is selected, without `@skip` or `@include`, for every object type that the field can give and that has a subtype, or for every one that the field can give when none has. It is an error, or a warning when `@JsonTypeInfo` has a `defaultImpl`, which such a value is then read as;
+* the property is selected, without `@skip` or `@include`, for every object type that the field can give and that has a subtype, or for every one that the field can give when none has. It is an error where `__typename` cannot be added, or another property names the subtype, and a warning when `@JsonTypeInfo` has a `defaultImpl`, which such a value is then read as;
 * no other field takes the alias `__typename` when that is the property;
 * each object type that the field can give has a subtype, named by `@JsonSubTypes`, `@JsonTypeName` or its class name without the package, which for a nested class is `Outer$Book` (`Book` with `SIMPLE_NAME`), unless there is a `defaultImpl`. A missing one is a warning, as only a response with that type fails;
 * the properties of each subtype match the fields that the operation selects on its object type, those of fragments on other types left out. A nullable property that is not selected is a warning, a non-null one an error;
