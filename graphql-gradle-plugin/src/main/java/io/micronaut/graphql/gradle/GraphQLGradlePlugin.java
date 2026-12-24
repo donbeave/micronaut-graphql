@@ -215,6 +215,8 @@ public final class GraphQLGradlePlugin implements Plugin<Project> {
             task.getClientId().convention(client.getClientId());
             task.getInterfaceSchema().convention(client.getInterfaceSchema());
             task.getInterfaceResults().convention(client.getInterfaceResults());
+            task.getInterfacePath().convention(client.getInterfacePath());
+            task.getInterfaceWebSocketPath().convention(client.getInterfaceWebSocketPath());
             task.getOutputDirectory().convention(client.getOutputDirectory());
             task.getBaseDirectory().convention(projectDirectory);
         });

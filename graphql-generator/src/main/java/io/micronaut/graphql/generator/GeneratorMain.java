@@ -52,7 +52,8 @@ import java.util.Set;
  *                 [--serdeable] [--scalar &lt;Scalar|Type.field&gt;=&lt;Java type&gt;...]
  *                 [--nullability &lt;JSPECIFY|NONE&gt;] [--fail-on-unmapped-scalars] [--style &lt;name&gt;] [--input-values]
  *                 [--interface-name &lt;name&gt; --client-id &lt;id&gt; [--interface-schema &lt;file&gt;]
- *                  [--interface-results &lt;plain|CompletionStage|Publisher&gt;]]
+ *                  [--interface-results &lt;plain|CompletionStage|Publisher&gt;]
+ *                  [--interface-path &lt;path&gt;] [--interface-websocket-path &lt;path&gt;]]
  * generate-server --schema &lt;path&gt;... --output-dir &lt;dir&gt; [--package &lt;name&gt;]
  *                 [--scalar &lt;Scalar|Type.field|Type.field.argument&gt;=&lt;Java type&gt;...]
  *                 [--type-mapping &lt;Type&gt;=&lt;class&gt;...] [--type-suffix &lt;suffix&gt;]
@@ -104,7 +105,8 @@ public final class GeneratorMain {
                           [--serdeable] [--scalar <Scalar|Type.field>=<Java type>...]
                           [--nullability <JSPECIFY|NONE>] [--fail-on-unmapped-scalars] [--style <name>] [--input-values]
                           [--interface-name <name> --client-id <id> [--interface-schema <file>]
-                           [--interface-results <plain|CompletionStage|Publisher>]]
+                           [--interface-results <plain|CompletionStage|Publisher>]
+                           [--interface-path <path>] [--interface-websocket-path <path>]]
           generate-server --schema <path>... --output-dir <dir> [--package <name>]
                           [--scalar <Scalar|Type.field|Type.field.argument>=<Java type>...]
                           [--type-mapping <Type>=<class>...] [--type-suffix <suffix>]
@@ -255,7 +257,8 @@ public final class GeneratorMain {
             styles.isEmpty() ? ClientGeneratorConfig.DEFAULT_STYLE : styles.get(styles.size() - 1),
             options.flag("--input-values"),
             ClientGeneratorConfig.ClientInterface.of(options.last("--interface-name"), options.last("--client-id"),
-                options.last("--interface-schema"), options.last("--interface-results"))
+                options.last("--interface-schema"), options.last("--interface-results"),
+                options.last("--interface-path"), options.last("--interface-websocket-path"))
         ));
         result.warnings().forEach(warning -> err.println("warning: " + warning));
         out.println("Generated " + result.files().size() + " GraphQL client source file(s)");
@@ -301,7 +304,8 @@ public final class GeneratorMain {
             "--report-dir", "--output-dir", "--package", "--scalar", "--nullability", "--style",
             "--type-mapping", "--type-suffix", "--resolver-field", "--resolver-directive", "--input-value-field",
             "--async", "--partial-errors", "--batched", "--environment", "--hand-written",
-            "--interface-name", "--client-id", "--interface-schema", "--interface-results");
+            "--interface-name", "--client-id", "--interface-schema", "--interface-results",
+            "--interface-path", "--interface-websocket-path");
 
         static Options parse(String[] args) {
             Map<String, List<String>> values = new LinkedHashMap<>();

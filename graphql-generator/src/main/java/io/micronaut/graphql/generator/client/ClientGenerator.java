@@ -145,8 +145,6 @@ public final class ClientGenerator {
     // the types that the client interface imports
     private static final Set<String> INTERFACE_IMPORTS = Set.of(
         "GraphQLClient", "GraphQLOperation", "GraphQLVariable", "Publisher", "CompletionStage");
-    // a class file holds a string constant of up to this many bytes, and an annotation takes a constant
-    private static final int MAX_CONSTANT_LENGTH = 65_535;
     // the parameter slots of a method are at most 255 (JVMS 4.3.3), one of them this for a constructor
     private static final int MAX_CONSTRUCTOR_SLOTS = 254;
     // the first identifier of a qualified name, which a type of the same simple name obscures (JLS 6.4.2)
@@ -334,15 +332,18 @@ public final class ClientGenerator {
         for (Map.Entry<String, OperationModel> entry : operationModels.entrySet()) {
             OperationModel operation = entry.getValue();
             String name = operation.graphQLName();
-            String methodName = JavaNames.member(Character.toLowerCase(name.charAt(0)) + name.substring(1));
+            String methodName = JavaNames.member(Character.toLowerCase(name.charAt(0)) + name.substring(1),
+                takesOneObject(operation) ? Set.of("equals") : Set.of());
             String other = methodNames.put(methodName, name);
             if (other != null) {
                 problems.add(Problem.of(locations.get(name), null, "The operations " + other + " and " + name
                     + " would both be the method " + methodName + " of " + options.name() + ": rename one"));
             }
-            if (JavaText.constantLength(operation.document()) > MAX_CONSTANT_LENGTH) {
+            // an annotation takes a constant
+            if (!JavaText.isConstant(operation.document())) {
                 problems.add(Problem.of(locations.get(name), null, "The document of the operation " + name
-                    + " is longer than the 65,535 bytes that an annotation of " + options.name() + " can hold"));
+                    + " is 65,535 characters or more, or more than 65,535 bytes, which an annotation of " + options.name()
+                    + " cannot hold"));
             }
             List<SelectedField> fields = operation.data().fields();
             TypeRef result = fields.size() == 1 ? fields.get(0).field().type()
@@ -350,7 +351,16 @@ public final class ClientGenerator {
             methods.add(new ClientInterfaceModel.MethodModel(methodName, name, result,
                 operation.kind() == OperationKind.SUBSCRIPTION ? ResultKind.PUBLISHER : options.results()));
         }
-        return new ClientInterfaceModel(options.name(), options.clientId(), options.schema(), methods);
+        return new ClientInterfaceModel(options.name(), options.clientId(), options.schema(), options.path(),
+            options.webSocketPath(), methods);
+    }
+
+    // a method equals(Object) of an interface clashes with the one of Object unless it returns a boolean
+    private static boolean takesOneObject(OperationModel operation) {
+        return operation.variables().size() == 1
+            && operation.variables().get(0).presence() != Presence.OMITTABLE
+            && operation.variables().get(0).field().type() instanceof TypeRef.ClassRef type
+            && ("java.lang.Object".equals(type.qualifiedName()) || "Object".equals(type.qualifiedName()));
     }
 
     private void failOnProblems(List<Problem> problems) {

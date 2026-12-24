@@ -75,6 +75,14 @@ public final class JavaNames {
     }
 
     /**
+     * @param name a simple name
+     * @return whether a Java type can have it
+     */
+    public static boolean isTypeName(String name) {
+        return SourceVersion.isIdentifier(name) && !SourceVersion.isKeyword(name) && !RESTRICTED_TYPE_NAMES.contains(name);
+    }
+
+    /**
      * @param name the name of a type
      * @return the simple name of its Java type
      */

@@ -157,6 +157,7 @@ class GraphQLMojoTest {
         mojo.serdeable = true;
         mojo.interfaceName = "BooksClient";
         mojo.clientId = "books";
+        mojo.interfacePath = "/api";
 
         mojo.execute();
 

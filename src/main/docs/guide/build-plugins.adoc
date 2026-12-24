@@ -322,6 +322,10 @@ The parameters mirror the Gradle extension, with Maven paths:
 |`plain` (`plain`, `CompletionStage` or `Publisher`)
 |`generate-client`
 
+|`interfacePath` (`graphql.interfacePath`), `interfaceWebSocketPath` (`graphql.interfaceWebSocketPath`)
+|none: the defaults of `@GraphQLClient`, `/graphql` and `/graphql-ws`
+|`generate-client`
+
 |`style` (`graphql.style`)
 |`records` (resolved via the `SourceEmitter` SPI)
 |`generate-client`
@@ -575,7 +579,30 @@ The project compiles it with the dependencies and the annotation processors of t
 * A method has the document constant of its record, so the client sends exactly that text, and its hash is that of the persisted query.
 * Queries and mutations return the value itself. Set `interfaceResults` to `CompletionStage` or `Publisher` for all of them to give it that way. Subscriptions always return a `Publisher`.
 * The annotation processor does not check the documents against a schema again, as `schema = ""` says: the generation has done it. To check them in the compilation too, set `interfaceSchema` to a file of the client directory, such as `schema.graphqls`.
-* One generation writes one interface, for one service. For another service, add a `GraphQLGenerateClientTask` in Gradle, or an execution in Maven, with its own schema, operations and package.
+* The interface calls `/graphql`, and runs subscriptions over `/graphql-ws`, below the URL of the service. Set `interfacePath` or `interfaceWebSocketPath` for other paths.
+* One generation writes one interface, for one service. For another service, add an execution in Maven, or a task in Gradle, with its own schema, operations, package and output directory. The `graphql { client { } }` settings configure only `graphqlGenerateClient`, so a task of your own sets each of them, and adds its output to the sources:
+
+[source,groovy]
+.build.gradle
+----
+def generateAdminClient = tasks.register("generateAdminClient", io.micronaut.graphql.gradle.GraphQLGenerateClientTask) {
+    schemaFiles.from("src/admin/schema.graphqls")
+    operationFiles.from(fileTree("src/admin/graphql"))
+    baseDirectory = layout.projectDirectory
+    outputDirectory = layout.buildDirectory.dir("generated/sources/graphql-admin-client")
+    packageName = "example.admin"
+    serdeable = true
+    nullability = "JSPECIFY"
+    failOnUnmappedScalars = false
+    style = "records"
+    inputValues = false
+    interfaceName = "AdminClient"
+    clientId = "admin"
+    interfaceSchema = ""
+    interfaceResults = "plain"
+}
+sourceSets.main.java.srcDir(generateAdminClient.flatMap { it.outputDirectory })
+----
 
 [[build-plugins-command-line]]
 == Command line
@@ -588,7 +615,7 @@ java -cp micronaut-graphql-generator.jar:graphql-java.jar:... io.micronaut.graph
     validate --schema src/main/resources/graphql --operations src/main/graphql
 ----
 
-The commands are `validate`, `diff`, `update-baseline` and `generate-client`, with the options `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars`, `--style <name>`, `--input-values`, `--interface-name <name>`, `--client-id <id>`, `--interface-schema <file>` and `--interface-results <plain|CompletionStage|Publisher>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
+The commands are `validate`, `diff`, `update-baseline` and `generate-client`, with the options `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars`, `--style <name>`, `--input-values`, `--interface-name <name>`, `--client-id <id>`, `--interface-schema <file>`, `--interface-results <plain|CompletionStage|Publisher>`, `--interface-path <path>` and `--interface-websocket-path <path>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
 
 The experimental command `generate-server` writes the types and resolver interfaces of <<build-plugins-server, server generation>>, which the build plugins run.
 

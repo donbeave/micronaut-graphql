@@ -126,9 +126,14 @@ public final class JavaText {
 
     /**
      * @param value a string
-     * @return the bytes of the value as a class file constant, in modified UTF-8, which holds at most 65,535
+     * @return whether javac accepts the value as a string constant: fewer than 65,535 characters, and at most
+     * 65,535 bytes in the modified UTF-8 of the constant pool of a class file
      */
-    public static int constantLength(String value) {
+    public static boolean isConstant(String value) {
+        return value.length() < 65_535 && utf8Length(value) <= 65_535;
+    }
+
+    private static int utf8Length(String value) {
         int length = 0;
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);

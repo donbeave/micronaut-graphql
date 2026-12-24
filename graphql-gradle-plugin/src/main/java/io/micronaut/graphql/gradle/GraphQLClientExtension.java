@@ -104,4 +104,14 @@ public abstract class GraphQLClientExtension {
      * {@code build/generated/sources/graphql-client}
      */
     public abstract DirectoryProperty getOutputDirectory();
+
+    /**
+     * @return the path of the endpoint of the interface, by default {@code /graphql}
+     */
+    public abstract Property<String> getInterfacePath();
+
+    /**
+     * @return the path of the WebSocket endpoint of the interface, by default {@code /graphql-ws}
+     */
+    public abstract Property<String> getInterfaceWebSocketPath();
 }
