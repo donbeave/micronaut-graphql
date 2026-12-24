@@ -1,4 +1,4 @@
-Instead of writing data fetchers and runtime wiring by hand, you can resolve the fields of an SDL schema with the methods of annotated beans, or derive the schema directly from your code as described in <<code-first, Code-first Schemas>>. The `micronaut-graphql-processor` annotation processor validates and binds methods at compile time, failing the build on mismatches and invoking resolvers at runtime without reflection.
+Instead of writing data fetchers and runtime wiring by hand, you can resolve the fields of an SDL schema with the methods of annotated beans, or derive the schema directly from your code as described in <<code-first, Code-first Schemas>>. The `micronaut-graphql-processor` annotation processor validates and binds methods at compile time, failing the build on mismatches and invoking resolvers at runtime without reflection. Instead of writing the types and method signatures by hand, you can have the Gradle or Maven plugin <<build-plugins-server, generate them and the resolver interfaces from the schema>>.
 
 Add the annotation processor:
 

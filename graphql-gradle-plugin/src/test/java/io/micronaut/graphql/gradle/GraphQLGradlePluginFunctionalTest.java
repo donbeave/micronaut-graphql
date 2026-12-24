@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -964,6 +965,48 @@ class GraphQLGradlePluginFunctionalTest {
     }
 
     @Test
+    void theKotlinDslConfiguresTheServer() {
+        write("build.gradle.kts", """
+            plugins {
+                java
+                id("io.micronaut.graphql")
+            }
+            dependencies {
+                "graphqlGenerator"(files(%s))
+                compileOnly(files(%s))
+            }
+            graphql {
+                server {
+                    packageName = "example.server"
+                    typeMappings = mapOf("Book" to "example.Book")
+                    async = listOf("*")
+                    batched = listOf("Book.author")
+                    resolverFields = listOf("Author.name")
+                }
+            }
+            """.formatted(kotlinPaths("graphql.generator.classpath"), kotlinPaths("graphql.server.classpath")));
+        write("settings.gradle.kts", "rootProject.name = \"test\"\n");
+        write("src/main/resources/graphql/schema.graphqls", """
+            type Query { books: [Book!]! }
+            type Book { id: ID! author: Author! }
+            type Author { id: ID! name: String! }
+            """);
+        write("src/main/java/example/Book.java", "package example;\npublic record Book(String id, String authorId) {\n}\n");
+
+        run("compileJava");
+
+        String resolvers = "build/generated/sources/graphql-server/example/server/resolver/";
+        assertTrue(read(resolvers + "BookResolver.java").contains("CompletionStage<Map<Book, Author>> author(@Source List<Book> sources)"));
+        assertTrue(read(resolvers + "AuthorResolver.java").contains("CompletionStage<"));
+    }
+
+    private static String kotlinPaths(String property) {
+        return Arrays.stream(System.getProperty(property).split(File.pathSeparator))
+            .map(path -> "\"" + path + "\"")
+            .collect(Collectors.joining(", "));
+    }
+
+    @Test
     void theServerTypesFollowTheSchema() {
         // jspecify and micronaut-core are what the records need to compile
         write("build.gradle", SERVER_BUILD + documentedDependencies());
@@ -1121,7 +1164,8 @@ class GraphQLGradlePluginFunctionalTest {
     }
 
     private GradleRunner runner(String... args) {
-        if (!Files.exists(projectDir.resolve("settings.gradle"))) {
+        if (!Files.exists(projectDir.resolve("settings.gradle"))
+                && !Files.exists(projectDir.resolve("settings.gradle.kts"))) {
             write("settings.gradle", "rootProject.name = 'test'\n");
         }
         List<String> arguments = new ArrayList<>(List.of(args));
