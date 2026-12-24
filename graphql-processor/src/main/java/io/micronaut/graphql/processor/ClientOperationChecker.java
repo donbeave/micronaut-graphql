@@ -64,6 +64,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * Checks a method of a GraphQL client against its operation: its parameters against the
@@ -92,7 +93,7 @@ final class ClientOperationChecker {
     private final OperationDefinition operation;
     private final MethodElement method;
     private final SerdeImports serdeImports;
-    private final boolean serde;
+    final boolean serde;
     private final Set<String> checkedInputs = new HashSet<>();
     /**
      * The list depths of the input types, computed once for all the input objects that the operation's
@@ -558,6 +559,18 @@ final class ClientOperationChecker {
             || type.stringValue(DESERIALIZABLE, "using").isPresent()
             || !type.getEnclosedElements(ElementQuery.ALL_METHODS.onlyStatic()
                 .annotated(a -> a.hasAnnotation("com.fasterxml.jackson.annotation.JsonCreator"))).isEmpty();
+    }
+
+    /**
+     * @return whether a deserializer that the type names reads its values, so that its
+     * {@code @JsonTypeInfo} does not say what a response needs. Micronaut Serialization also reads
+     * the class of {@code as} without one.
+     */
+    boolean replacesTypeInfo(ClassElement type) {
+        return Stream.of(DESERIALIZABLE, "com.fasterxml.jackson.databind.annotation.JsonDeserialize",
+                "tools.jackson.databind.annotation.JsonDeserialize")
+            .anyMatch(annotation -> type.stringValue(annotation, "using").isPresent()
+                || serde && type.stringValue(annotation, "as").isPresent());
     }
 
     boolean isSerializable(ClassElement type) {

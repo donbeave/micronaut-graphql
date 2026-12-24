@@ -53,6 +53,7 @@ import io.micronaut.inject.ast.PropertyElement;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -421,7 +422,10 @@ final class ClientSelectionChecker {
                                   String javaWhat) {
         String mismatch = what + " is the " + kind(schemaType) + " " + schemaType.getName() + " in the schema, but " + javaWhat
             + " is " + type.getName();
-        PolymorphicType polymorphic = PolymorphicType.of(type, parent::classElement).orElse(null);
+        if (parent.replacesTypeInfo(type)) {
+            return;
+        }
+        PolymorphicType polymorphic = PolymorphicType.of(type, parent::classElement, parent.serde).orElse(null);
         if (polymorphic == null) {
             if (!PolymorphicType.isAnnotated(type) && !ClientOperationChecker.hasOwnDeserialization(type)) {
                 parent.warn(mismatch + ", an " + (type.isInterface() ? "interface" : "abstract class") + " without a @JsonTypeInfo"
@@ -444,7 +448,8 @@ final class ClientSelectionChecker {
             String message = mismatch + ", whose @JsonTypeInfo reads the class of a value from the property " + property
                 + ", which the operation of " + parent.describe() + " does not always select for " + String.join(", ", missing);
             if (polymorphic.defaultImpl() != null) {
-                parent.warn(message + ", so such a value is read as " + polymorphic.defaultImpl());
+                parent.warn(message + ", so such a value is read as "
+                    + (polymorphic.defaultImpl().equals(Void.class.getName()) ? "null" : polymorphic.defaultImpl()));
             } else if (property.equals(TYPENAME)) {
                 parent.fail(message + ". Select " + TYPENAME + ": it is added only to a selection that the operation writes itself,"
                     + " outside its fragments, and never beside a " + TYPENAME + " under a condition");
@@ -453,6 +458,7 @@ final class ClientSelectionChecker {
                     : property));
             }
         }
+        checkTypeNameAlias(polymorphic, selected.values(), mismatch);
         if (polymorphic.byName()) {
             checkSubtypes(polymorphic, selected, type, what, javaWhat);
         }
@@ -539,6 +545,29 @@ final class ClientSelectionChecker {
     }
 
     /**
+     * Another field under the alias {@code __typename} does not give the name of the type.
+     */
+    private void checkTypeNameAlias(PolymorphicType polymorphic, Collection<Map<String, Selection>> selected, String mismatch) {
+        String typeName = Introspection.TypeNameMetaFieldDef.getName();
+        if (!polymorphic.property().equals(typeName)) {
+            return;
+        }
+        selected.stream()
+            .map(fields -> fields.get(typeName))
+            .filter(selection -> selection != null && !selection.name().equals(typeName))
+            .findFirst()
+            .ifPresent(selection -> {
+                String message = mismatch + ", whose @JsonTypeInfo reads the class of a value from the property " + typeName
+                    + ", but the operation of " + parent.describe() + " gives that key to the field " + selection.name();
+                if (polymorphic.byName() && polymorphic.defaultImpl() == null) {
+                    parent.fail(message + ". Select __typename without an alias");
+                } else {
+                    parent.warn(message);
+                }
+            });
+    }
+
+    /**
      * Checks the subtypes of a polymorphic type against the object types that their names are,
      * which is known only when the property that names them is {@code __typename}.
      */
@@ -560,7 +589,9 @@ final class ClientSelectionChecker {
                 }
             } else if (fields.containsKey(polymorphic.property())) {
                 requireDeserializable(object, subtype, what);
-                checkProperties(object, fields, subtype, what, true);
+                if (!parent.replacesTypeInfo(subtype)) {
+                    checkProperties(object, fields, subtype, what, true);
+                }
             }
         });
         // a hierarchy may serve several fields, so only a name that no object has is likely a mistake

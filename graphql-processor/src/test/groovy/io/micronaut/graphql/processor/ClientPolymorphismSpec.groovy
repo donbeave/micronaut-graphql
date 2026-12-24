@@ -73,6 +73,8 @@ class ClientPolymorphismSpec extends AbstractTypeElementSpec {
 
     JavaParser lastParser
 
+    boolean serde = true
+
     void setup() {
         Files.writeString(clientDir.resolve("schema.graphqls"), SCHEMA)
     }
@@ -301,6 +303,130 @@ class ClientPolymorphismSpec extends AbstractTypeElementSpec {
         warnings() == ["The field Query.node is the interface Node in the schema, but the return type of PolyClient.named is test.Named, an interface without a @JsonTypeInfo that names a property, so the client may not know which class to read"]
     }
 
+    @Unroll
+    void "a type whose deserializer replaces the @JsonTypeInfo is not checked: #setting"() {
+        when:
+        build(INFO + setting + ''' @Serdeable interface Named {}
+            @Serdeable record Impl(String id) implements Named {}
+            class Own implements io.micronaut.serde.Deserializer<Named> {
+                public Named deserialize(io.micronaut.serde.Decoder decoder, DecoderContext context,
+                                         io.micronaut.core.type.Argument<? super Named> type) throws java.io.IOException {
+                    return null;
+                }
+            }
+            ''', '@GraphQLOperation("{ node { id } }") @Nullable Named named();')
+
+        then:
+        warnings() == []
+
+        where:
+        setting << ['@Serdeable.Deserializable(using = Own.class)', '@Serdeable.Deserializable(as = Impl.class)']
+    }
+
+    void "a nested class without a name is named with its outer class"() {
+        when:
+        build(INFO + '''
+            @JsonSubTypes(@JsonSubTypes.Type(Outer.Book.class))
+            @Serdeable interface Named {}
+            class Outer {
+                @Serdeable record Book(String id) implements Named {}
+            }
+            ''', '@GraphQLOperation("{ book { __typename id } }") @Nullable Named book();')
+
+        then:
+        warnings() == ['The field Query.book is read into test.Named in the schema, but the schema has no object type Outer$Book, which is the name of its subtype test.Outer$Book']
+    }
+
+    void "by SIMPLE_NAME a nested class is named without its outer class"() {
+        given:
+        serde = false
+
+        when:
+        build('''@JsonTypeInfo(use = JsonTypeInfo.Id.SIMPLE_NAME, property = "__typename")
+            @JsonSubTypes(@JsonSubTypes.Type(Outer.Book.class))
+            interface Named {}
+            class Outer {
+                record Book(String id) implements Named {}
+            }
+            ''', '@GraphQLOperation("{ book { __typename id } }") @Nullable Named book();')
+
+        then:
+        warnings() == []
+    }
+
+    void "the subtypes that a concrete subtype lists are known"() {
+        when:
+        build(INFO + '''
+            @Serdeable sealed interface Named permits SB {}
+            @Serdeable @JsonTypeName("Book") @JsonSubTypes(@JsonSubTypes.Type(value = SF.class, name = "Film"))
+            non-sealed class SB implements Named {}
+            @Serdeable class SF extends SB {}
+            ''', '@GraphQLOperation("{ node { __typename id } }") @Nullable Named named();')
+
+        then:
+        warnings() == []
+    }
+
+    void "Micronaut Serialization finds implementations that are not listed"() {
+        when:
+        build(INFO + '''
+            @JsonSubTypes(@JsonSubTypes.Type(value = SB.class, name = "Book"))
+            @Serdeable interface Named {}
+            @Serdeable record SB(String id) implements Named {}
+            ''', '@GraphQLOperation("{ node { __typename id } }") @Nullable Named named();')
+
+        then:
+        warnings() == []
+    }
+
+    @Unroll
+    void "a permitted subtype that @JsonSubTypes leaves out, serde: #serialization"() {
+        given:
+        serde = serialization
+        String annotation = serialization ? '@Serdeable ' : ''
+
+        when:
+        build(INFO + '@JsonSubTypes(@JsonSubTypes.Type(value = SB.class, name = "Book")) '
+            + annotation + 'sealed interface Named permits SB, SF {} '
+            + annotation + 'record SB(String id) implements Named {} '
+            + annotation + '@JsonTypeName("Film") record SF(String id) implements Named {}',
+            '@GraphQLOperation("{ node { __typename id } }") @Nullable Named named();')
+
+        then:
+        warnings().size() == count
+        warnings().every { it.contains("can be the type Film in the schema") }
+
+        where:
+        serialization | count
+        true          | 0
+        false         | 1
+    }
+
+    void "another field under the alias __typename fails the build"() {
+        when:
+        build(SEALED, '@GraphQLOperation("{ node { __typename: id } }") @Nullable Named named();')
+
+        then:
+        def e = thrown(RuntimeException)
+        e.message.contains("reads the class of a value from the property __typename, but the operation of PolyClient.named gives that key to the field id. Select __typename without an alias")
+
+        when:
+        build(PARTIAL, '@GraphQLOperation("{ node { __typename: id } }") @Nullable Named named();')
+
+        then:
+        warnings().size() == 1
+        warnings()[0].endsWith("gives that key to the field id")
+    }
+
+    void "a defaultImpl of Void reads an unknown value as null"() {
+        when:
+        build(PARTIAL.replace("defaultImpl = Other.class", "defaultImpl = Void.class"), '@GraphQLOperation("{ node { id } }") @Nullable Named named();')
+
+        then:
+        warnings().size() == 1
+        warnings()[0].endsWith("so such a value is read as null")
+    }
+
     private List<String> warnings() {
         lastParser.diagnosticCollector.diagnostics
             .findAll { it.kind == Diagnostic.Kind.WARNING && it.getMessage(Locale.ROOT).contains(" in the schema, but ") }
@@ -314,6 +440,11 @@ class ClientPolymorphismSpec extends AbstractTypeElementSpec {
             protected Set<String> getCompilerOptions() {
                 Set<String> options = new LinkedHashSet<>(super.getCompilerOptions())
                 options << "-A" + GraphQLClientVisitor.CLIENT_DIR_OPTION + "=" + clientDir
+                if (!serde) {
+                    // without Micronaut Serialization on the class path, the client reads with Jackson Databind
+                    options << "-classpath" << System.getProperty("java.class.path").split(File.pathSeparator)
+                        .findAll { !it.contains("micronaut-serde") }.join(File.pathSeparator)
+                }
                 return options
             }
         }
@@ -338,7 +469,7 @@ class ClientPolymorphismSpec extends AbstractTypeElementSpec {
 
             import com.fasterxml.jackson.annotation.*;
             import io.micronaut.graphql.client.annotation.*;
-            import io.micronaut.serde.annotation.Serdeable;
+            ''' + (serde ? 'import io.micronaut.serde.annotation.Serdeable;' : '') + '''
             import org.jspecify.annotations.Nullable;
             ''' + types + '''
             @GraphQLClient("https://example.com")
