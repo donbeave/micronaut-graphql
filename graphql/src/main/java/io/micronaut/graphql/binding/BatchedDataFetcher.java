@@ -454,6 +454,10 @@ final class BatchedDataFetcher implements DataFetcher<CompletableFuture<Object>>
     /**
      * What the argument binders read of the field that a data loader of argument values was
      * registered for.
+     *
+     * @param definition the definition of the field
+     * @param values     the values of its arguments
+     * @param locale     the locale of the operation
      */
     private record FieldArguments(GraphQLFieldDefinition definition, Map<String, Object> values, Locale locale) {
 
