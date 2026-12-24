@@ -26,7 +26,7 @@ import io.micronaut.json.JsonMapper;
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
-
+import org.junit.jupiter.api.condition.DisabledInNativeImage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -54,6 +54,7 @@ class SubtypeResolutionTest {
     }
 
     @Test
+    @DisabledInNativeImage(reason = "Jackson Databind does not find permitted subclasses without reflection metadata")
     void aSealedTypeNeedsNoList() throws Exception {
         assertEquals(new Permitted("1"), read(Sealed.class, "Book"));
     }
