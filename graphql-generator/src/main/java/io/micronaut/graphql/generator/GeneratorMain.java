@@ -17,10 +17,12 @@ package io.micronaut.graphql.generator;
 
 import io.micronaut.graphql.generator.client.ClientGenerator;
 import io.micronaut.graphql.generator.client.ClientGeneratorConfig;
-import io.micronaut.graphql.generator.client.NullabilityMode;
 import io.micronaut.graphql.generator.diff.SchemaBaseline;
 import io.micronaut.graphql.generator.diff.SchemaDiffReport;
 import io.micronaut.graphql.generator.diff.SchemaDiffer;
+import io.micronaut.graphql.generator.model.NullabilityMode;
+import io.micronaut.graphql.generator.server.ServerGenerator;
+import io.micronaut.graphql.generator.server.ServerGeneratorConfig;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -34,6 +36,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The command line entry point of the generator, used by the Gradle and Maven plugins through the same
@@ -46,6 +49,11 @@ import java.util.Map;
  * generate-client --schema &lt;path&gt;... --operations &lt;path&gt;... --output-dir &lt;dir&gt; [--package &lt;name&gt;]
  *                 [--serdeable] [--scalar &lt;Scalar|Type.field&gt;=&lt;Java type&gt;...]
  *                 [--nullability &lt;JSPECIFY|NONE&gt;] [--fail-on-unmapped-scalars] [--style &lt;name&gt;]
+ * generate-server --schema &lt;path&gt;... --output-dir &lt;dir&gt; [--package &lt;name&gt;]
+ *                 [--scalar &lt;Scalar|Type.field|Type.field.argument&gt;=&lt;Java type&gt;...]
+ *                 [--type-mapping &lt;Type&gt;=&lt;class&gt;...] [--type-suffix &lt;suffix&gt;]
+ *                 [--resolver-field &lt;Type.field|Type.*&gt;...] [--resolver-directive &lt;name&gt;...]
+ *                 [--input-value-field &lt;Input.field|Input.*&gt;...] [--style &lt;name&gt;]
  * </pre>
  *
  * <p>Each {@code --schema} and {@code --operations} option takes a file or a directory to scan, and can be
@@ -90,6 +98,11 @@ public final class GeneratorMain {
           generate-client --schema <path>... --operations <path>... --output-dir <dir> [--package <name>]
                           [--serdeable] [--scalar <Scalar|Type.field>=<Java type>...]
                           [--nullability <JSPECIFY|NONE>] [--fail-on-unmapped-scalars] [--style <name>]
+          generate-server --schema <path>... --output-dir <dir> [--package <name>]
+                          [--scalar <Scalar|Type.field|Type.field.argument>=<Java type>...]
+                          [--type-mapping <Type>=<class>...] [--type-suffix <suffix>]
+                          [--resolver-field <Type.field|Type.*>...] [--resolver-directive <name>...]
+                          [--input-value-field <Input.field|Input.*>...] [--style <name>]
         """;
 
     private static final String SCHEMA = "--schema";
@@ -139,6 +152,7 @@ public final class GeneratorMain {
                 case "diff" -> diff(options, out, err);
                 case "update-baseline" -> updateBaseline(options, out);
                 case "generate-client" -> generateClient(options, out, err);
+                case "generate-server" -> generateServer(options, out, err);
                 default -> {
                     err.println("Unknown command: " + args[0]);
                     err.print(USAGE_TEXT);
@@ -217,14 +231,6 @@ public final class GeneratorMain {
     }
 
     private static int generateClient(Options options, PrintStream out, PrintStream err) {
-        Map<String, String> scalars = new LinkedHashMap<>();
-        for (String mapping : options.values("--scalar")) {
-            int index = mapping.indexOf('=');
-            if (index <= 0 || index == mapping.length() - 1) {
-                throw new IllegalArgumentException("Invalid scalar mapping, expected <Scalar>=<Java type>: " + mapping);
-            }
-            scalars.put(mapping.substring(0, index).strip(), mapping.substring(index + 1).strip());
-        }
         List<String> packages = options.values("--package");
         List<String> nullabilities = options.values("--nullability");
         List<String> styles = options.values("--style");
@@ -234,7 +240,7 @@ public final class GeneratorMain {
             options.requiredSingle("--output-dir"),
             packages.isEmpty() ? ClientGeneratorConfig.DEFAULT_PACKAGE : packages.get(packages.size() - 1),
             options.flag("--serdeable"),
-            scalars,
+            options.mappings("--scalar", "scalar mapping, expected <Scalar>=<Java type>"),
             options.baseDir(),
             NullabilityMode.parse(nullabilities.isEmpty() ? null : nullabilities.get(nullabilities.size() - 1)),
             options.flag("--fail-on-unmapped-scalars"),
@@ -245,12 +251,35 @@ public final class GeneratorMain {
         return OK;
     }
 
+    private static int generateServer(Options options, PrintStream out, PrintStream err) {
+        List<String> packages = options.values("--package");
+        List<String> suffixes = options.values("--type-suffix");
+        List<String> styles = options.values("--style");
+        ServerGenerator.Result result = ServerGenerator.generate(new ServerGeneratorConfig(
+            options.required(SCHEMA),
+            options.requiredSingle("--output-dir"),
+            packages.isEmpty() ? ServerGeneratorConfig.DEFAULT_PACKAGE : packages.get(packages.size() - 1),
+            options.mappings("--scalar", "scalar mapping, expected <Scalar>=<Java type>"),
+            options.mappings("--type-mapping", "type mapping, expected <Type>=<class>"),
+            suffixes.isEmpty() ? "" : suffixes.get(suffixes.size() - 1),
+            Set.copyOf(options.values("--resolver-field")),
+            Set.copyOf(options.values("--resolver-directive")),
+            Set.copyOf(options.values("--input-value-field")),
+            styles.isEmpty() ? ServerGeneratorConfig.DEFAULT_STYLE : styles.get(styles.size() - 1),
+            options.baseDir()
+        ));
+        result.warnings().forEach(warning -> err.println("warning: " + warning));
+        out.println("Generated " + result.files().size() + " GraphQL server source file(s)");
+        return OK;
+    }
+
     private record Options(Map<String, List<String>> values) {
 
         private static final List<String> FLAGS = List.of("--allow-breaking", WRITE_BASELINE, "--serdeable",
             "--fail-on-unmapped-scalars");
         private static final List<String> VALUED = List.of(SCHEMA, OPERATIONS, "--base-dir", BASELINE,
-            "--report-dir", "--output-dir", "--package", "--scalar", "--nullability", "--style");
+            "--report-dir", "--output-dir", "--package", "--scalar", "--nullability", "--style",
+            "--type-mapping", "--type-suffix", "--resolver-field", "--resolver-directive", "--input-value-field");
 
         static Options parse(String[] args) {
             Map<String, List<String>> values = new LinkedHashMap<>();
@@ -283,6 +312,18 @@ public final class GeneratorMain {
 
         List<String> values(String name) {
             return values.getOrDefault(name, List.of());
+        }
+
+        Map<String, String> mappings(String name, String what) {
+            Map<String, String> mappings = new LinkedHashMap<>();
+            for (String mapping : values(name)) {
+                int index = mapping.indexOf('=');
+                if (index <= 0 || index == mapping.length() - 1) {
+                    throw new IllegalArgumentException("Invalid " + what + ": " + mapping);
+                }
+                mappings.put(mapping.substring(0, index).strip(), mapping.substring(index + 1).strip());
+            }
+            return mappings;
         }
 
         List<Path> paths(String name) {
