@@ -15,6 +15,7 @@
  */
 package io.micronaut.graphql;
 
+import graphql.GraphQLContext;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.propagation.PropagatedContext;
 import org.dataloader.DataLoader;
@@ -27,10 +28,12 @@ import org.jspecify.annotations.Nullable;
 import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * The data loader registry of an operation, to which the {@link DataLoaderRegistrar} beans add
- * their loaders, and which is kept in its {@link graphql.GraphQLContext}.
+ * their loaders, in which those of the batch loader beans are created when first asked for, and
+ * which is kept in its {@link graphql.GraphQLContext}.
  *
  * @since 6.0.0
  */
@@ -40,7 +43,13 @@ final class RegistrarDataLoaders extends DataLoaderRegistry {
     static final String KEY = RegistrarDataLoaders.class.getName();
 
     private List<DataLoader<?, ?>> registrarLoaders = List.of();
+    // a loader of a bean is added when it is first asked for, on any thread
+    private final CopyOnWriteArrayList<DataLoader<?, ?>> beanLoaders = new CopyOnWriteArrayList<>();
     private volatile @Nullable PropagatedContext context;
+    private volatile @Nullable GraphQLContext graphQLContext;
+    private volatile @Nullable BatchLoaderBeans loaderBeans;
+    // the registry bean of the operation, when that is its registry and this only holds its state
+    private volatile @Nullable DataLoaderRegistry beanRegistry;
 
     RegistrarDataLoaders(@Nullable DataLoaderInstrumentation instrumentation) {
         super(new HashMap<>(), instrumentation);
@@ -59,6 +68,57 @@ final class RegistrarDataLoaders extends DataLoaderRegistry {
     }
 
     /**
+     * From now on, the loader of a batch loader bean is created when it is first asked for.
+     *
+     * @param beans the batch loader beans
+     */
+    void offer(BatchLoaderBeans beans) {
+        this.loaderBeans = beans;
+    }
+
+    /**
+     * The loaders of the batch loader beans are added to the registry bean of the operation, which
+     * stays its registry, once the operation starts. This instance is then not a registry of the
+     * operation.
+     *
+     * @param registry the registry bean, which no other operation uses
+     * @param beans    the batch loader beans
+     */
+    void offerTo(DataLoaderRegistry registry, BatchLoaderBeans beans) {
+        this.beanRegistry = registry;
+        this.loaderBeans = beans;
+    }
+
+    @Override
+    public <K, V> @Nullable DataLoader<K, V> getDataLoader(String key) {
+        DataLoader<K, V> existing = super.getDataLoader(key);
+        BatchLoaderBeans beans = loaderBeans;
+        if (existing != null || beans == null || !beans.names().contains(key)) {
+            return existing;
+        }
+        return create(this, beans, key);
+    }
+
+    private <K, V> DataLoader<K, V> create(DataLoaderRegistry registry, BatchLoaderBeans beans, String key) {
+        DataLoader<K, V> created = registry.computeIfAbsent(key,
+                name -> beans.create(name, () -> context, graphQLContext, registry.getInstrumentation()));
+        beanLoaders.addIfAbsent(created);
+        return created;
+    }
+
+    /**
+     * @param graphQLContext the GraphQL context of the operation, once it starts
+     */
+    void graphQLContext(GraphQLContext graphQLContext) {
+        this.graphQLContext = graphQLContext;
+        DataLoaderRegistry registry = beanRegistry;
+        BatchLoaderBeans beans = loaderBeans;
+        if (registry != null && beans != null) {
+            beans.names().forEach(name -> create(registry, beans, name));
+        }
+    }
+
+    /**
      * @param context the propagated context of the operation, once it starts
      */
     void start(@Nullable PropagatedContext context) {
@@ -66,18 +126,21 @@ final class RegistrarDataLoaders extends DataLoaderRegistry {
     }
 
     /**
-     * Empties the caches of the loaders of the registrars, so that what is loaded from now on is
+     * Empties the caches of the loaders of the registrars and of the batch loader beans, so that what is loaded from now on is
      * loaded afresh. The cache of a loader with keys that are yet to be dispatched is kept: a key
      * loaded again would be twice in its batch, when the events of a subscription overlap. A key
      * that another thread loads at this very moment can still be. A
-     * {@code CacheMap} that a registrar chose, which may be shared, is left as it is, as is a
+     * {@code CacheMap} that the application chose, which may be shared, is left as it is, as is a
      * {@link org.dataloader.ValueCache}, unlike by {@link DataLoader#clearAll()}.
      */
     void clearCaches() {
-        for (DataLoader<?, ?> loader : registrarLoaders) {
-            if (loader.getOptions().cacheMap().isEmpty() && loader.dispatchDepth() == 0) {
-                loader.getCacheMap().clear();
-            }
+        registrarLoaders.forEach(RegistrarDataLoaders::clearCache);
+        beanLoaders.forEach(RegistrarDataLoaders::clearCache);
+    }
+
+    private static void clearCache(DataLoader<?, ?> loader) {
+        if (loader.getOptions().cacheMap().isEmpty() && loader.dispatchDepth() == 0) {
+            loader.getCacheMap().clear();
         }
     }
 

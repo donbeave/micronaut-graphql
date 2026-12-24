@@ -343,7 +343,7 @@ To register named `DataLoader` instances explicitly per request instead of using
 
 snippet::io.micronaut.graphql.docs.AuthorDataLoaderRegistrar[project-base="docs-examples/guide", tags="imports,clazz"]
 
-By default (`graphql.schema.check-data-loaders=true`), startup fails if a resolver declares a `DataLoader` parameter when no `DataLoaderRegistrar` or `DataLoaderRegistry` bean exists. Override `DataLoaderRegistrar#getDataLoaderNames()` to declare static loader names so startup also catches renamed or missing loaders (if any registrar leaves `getDataLoaderNames()` empty, the name check is skipped for dynamic registrars).
+By default (`graphql.schema.check-data-loaders=true`), startup fails if a resolver declares a `DataLoader` parameter when no `DataLoaderRegistrar`, `DataLoaderRegistry` or <<data-loaders, batch loader bean>> provides it. Override `DataLoaderRegistrar#getDataLoaderNames()` to declare static loader names so startup also catches renamed or missing loaders (if any registrar leaves `getDataLoaderNames()` empty, the name check is skipped for dynamic registrars).
 
 See <<data-loaders, Using DataLoaders>> for all batching and `DataLoaderRegistry` options.
 

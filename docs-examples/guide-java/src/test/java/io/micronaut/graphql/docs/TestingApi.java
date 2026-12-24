@@ -21,10 +21,12 @@ import graphql.execution.DataFetcherResult;
 import io.micronaut.graphql.annotation.GraphQLApi;
 import io.micronaut.graphql.annotation.Query;
 import io.micronaut.graphql.annotation.Subscription;
+import org.dataloader.DataLoader;
 import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
+import java.util.concurrent.CompletionStage;
 
 /**
  * The fields the examples of the testing and errors pages use.
@@ -45,6 +47,11 @@ public class TestingApi {
     @Query
     public @Nullable Book invalidBook() {
         throw new InvalidBookException(List.of("The title is blank", "The pages are negative"));
+    }
+
+    @Query
+    public CompletionStage<Author> writer(String id, DataLoader<String, Author> authorById) {
+        return authorById.load(id);
     }
 
     @Subscription
