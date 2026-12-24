@@ -384,6 +384,10 @@ final class SchemaLowering {
 
     /**
      * The field that uses a type.
+     *
+     * @param type       the type that has the field
+     * @param field      the field
+     * @param definition the definition of the field, if the schema has it
      */
     private record Position(String type, String field, @Nullable Node<?> definition) {
 
