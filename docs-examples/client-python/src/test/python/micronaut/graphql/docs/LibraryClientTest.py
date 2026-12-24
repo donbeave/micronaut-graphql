@@ -10,7 +10,10 @@ from reactor.core.publisher import Flux
 
 from .Book import Book
 from .BookInput import BookInput
+from .BranchFilter import BranchFilter
+from .BranchLibraryClient import BranchLibraryClient
 from .LibraryClient import LibraryClient
+from .OperationFilter import OperationFilter
 # end::imports[]
 
 
@@ -26,6 +29,24 @@ class LibraryClientTest:
         assert self.client.book("2").title == "Ancillary Justice"
         assert self.client.book("42") is None
     # end::clazz[]
+
+    branch_client: Annotated[BranchLibraryClient, Inject]
+    branch_filter: Annotated[BranchFilter, Inject]
+
+    @Test
+    def test_filter_of_one_client(self) -> None:
+        before = self.branch_filter.requests.get()
+        self.client.books()
+        self.branch_client.books()
+        assert self.branch_filter.requests.get() == before + 1
+
+    operation_filter: Annotated[OperationFilter, Inject]
+
+    @Test
+    def test_filter_reads_the_operation(self) -> None:
+        self.operation_filter.operations.clear()
+        self.branch_client.books()
+        assert list(self.operation_filter.operations) == ["query anonymous"]
 
     @Test
     def test_book_by_id(self) -> None:
