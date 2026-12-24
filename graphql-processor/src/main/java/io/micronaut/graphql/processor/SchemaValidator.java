@@ -371,9 +371,10 @@ final class SchemaValidator {
             }
         }
         for (InputValueDefinition argument : arguments.values()) {
-            problems.fail(THE_FIELD + coordinate + THE_ARGUMENT + argument.getName() + (binding.batched()
-                    ? ", which the @Batched method " + describe(method) + " cannot take. Resolve the field with a @Field method that is not @Batched"
-                    : ", which no parameter of " + describe(method) + " takes. Add a parameter for it, or a DataFetchingEnvironment to read it from"),
+            problems.fail(THE_FIELD + coordinate + THE_ARGUMENT + argument.getName()
+                    + ", which no parameter of " + describe(method) + " takes. Add a parameter for it"
+                    // which a @Batched method cannot take
+                    + (binding.batched() ? "" : ", or a DataFetchingEnvironment to read it from"),
                     method, argument);
         }
     }

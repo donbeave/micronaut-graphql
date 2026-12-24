@@ -59,6 +59,7 @@ type Book {
     note: String!
     tagline: String!
     resumedNote: String!
+    resumedInitials(length: Int! = 2): String!
     resumedFlowNote: String!
     resumedFluxNote: String!
 }

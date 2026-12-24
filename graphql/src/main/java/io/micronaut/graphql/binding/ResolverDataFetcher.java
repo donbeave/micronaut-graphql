@@ -121,7 +121,7 @@ final class ResolverDataFetcher implements DataFetcher<Object> {
         return FormattedValues.format(result, annotationMetadata, formatter);
     }
 
-    private static ParameterBinder binder(Argument<?> argument, InputConverter converter, boolean sourceArgument, Class<?> owner) {
+    static ParameterBinder binder(Argument<?> argument, InputConverter converter, boolean sourceArgument, Class<?> owner) {
         AnnotationMetadata annotationMetadata = argument.getAnnotationMetadata();
         Class<?> type = argument.getType();
         if (annotationMetadata.hasAnnotation(Source.class) && !sourceArgument) {

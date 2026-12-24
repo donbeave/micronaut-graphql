@@ -18,16 +18,30 @@ package io.micronaut.graphql;
 import graphql.GraphQLContext;
 import io.micronaut.core.annotation.Internal;
 import org.dataloader.BatchLoaderContextProvider;
+import org.dataloader.DataLoader;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Gives a batch loader the GraphQL context of the operation its data loader belongs to, which can
  * be told from the data loader too, without calling a provider of the application.
  *
  * @param graphQLContext the GraphQL context of the operation
+ * @param loaderName     the name that metrics and traces give the data loader, or {@code null} for
+ *                       its own
  * @since 6.0.0
  */
 @Internal
-public record OperationContextProvider(GraphQLContext graphQLContext) implements BatchLoaderContextProvider {
+public record OperationContextProvider(GraphQLContext graphQLContext, @Nullable String loaderName) implements BatchLoaderContextProvider {
+
+    /**
+     * @param loader a data loader
+     * @return the name that metrics and traces give it, which one of the data loaders of a field
+     * with arguments does not share with its key in the registry
+     */
+    public static @Nullable String nameOf(DataLoader<?, ?> loader) {
+        return loader.getOptions().getBatchLoaderContextProvider() instanceof OperationContextProvider provider
+                && provider.loaderName() != null ? provider.loaderName() : loader.getName();
+    }
 
     @Override
     public Object getContext() {

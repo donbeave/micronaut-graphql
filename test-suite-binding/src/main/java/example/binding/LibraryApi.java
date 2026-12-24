@@ -158,6 +158,12 @@ public class LibraryApi {
     }
 
     @Field
+    @Batched
+    public List<String> excerpt(@Source List<Book> books, @PositiveOrZero int length) {
+        return books.stream().map(book -> book.title().substring(0, Math.min(length, book.title().length()))).toList();
+    }
+
+    @Field
     public List<String> reviews(@Source Book book, int limit) {
         return Stream.of("Gripping", "Long", "Classic").limit(limit).toList();
     }

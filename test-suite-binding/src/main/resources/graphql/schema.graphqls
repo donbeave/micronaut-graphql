@@ -47,6 +47,7 @@ type Book implements Node {
     author: Author!
     reviews(limit: Int! = 10): [String!]!
     tags: [String!]!
+    excerpt(length: Int! = 3): String!
 }
 
 type Author implements Node {

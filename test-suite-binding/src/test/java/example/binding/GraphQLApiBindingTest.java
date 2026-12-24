@@ -77,6 +77,22 @@ class GraphQLApiBindingTest {
     }
 
     @Test
+    void batchedFieldTakesArguments() {
+        Map<String, Object> data = data("{ books(first: 2) { short: excerpt(length: 1) usual: excerpt } }");
+
+        assertEquals(List.of(Map.of("short", "D", "usual", "Dun"), Map.of("short", "S", "usual", "SPQ")), data.get("books"));
+    }
+
+    @Test
+    void anArgumentOfABatchedFieldIsValidated() {
+        Map<?, ?> response = execute("{ books(first: 1) { excerpt(length: -1) } }");
+
+        Map<?, ?> error = (Map<?, ?>) ((List<?>) response.get("errors")).get(0);
+        assertEquals(List.of("books", 0, "excerpt"), error.get("path"));
+        assertTrue(error.get("message").toString().contains("length"), error.toString());
+    }
+
+    @Test
     void nullableResultAndArgumentsBindByName() {
         Map<String, Object> data = data("{ book(id: \"missing\") { id } dune: book(id: \"1\") { title } }");
 
