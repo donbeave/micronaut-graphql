@@ -1,0 +1,320 @@
+/*
+ * Copyright 2017-2026 original authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package io.micronaut.graphql.incremental
+
+import org.gradle.testkit.runner.TaskOutcome
+
+/**
+ * With kapt no method of a Kotlin class takes annotations from an interface: javac does not see
+ * every method that Kotlin implements, as for a {@code List<T>} parameter. The build fails for a
+ * class that may expect it to, whether javac sees what it implements or not. KSP takes them. The
+ * modules are code-first, in which nothing else would tell that a field is missing.
+ */
+class KotlinHiddenContractSpec extends AbstractSampleSpec {
+
+    void sample(String tool) {
+        settings()
+        file("gradle.properties", """
+            org.gradle.jvmargs=-Xmx1g
+            kotlin.compiler.execution.strategy=in-process
+            """)
+        boolean ksp = tool == "ksp"
+        file("build.gradle", """
+            plugins {
+                id 'org.jetbrains.kotlin.jvm' version '${kotlinVersion()}'
+                id '${ksp ? "com.google.devtools.ksp" : "org.jetbrains.kotlin.kapt"}' version '${ksp ? kspVersion() : kotlinVersion()}'
+            }
+            dependencies {
+                ${tool} ${files(ksp ? "ksp" : "processor")}
+                implementation ${files("compile")}
+                implementation ${files("runtime")}
+            }
+            ${ksp ? "ksp" : "kapt { arguments"} { arg('micronaut.graphql.schema.mode', 'code-first') }${ksp ? "" : " }"}
+            """)
+    }
+
+    /**
+     * @param repeated the annotations that the methods that implement a contract declare themselves
+     * @param secured  the access annotation that they declare besides
+     * @param getter   the annotations of a property that implements a getter of a contract
+     */
+    void sources(String repeated, String secured = "", String getter = "") {
+        file("src/main/kotlin/app/Api.kt", """
+            package app
+
+            import io.micronaut.graphql.annotation.*
+            import io.micronaut.security.annotation.Secured
+
+            interface Listed<T> {
+                @Query fun listed(ids: List<T>): String
+            }
+
+            interface Matched {
+                @Query fun matched(ids: List<String>): String
+            }
+
+            interface Primitive<T> {
+                @Query fun primitive(id: T): String
+            }
+
+            interface Suspended {
+                @Query suspend fun suspended(id: String): String
+            }
+
+            interface ByDefault {
+                @Query fun byDefault(id: String): String = id
+            }
+
+            interface Property {
+                @get:Query val property: String
+            }
+
+            interface InBase<T> {
+                @Query fun inBase(ids: List<T>): String
+            }
+
+            // a rule that javac does not tell the class of, and a contract that has none
+            interface Weak {
+                @Query fun weak(ids: List<String>): String
+            }
+
+            interface Admin<T> {
+                @Secured("ADMIN") fun weak(ids: List<T>): String
+            }
+
+            interface Beside<T> {
+                @Query fun beside(ids: List<T>): String
+            }
+
+            interface Described<T> {
+                @Query fun described(ids: List<T>): String
+            }
+
+            interface Generic<T> {
+                @Query fun redeclared(ids: List<T>): String
+            }
+
+            interface Redeclared : Generic<String> {
+                @Query override fun redeclared(ids: List<String>): String
+            }
+
+            @GraphQLApi
+            open class ListedApi : Listed<String> {
+                ${repeated}
+                override fun listed(ids: List<String>): String = ""
+            }
+
+            @GraphQLApi
+            open class MatchedApi : Matched {
+                ${repeated}
+                override fun matched(ids: List<String>): String = ""
+            }
+
+            @GraphQLApi
+            open class PrimitiveApi : Primitive<Int> {
+                ${repeated}
+                override fun primitive(id: Int): String = ""
+            }
+
+            @GraphQLApi
+            open class SuspendedApi : Suspended {
+                ${repeated}
+                override suspend fun suspended(id: String): String = id
+            }
+
+            @GraphQLApi
+            open class ByDefaultApi : ByDefault {
+                ${repeated}
+                override fun byDefault(id: String): String = id
+            }
+
+            @GraphQLApi
+            open class PropertyApi : Property {
+                ${getter}
+                override val property: String = ""
+            }
+
+            open class PlainBase {
+                ${repeated}
+                fun inBase(ids: List<String>): String = ""
+            }
+
+            @GraphQLApi
+            open class BaseApi : PlainBase(), InBase<String>
+
+            @Secured("isAnonymous()")
+            @GraphQLApi
+            open class WeakApi : Weak, Admin<String> {
+                ${repeated} ${secured}
+                override fun weak(ids: List<String>): String = ""
+            }
+
+            @GraphQLApi
+            open class BesideApi : Beside<String> {
+                ${repeated}
+                override fun beside(ids: List<String>): String = ""
+
+                @Query("besideOther")
+                open fun beside(id: Int): String = ""
+            }
+
+            @GraphQLApi
+            open class DescribedApi : Described<String> {
+                ${repeated}
+                @GraphQLDescription("Described")
+                override fun described(ids: List<String>): String = ""
+            }
+
+            @GraphQLApi
+            open class RedeclaredApi : Redeclared {
+                ${repeated}
+                override fun redeclared(ids: List<String>): String = ""
+            }
+            """)
+    }
+
+    // what repeating annotations does not help: kapt leaves out a method with a mangled name
+    void unrepeatable() {
+        file("src/main/kotlin/app/ValueApi.kt", """
+            package app
+
+            import io.micronaut.graphql.annotation.*
+
+            @JvmInline
+            value class Id(val value: String)
+
+            interface Value<T> {
+                @Query fun value(id: T): String
+            }
+
+            // javac does not match the override of this default method, and takes an annotated one for a second resolver
+            interface Unmatched<T> {
+                @Query fun unmatched(ids: List<T>): String = ""
+            }
+
+            @GraphQLApi
+            open class UnmatchedApi : Unmatched<String> {
+                override fun unmatched(ids: List<String>): String = ""
+            }
+
+            @GraphQLApi
+            open class ValueApi : Value<Id> {
+                override fun value(id: Id): String = id.value
+
+                open fun value(): String = ""
+            }
+            """)
+    }
+
+    // nothing here expects anything of an interface; Kotlin writes the annotations of the interface
+    // on a method that delegates, so that it has them itself
+    void decided() {
+        file("src/main/kotlin/app/DecidedApi.kt", """
+            package app
+
+            import io.micronaut.graphql.annotation.*
+
+            interface Decided {
+                @Query fun own(): String
+
+                @Query fun ignored(): String
+
+                @Query fun inherited(): String = ""
+            }
+
+            @GraphQLApi
+            open class DecidedApi : Decided {
+                @Query
+                override fun own(): String = ""
+
+                @GraphQLIgnore
+                override fun ignored(): String = ""
+            }
+
+            interface Delegated {
+                @Query fun delegated(): String
+            }
+
+            class Delegate : Delegated {
+                override fun delegated(): String = ""
+            }
+
+            @GraphQLApi
+            open class DelegatedApi : Delegated by Delegate()
+            """)
+    }
+
+    static List<String> errors(String output) {
+        return output.findAll(/With kapt, [^\r\n]*/).unique().sort()
+    }
+
+    static String useKsp(String type, String contract) {
+        return "With kapt, app.${type} takes no resolver annotations from interfaces, app.${contract} included. Use KSP"
+    }
+
+    static String repeat(String type, String contract) {
+        return "With kapt, app.${type} takes no resolver annotations from interfaces." +
+                " Use KSP, or repeat the annotations of app.${contract}, access annotations included"
+    }
+
+    void "with kapt, the build fails for a class that may expect annotations of an interface"() {
+        given:
+        sample("kapt")
+        sources("")
+        unrepeatable()
+        decided()
+
+        expect:
+        errors(fail("compileKotlin").output) == [
+                useKsp("BaseApi", "InBase.inBase"),
+                repeat("BesideApi", "Beside.beside"),
+                repeat("ByDefaultApi", "ByDefault.byDefault"),
+                repeat("DescribedApi", "Described.described"),
+                repeat("ListedApi", "Listed.listed"),
+                repeat("MatchedApi", "Matched.matched"),
+                repeat("PrimitiveApi", "Primitive.primitive"),
+                repeat("PropertyApi", "Property.getProperty"),
+                repeat("RedeclaredApi", "Redeclared.redeclared"),
+                repeat("RedeclaredApi", "Generic.redeclared"),
+                repeat("SuspendedApi", "Suspended.suspended"),
+                useKsp("UnmatchedApi", "Unmatched.unmatched"),
+                useKsp("ValueApi", "Value.value"),
+                repeat("WeakApi", "Weak.weak"),
+        ].sort()
+
+        when: "the methods repeat the annotations"
+        delete("src/main/kotlin/app/ValueApi.kt")
+        sources("@Query", '@Secured("ADMIN")', "@get:Query")
+
+        then:
+        build("compileKotlin").task(":compileKotlin").outcome == TaskOutcome.SUCCESS
+    }
+
+    void "KSP takes the annotations of the interfaces"() {
+        given:
+        sample("ksp")
+        sources("")
+        decided()
+
+        when:
+        def result = build("compileKotlin")
+        String schema = generatedOutputs().findAll { it.endsWith(".graphqls") }.collect { read("build/" + it) }.join("\n")
+
+        then:
+        result.task(":compileKotlin").outcome == TaskOutcome.SUCCESS
+        ["listed", "matched", "suspended", "byDefault", "own", "inherited"].every { schema.contains(it) }
+    }
+}

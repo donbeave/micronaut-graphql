@@ -173,6 +173,7 @@ public final class GraphQLApiVisitor implements TypeElementVisitor<GraphQLApi, O
         if (file != null) {
             kspFiles.put(element.getName(), file);
         }
+        ResolverContracts.checkKapt(element, context);
     }
 
     @Override
@@ -185,6 +186,7 @@ public final class GraphQLApiVisitor implements TypeElementVisitor<GraphQLApi, O
         if (!ResolverMethodBinder.bindings(method, context, context::fail).isEmpty() && AccessAnnotations.isDecided(method, context)) {
             method.annotate(GraphQLAccessChecked.class);
         }
+        ResolverContracts.warn(method, context);
     }
 
     /**
@@ -274,6 +276,10 @@ public final class GraphQLApiVisitor implements TypeElementVisitor<GraphQLApi, O
                 : new SchemaValidator(context, schema, bindings, registry, merger.addedFields(), scalars, problems);
         if (validator != null) {
             validator.validate();
+        }
+        // only next to another mismatch: without one, the compiler says it itself
+        if (problems.size() > 0) {
+            classes.forEach(api -> problems.explain(ResolverContracts.unimplemented(api, context), api));
         }
         return new CheckedModule(id, classes, resolvers, schema, scalarNames, generated, problems, validator);
     }
