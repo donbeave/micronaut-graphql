@@ -60,9 +60,9 @@ class KotlinContractSpec extends AbstractSampleSpec {
             """)
     }
 
-    void "with #tool, a class that implements its contract compiles, and one that misses an argument says so"() {
+    void "with KSP, a class that implements its contract compiles, and one that misses an argument says so"() {
         given:
-        sample(tool)
+        sample("ksp")
         contract("id: T", "id: String!")
         // each method has another one of its name, so that the processor compares them
         file("src/main/kotlin/app/Api.kt", """
@@ -104,16 +104,13 @@ class KotlinContractSpec extends AbstractSampleSpec {
         result.output.contains("No method of app.Api takes the annotations of String find(")
         result.output.contains("has other parameters")
         !result.output.contains("does not implement the resolver method")
-
-        where:
-        tool << ["ksp", "kapt"]
     }
 
     void "with #tool, a class that implements its contract is not said not to: #why"() {
         given:
         sample(tool)
         file("src/main/resources/graphql/schema.graphqls", """
-            type Query { find(id: ${type}!): String! }
+            type Query { find(id: ${type}!): String! other: String! }
             """)
         file("src/main/kotlin/app/Api.kt", """
             package app
@@ -129,19 +126,19 @@ class KotlinContractSpec extends AbstractSampleSpec {
         then:
         result.output.contains(message)
         !result.output.contains("does not implement")
-        result.output.contains("takes the annotations of") == (tool == "ksp")
+        result.output.contains("takes the annotations of") == said
 
         where:
-        tool   | why                            | type  | source | message
-        "kapt" | "a primitive type argument"    | "Int" | """
+        tool   | why                            | type  | said  | source | message
+        "kapt" | "a primitive type argument"    | "Int" | false | """
             interface Contract<T> { @Query fun find(id: T): String }
 
             @GraphQLApi
             open class Api : Contract<Int> {
                 override fun find(id: Int): String = ""
             }
-            """ | "kapt hides whether app.Api implements find of app.Contract"
-        "ksp"  | "by delegation, with overloads" | "ID" | """
+            """ | "With kapt, app.Api takes no resolver annotations from interfaces. Use KSP, or repeat"
+        "ksp"  | "by delegation, with overloads" | "ID"  | true  | """
             interface Contract { @Query fun find(id: String): String }
 
             class Delegate : Contract {
@@ -153,5 +150,26 @@ class KotlinContractSpec extends AbstractSampleSpec {
                 fun find(id: Int): String = ""
             }
             """ | "With KSP, override a method that the class implements by delegation"
+        "kapt" | "an argument added"            | "ID"  | false | """
+            interface Contract { @Query fun find(id: String, note: String?): String }
+
+            @GraphQLApi
+            open class Api : Contract {
+                fun find(id: String): String = id
+            }
+            """ | "With kapt, app.Api takes no resolver annotations from interfaces. Use KSP"
+        "ksp"  | "a value class type argument"  | "ID"  | false | """
+            @JvmInline
+            value class Id(val value: String)
+
+            interface Contract<T> { @Query("find") fun find(id: T): String }
+
+            @GraphQLApi
+            open class Api : Contract<Id> {
+                override fun find(id: Id): String = id.value
+
+                fun find(): String = ""
+            }
+            """ | "No resolver method resolves the field Query.other"
     }
 }

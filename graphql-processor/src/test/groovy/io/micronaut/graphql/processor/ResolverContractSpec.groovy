@@ -426,6 +426,14 @@ class ResolverContractSpec extends AbstractTypeElementSpec {
             """).contains("No method of test.Api takes the annotations of String search(Integer text) of test.Contract:")
     }
 
+    void "types with the same simple name are named in full"() {
+        expect:
+        failure('type Query { c(date: String!): String }', """
+            interface Contract { @Query String c(java.util.Date date); }
+            @GraphQLApi class Api implements Contract { public String c(java.sql.Date date) { return ""; } }
+            """).contains("takes the annotations of String c(java.util.Date date) of test.Contract: its c(java.sql.Date date)")
+    }
+
     void "the compiler says what is not implemented when the processor finds nothing"() {
         when:
         String message = failure('', """
