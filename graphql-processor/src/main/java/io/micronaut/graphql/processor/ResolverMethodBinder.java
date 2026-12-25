@@ -152,7 +152,9 @@ final class ResolverMethodBinder {
     private boolean checkAccess() {
         AnnotationMetadata declared = method.getDeclaredMetadata();
         AnnotationMetadata bean = method.getOwningType().getDeclaredMetadata();
-        if (AccessAnnotations.hasExpression(declared) || AccessAnnotations.hasExpression(bean)) {
+        // the rule that the bean inherits applies to a method without one of its own
+        boolean inherited = !JavaTypes.hasAccessAnnotation(declared) && AccessAnnotations.hasExpression(method.getOwningType());
+        if (AccessAnnotations.hasExpression(declared) || AccessAnnotations.hasExpression(bean) || inherited) {
             // the rules of a resolver are checked for each field, against the roles of the user
             reporter.fail("The @Secured rule of a resolver method is an expression, which resolver methods do not support."
                     + " Use roles, isAuthenticated(), isAnonymous() or denyAll()", method);

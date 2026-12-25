@@ -332,6 +332,33 @@ type Shelf {
         annotation << ['@RolesAllowed("ADMIN")', '@Secured("ADMIN")']
     }
 
+    void "an expression that a Groovy bean inherits fails the build"() {
+        given:
+        Files.writeString(schemaDir.resolve("schema.graphqls"), "type Query { audit: String }")
+
+        when:
+        buildBeanDefinition('test.GroovyApi', '''
+            package test
+
+            import io.micronaut.graphql.annotation.*
+            import io.micronaut.security.annotation.Secured
+
+            @Secured("#{ 1 == 1 }")
+            class Base {
+            }
+
+            @GraphQLApi
+            class GroovyApi extends Base {
+                @Query
+                String audit() { null }
+            }
+            ''')
+
+        then:
+        def e = thrown(MultipleCompilationErrorsException)
+        e.message.contains("The @Secured rule of a resolver method is an expression, which resolver methods do not support.")
+    }
+
     void "Groovy gives the property of a record the access annotation of its component, also when the record declares the accessor"() {
         given:
         Files.writeString(schemaDir.resolve("schema.graphqls"), "type Query { account: Account } type Account { id: String }")
