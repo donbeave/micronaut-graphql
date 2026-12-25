@@ -157,7 +157,7 @@ class KotlinContractSpec extends AbstractSampleSpec {
             open class Api : Contract {
                 fun find(id: String): String = id
             }
-            """ | "With kapt, app.Api takes no resolver annotations from interfaces. Use KSP"
+            """ | "With kapt, app.Api takes no resolver annotations from interfaces, app.Contract.find included. Use KSP"
         "ksp"  | "a value class type argument"  | "ID"  | false | """
             @JvmInline
             value class Id(val value: String)
