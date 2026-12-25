@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 45
     env:
       # The lowest supported version, which src/main/docs/guide/setup.adoc states too
-      LOWEST: '26.1'
+      LOWEST: '26.0'
       VERSION: ${{ github.event_name != 'pull_request' && (inputs.version || 'newest') || '' }}
     steps:
       - name: "📥 Checkout repository"
