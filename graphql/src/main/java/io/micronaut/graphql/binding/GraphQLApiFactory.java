@@ -197,7 +197,7 @@ final class GraphQLApiFactory {
     }
 
     private static ConfigurationException noSchema() {
-        return new ConfigurationException("No GraphQL schema was found for the @GraphQLApi beans. Add SDL files under"
+        return new NoSchemaException("No GraphQL schema was found for the @GraphQLApi beans. Add SDL files under"
                 + " src/main/resources/graphql, or set " + GraphQLSchemaConfiguration.PREFIX + ".locations");
     }
 
