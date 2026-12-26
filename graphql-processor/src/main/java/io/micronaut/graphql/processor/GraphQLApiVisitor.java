@@ -173,6 +173,7 @@ public final class GraphQLApiVisitor implements TypeElementVisitor<GraphQLApi, O
         if (file != null) {
             kspFiles.put(element.getName(), file);
         }
+        ResolverContracts.checkKapt(element, context);
     }
 
     @Override
@@ -185,6 +186,7 @@ public final class GraphQLApiVisitor implements TypeElementVisitor<GraphQLApi, O
         if (!ResolverMethodBinder.bindings(method, context, context::fail).isEmpty() && AccessAnnotations.isDecided(method, context)) {
             method.annotate(GraphQLAccessChecked.class);
         }
+        ResolverContracts.warn(method, context);
     }
 
     /**
