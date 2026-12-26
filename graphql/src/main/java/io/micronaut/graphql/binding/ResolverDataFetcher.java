@@ -28,6 +28,7 @@ import io.micronaut.core.annotation.AnnotationMetadata;
 import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.propagation.PropagatedContext;
 import io.micronaut.core.type.Argument;
+import io.micronaut.graphql.FieldFetch;
 import io.micronaut.graphql.GraphQLRequest;
 import io.micronaut.graphql.annotation.ContextValue;
 import io.micronaut.graphql.annotation.GraphQLName;
@@ -85,6 +86,17 @@ final class ResolverDataFetcher implements DataFetcher<Object> {
 
     @Override
     public @Nullable Object get(DataFetchingEnvironment environment) {
+        try {
+            return resolve(environment);
+        } catch (Error e) {
+            // GraphQL Java takes only an exception for the failure of a field: an Error thrown here
+            // would fail the operation, and lose the data of the other fields. That of a method that
+            // runs on an executor fails its field too
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
+    private @Nullable Object resolve(DataFetchingEnvironment environment) {
         Object[] arguments;
         if (binders.length == 0) {
             arguments = EMPTY_ARGS;
@@ -99,7 +111,8 @@ final class ResolverDataFetcher implements DataFetcher<Object> {
                 : ResolverMethod.ResultAdapter.field(
                         GraphQLTypeUtil.unwrapNonNull(environment.getFieldType()) instanceof GraphQLList,
                         singleValued);
-        Object result = method.invoke(arguments, adapter, environment.getGraphQlContext().get(PropagatedContext.class));
+        Object result = method.invoke(arguments, adapter, environment.getGraphQlContext().get(PropagatedContext.class),
+                FieldFetch.current(environment));
         return formatter == null ? result : format(result);
     }
 
