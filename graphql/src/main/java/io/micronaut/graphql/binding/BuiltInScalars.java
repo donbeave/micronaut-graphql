@@ -42,6 +42,7 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
 import java.util.Locale;
 import java.util.Map;
@@ -52,7 +53,8 @@ import java.util.function.Function;
  * not cover, among them {@link GraphQLUploadScalar#UPLOAD} for the files of multipart requests.
  * Each is wired when the schema declares a scalar of its name, unless a
  * {@link RuntimeWiringConfigurer} wires its own. Numbers are written as JSON numbers, and dates
- * and times as ISO-8601 strings.
+ * and times as ISO-8601 strings, as their {@code toString} writes them, but with the seconds also
+ * when they are zero, which RFC 3339 requires of a date and time with an offset.
  *
  * @since 6.0.0
  */
@@ -178,7 +180,8 @@ final class BuiltInScalars {
                 case String string -> new BigDecimal(string.trim());
                 default -> null;
             };
-        } catch (NumberFormatException e) {
+        } catch (RuntimeException e) {
+            // not the text of a number, or a Number whose toString fails
             return null;
         }
     }
@@ -190,6 +193,21 @@ final class BuiltInScalars {
     private static String describe(Object value) {
         String text = String.valueOf(value);
         return value.getClass().getSimpleName() + " " + (text.length() > MAX_DESCRIBED ? text.substring(0, MAX_DESCRIBED) + "..." : text);
+    }
+
+    /**
+     * @param expected what the scalar writes
+     * @param value    the value of the server that it cannot write
+     * @return the error, which the client receives: it has the type of the value, but not the value
+     */
+    private static CoercingSerializeException unwritable(String expected, Object value) {
+        String type = value.getClass().getSimpleName();
+        if (type.isEmpty()) {
+            // an anonymous class
+            type = value.getClass().getName();
+        }
+        return new CoercingSerializeException("Expected " + expected + " but was "
+                + (value instanceof String ? "a String that is not one" : type));
     }
 
     /**
@@ -211,7 +229,7 @@ final class BuiltInScalars {
         public Object serialize(Object dataFetcherResult, GraphQLContext context, Locale locale) {
             Object value = convert.apply(dataFetcherResult);
             if (value == null) {
-                throw new CoercingSerializeException(expected(name, dataFetcherResult));
+                throw unwritable("a " + name, dataFetcherResult);
             }
             return value;
         }
@@ -266,12 +284,12 @@ final class BuiltInScalars {
         public String serialize(Object dataFetcherResult, GraphQLContext context, Locale locale) {
             if (isTemporal(dataFetcherResult)) {
                 Object value = dataFetcherResult instanceof Instant instant ? instant.atOffset(ZoneOffset.UTC) : dataFetcherResult;
-                return value instanceof ZonedDateTime zoned ? zoned.toOffsetDateTime().toString() : value.toString();
+                return write((TemporalAccessor) (value instanceof ZonedDateTime zoned ? zoned.toOffsetDateTime() : value));
             }
             if (dataFetcherResult instanceof String string) {
-                return parse(string, CoercingSerializeException::new).toString();
+                return write(parse(string, message -> unwritable("an ISO-8601 " + name, string)));
             }
-            throw new CoercingSerializeException(expected(name, dataFetcherResult));
+            throw unwritable("an ISO-8601 " + name, dataFetcherResult);
         }
 
         @Override
@@ -296,6 +314,17 @@ final class BuiltInScalars {
         @Override
         public Value<?> valueToLiteral(Object input, GraphQLContext context, Locale locale) {
             return new StringValue(serialize(input, context, locale));
+        }
+
+        /**
+         * {@code toString} leaves out seconds and a fraction that are both zero.
+         */
+        private static String write(TemporalAccessor value) {
+            if (value.isSupported(ChronoField.SECOND_OF_MINUTE) && value.get(ChronoField.SECOND_OF_MINUTE) == 0
+                    && value.get(ChronoField.NANO_OF_SECOND) == 0) {
+                return (value.isSupported(ChronoField.YEAR) ? DateTimeFormatter.ISO_DATE_TIME : DateTimeFormatter.ISO_TIME).format(value);
+            }
+            return value.toString();
         }
 
         /**
