@@ -28,7 +28,6 @@ import io.micronaut.sourcegen.model.ClassTypeDef;
 import javax.lang.model.element.Modifier;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -58,9 +57,9 @@ final class ModuleWriter {
     private static final String DEPENDENCY_FIELD = "dependency";
 
     /**
-     * The directory of the schemas that the processor generates, one directory per module.
+     * The directory of the files that the processor generates to be read, one directory per module.
      */
-    private static final String GENERATED_SCHEMAS = "META-INF/micronaut/graphql/generated/";
+    private static final String GENERATED = "META-INF/micronaut/graphql/generated/";
 
     /**
      * The largest number of UTF-8 bytes of a constant in a class file is 65535.
@@ -190,7 +189,16 @@ final class ModuleWriter {
      * module, which its generated class lists as the module's SDL file
      */
     static String generatedSchema(String id) {
-        return GENERATED_SCHEMAS + id + "/schema.graphqls";
+        return GENERATED + id + "/schema.graphqls";
+    }
+
+    /**
+     * @param id the module's id
+     * @return the classpath path of the list of the module's resolver methods, which nothing reads at
+     * runtime
+     */
+    static String resolvers(String id) {
+        return GENERATED + id + "/resolvers.txt";
     }
 
     /**
@@ -250,8 +258,9 @@ final class ModuleWriter {
         if (file == null) {
             return;
         }
-        try (Writer writer = file.openWriter()) {
-            writer.write(content);
+        // a writer would have the encoding of the sources, and the runtime reads the file as UTF-8
+        try (OutputStream output = file.openOutputStream()) {
+            output.write(content.getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             context.fail("Unable to write META-INF/" + path + ": " + e.getMessage(), originating.length > 0 ? originating[0] : null);
         }
