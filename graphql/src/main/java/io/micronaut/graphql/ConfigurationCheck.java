@@ -15,8 +15,11 @@
  */
 package io.micronaut.graphql;
 
+import io.micronaut.context.BeanContext;
 import io.micronaut.context.annotation.Context;
 import io.micronaut.context.env.Environment;
+import io.micronaut.context.event.ApplicationEventListener;
+import io.micronaut.context.event.StartupEvent;
 import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.graphql.ws.GraphQLWsConfiguration;
@@ -28,14 +31,16 @@ import java.util.List;
 /**
  * Stops an application from starting with a value that a setting cannot have. Micronaut gives a
  * setting that may be {@code null} no value when it cannot convert the one that is configured, and
- * {@code null} turns a timeout, a limit or a keep-alive off, or stands for the default.
+ * {@code null} turns a timeout, a limit or a keep-alive off, or stands for the default. Once the
+ * application has started, it checks the fields that field timeouts name, see
+ * {@link FieldTimeoutCheck}.
  *
  * @since 6.0.0
  */
 @Context
 @Internal
 @RequiresGraphQL
-final class ConfigurationCheck {
+final class ConfigurationCheck implements ApplicationEventListener<StartupEvent> {
 
     private static final String LIMITS = GraphQLExecutionConfiguration.PREFIX + "."
             + GraphQLExecutionConfiguration.LimitsConfiguration.PREFIX + ".";
@@ -57,7 +62,12 @@ final class ConfigurationCheck {
             new Setting(GRAPHQL_WS + "keep-alive", Duration.class),
             new Setting(GRAPHQL_WS + "idle-timeout", Duration.class));
 
-    ConfigurationCheck(Environment environment) {
+    private final BeanContext beanContext;
+    private final Environment environment;
+
+    ConfigurationCheck(BeanContext beanContext, Environment environment) {
+        this.beanContext = beanContext;
+        this.environment = environment;
         for (Setting setting : SETTINGS) {
             // an empty value stands for none
             String value = environment.getProperty(setting.key, String.class).orElse("");
@@ -66,6 +76,11 @@ final class ConfigurationCheck {
                 throw new ConfigurationException(setting.key + ": \"" + value + "\" is no " + setting.type.getSimpleName());
             }
         }
+    }
+
+    @Override
+    public void onApplicationEvent(StartupEvent event) {
+        FieldTimeoutCheck.check(beanContext, environment);
     }
 
     /**
