@@ -111,8 +111,9 @@ final class ResolverDataFetcher implements DataFetcher<Object> {
                 : ResolverMethod.ResultAdapter.field(
                         GraphQLTypeUtil.unwrapNonNull(environment.getFieldType()) instanceof GraphQLList,
                         singleValued);
-        Object result = method.invoke(arguments, adapter, environment.getGraphQlContext().get(PropagatedContext.class),
-                FieldFetch.current(environment));
+        FieldFetch fetch = FieldFetch.current(environment);
+        Object result = method.invoke(arguments, fetch == null ? adapter : adapter.timed(fetch),
+                environment.getGraphQlContext().get(PropagatedContext.class));
         return formatter == null ? result : format(result);
     }
 
