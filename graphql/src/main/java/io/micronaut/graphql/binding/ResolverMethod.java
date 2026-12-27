@@ -140,35 +140,18 @@ final class ResolverMethod {
      * @return the result, or a {@link CompletionStage} of it
      */
     @Nullable Object invoke(Object[] arguments, ResultAdapter adapter, @Nullable PropagatedContext propagatedContext) {
-        return invoke(arguments, adapter, propagatedContext, null);
-    }
-
-    /**
-     * Invokes the method as {@link #invoke(Object[], ResultAdapter, PropagatedContext)} does, for a
-     * field that may have a timeout.
-     *
-     * @param arguments         the arguments
-     * @param adapter           adapts a result that is neither {@code null} nor a {@link CompletionStage}
-     * @param propagatedContext the context the operation started in, or {@code null} to use the
-     *                          current one
-     * @param fetch             the fetch of the field, which gets what is started for the field
-     *                          alone, or {@code null} if the field has no timeout
-     * @return the result, or a {@link CompletionStage} of it
-     */
-    @Nullable Object invoke(Object[] arguments, ResultAdapter adapter, @Nullable PropagatedContext propagatedContext,
-                            @Nullable FieldFetch fetch) {
         propagatedContext = OperationPropagatedContext.withCurrent(propagatedContext);
         if (executor == null) {
             if (propagatedContext == null) {
-                return adaptInvocation(call(arguments), adapter, fetch);
+                return adaptInvocation(call(arguments), adapter);
             }
-            return propagatedContext.propagate(() -> adaptInvocation(call(arguments), adapter, fetch));
+            return propagatedContext.propagate(() -> adaptInvocation(call(arguments), adapter));
         }
         PropagatedContext context = propagatedContext == null ? PropagatedContext.getOrEmpty() : propagatedContext;
         CompletableFuture<Object> future = new CompletableFuture<>();
         FutureTask<@Nullable Void> task = new FutureTask<>(() -> {
             try {
-                context.propagate(() -> completeWith(future, adaptInvocation(call(arguments), adapter, fetch), fetch));
+                context.propagate(() -> completeWith(future, adaptInvocation(call(arguments), adapter), adapter.fetch()));
             } catch (Throwable e) {
                 // of the method, or of restoring the context
                 future.completeExceptionally(e);
@@ -181,6 +164,7 @@ final class ResolverMethod {
                 task.cancel(true);
             }
         });
+        FieldFetch fetch = adapter.fetch();
         if (fetch != null) {
             fetch.onCancel(() -> {
                 // the method first: completing the future runs what others added to it
@@ -193,11 +177,14 @@ final class ResolverMethod {
     }
 
     @SuppressWarnings("unchecked")
-    private @Nullable Object adaptInvocation(@Nullable Object raw, ResultAdapter adapter, @Nullable FieldFetch fetch) {
+    private @Nullable Object adaptInvocation(@Nullable Object raw, ResultAdapter adapter) {
         if (method.isSuspend() && raw instanceof CompletionStage<?> suspendStage) {
-            own(fetch, suspendStage.toCompletableFuture());
+            FieldFetch fetch = adapter.fetch();
+            if (fetch != null) {
+                fetch.own(suspendStage.toCompletableFuture());
+            }
             CompletableFuture<Object> adapted = suspendStage.thenCompose(value -> {
-                Object res = adapter.adapt(value, fetch);
+                Object res = adapter.adapt(value);
                 if (res instanceof CompletionStage<?> nextStage) {
                     return (CompletionStage<Object>) nextStage;
                 }
@@ -210,7 +197,7 @@ final class ResolverMethod {
             });
             return adapted;
         }
-        return adapter.adapt(raw, fetch);
+        return adapter.adapt(raw);
     }
 
     private @Nullable Object call(Object[] arguments) {
@@ -224,13 +211,6 @@ final class ResolverMethod {
     }
 
     /**
-     * Registers a future that was made for the field alone, if the field has a timeout.
-     */
-    private static <T> CompletableFuture<T> own(@Nullable FieldFetch fetch, CompletableFuture<T> future) {
-        return fetch == null ? future : fetch.own(future);
-    }
-
-    /**
      * Completes a future with a result, or as the stage does that the result is. Cancelling the
      * future cancels the stage when the operation is cancelled, but not when only the field timed
      * out: a stage that the method returned may be shared with other fields, and one that was
@@ -238,14 +218,23 @@ final class ResolverMethod {
      */
     private static void completeWith(CompletableFuture<Object> future, @Nullable Object result, @Nullable FieldFetch fetch) {
         if (result instanceof CompletionStage<?> stage) {
-            future.whenComplete((r, cancelErr) -> {
-                if (cancelErr instanceof CancellationException && (fetch == null || !fetch.isCancelled())) {
-                    stage.toCompletableFuture().cancel(false);
-                }
-            });
+            // one lambda for each case, so that a field without a timeout captures the stage alone
+            future.whenComplete(fetch == null
+                    ? (r, cancelErr) -> cancel(stage, cancelErr)
+                    : (r, cancelErr) -> {
+                        if (!fetch.isCancelled()) {
+                            cancel(stage, cancelErr);
+                        }
+                    });
             stage.whenComplete((value, error) -> complete(future, value, error));
         } else {
             future.complete(result);
+        }
+    }
+
+    private static void cancel(CompletionStage<?> stage, @Nullable Throwable cancellation) {
+        if (cancellation instanceof CancellationException) {
+            stage.toCompletableFuture().cancel(false);
         }
     }
 
@@ -263,24 +252,43 @@ final class ResolverMethod {
     @FunctionalInterface
     interface ResultAdapter {
 
-        ResultAdapter FIELD_SINGLE = (result, fetch) -> adaptField(result, false, fetch);
-        ResultAdapter FIELD_COLLECT = (result, fetch) -> adaptField(result, true, fetch);
-        ResultAdapter SUBSCRIPTION_PUBLISHER = (result, fetch) -> {
+        ResultAdapter FIELD_SINGLE = new FieldAdapter(false, null);
+        ResultAdapter FIELD_COLLECT = new FieldAdapter(true, null);
+        ResultAdapter SUBSCRIPTION_PUBLISHER = result -> {
             Publisher<?> publisher = publisher(result);
             if (publisher == null && result != null) {
                 throw new IllegalStateException("A subscription method must return a Publisher, not " + result.getClass().getName());
             }
             return publisher;
         };
-        ResultAdapter BATCH_SINGLE = (result, fetch) -> adaptBatch(result, true);
-        ResultAdapter BATCH_COLLECT = (result, fetch) -> adaptBatch(result, false);
+        ResultAdapter BATCH_SINGLE = result -> adaptBatch(result, true);
+        ResultAdapter BATCH_COLLECT = result -> adaptBatch(result, false);
 
         /**
          * @param result the result
-         * @param fetch  the fetch of the field, if it has a timeout
          * @return the adapted result
          */
-        @Nullable Object adapt(@Nullable Object result, @Nullable FieldFetch fetch);
+        @Nullable Object adapt(@Nullable Object result);
+
+        /**
+         * @return the fetch of the field, which gets what is started for the field alone, or
+         * {@code null} if the field has no timeout
+         */
+        default @Nullable FieldFetch fetch() {
+            return null;
+        }
+
+        /**
+         * The fetch travels with the adapter, so that invoking the method of a field without a
+         * timeout allocates nothing for it. Only the adapter of a field keeps it: neither a batch
+         * nor the root field of a subscription has a timeout.
+         *
+         * @param fieldFetch the fetch of a field that has a timeout
+         * @return the adapter for that field
+         */
+        default ResultAdapter timed(FieldFetch fieldFetch) {
+            return this;
+        }
 
         /**
          * @param list         whether the field is a list
@@ -332,9 +340,9 @@ final class ResolverMethod {
             }
             Publisher<?> publisher = publisher(result);
             if (publisher != null) {
-                return collect
-                        ? own(fetch, Flux.from(publisher).collectList().toFuture())
-                        : own(fetch, Mono.from(publisher).toFuture());
+                CompletableFuture<?> future = collect ? Flux.from(publisher).collectList().toFuture() : Mono.from(publisher).toFuture();
+                // made here, so it is the field's alone
+                return fetch == null ? future : fetch.own(future);
             }
             return result;
         }
@@ -371,6 +379,25 @@ final class ResolverMethod {
                 return Publishers.convertToPublisher(ConversionService.SHARED, result);
             }
             return null;
+        }
+    }
+
+    /**
+     * The adapter of a field.
+     *
+     * @param collect whether a reactive result is collected into a list
+     * @param fetch   the fetch of the field, if it has a timeout
+     */
+    private record FieldAdapter(boolean collect, @Nullable FieldFetch fetch) implements ResultAdapter {
+
+        @Override
+        public @Nullable Object adapt(@Nullable Object result) {
+            return ResultAdapter.adaptField(result, collect, fetch);
+        }
+
+        @Override
+        public ResultAdapter timed(FieldFetch fieldFetch) {
+            return new FieldAdapter(collect, fieldFetch);
         }
     }
 }

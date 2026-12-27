@@ -18,12 +18,9 @@ package io.micronaut.graphql;
 import graphql.GraphQL;
 import graphql.schema.GraphQLSchema;
 import io.micronaut.context.BeanContext;
-import io.micronaut.context.event.ApplicationEventListener;
-import io.micronaut.context.event.StartupEvent;
 import io.micronaut.context.exceptions.ConfigurationException;
 import io.micronaut.core.naming.conventions.StringConvention;
 import io.micronaut.core.value.PropertyResolver;
-import jakarta.inject.Singleton;
 
 import java.util.List;
 import java.util.TreeSet;
@@ -33,25 +30,19 @@ import java.util.TreeSet;
  * of the schema, or have a value that is no duration, which binding the map would drop. When fields
  * are named, every {@code GraphQL} bean is built at startup, so that the names are checked then:
  * the schema of at least one bean must have each field named.
+ *
+ * <p>{@link ConfigurationCheck} calls it. It is no bean of its own, as each bean costs every
+ * application memory when it starts, and most have no field timeout.
  */
-@Singleton
-@RequiresGraphQL
-final class FieldTimeoutCheck implements ApplicationEventListener<StartupEvent> {
+final class FieldTimeoutCheck {
 
     private static final String KEY = GraphQLExecutionConfiguration.PREFIX + ".field-timeouts";
 
-    private final BeanContext beanContext;
-    private final PropertyResolver properties;
-    private final GraphQLExecutionConfiguration configuration;
-
-    FieldTimeoutCheck(BeanContext beanContext, PropertyResolver properties, GraphQLExecutionConfiguration configuration) {
-        this.beanContext = beanContext;
-        this.properties = properties;
-        this.configuration = configuration;
+    private FieldTimeoutCheck() {
     }
 
-    @Override
-    public void onApplicationEvent(StartupEvent event) {
+    static void check(BeanContext beanContext, PropertyResolver properties) {
+        GraphQLExecutionConfiguration configuration = beanContext.getBean(GraphQLExecutionConfiguration.class);
         properties.getProperties(KEY, StringConvention.RAW).forEach((coordinate, value) -> {
             // an empty value stands for none
             if (!configuration.getFieldTimeouts().containsKey(coordinate) && !value.toString().isEmpty()) {
