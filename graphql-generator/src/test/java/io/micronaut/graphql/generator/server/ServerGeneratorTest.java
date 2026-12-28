@@ -71,6 +71,17 @@ class ServerGeneratorTest {
     }
 
     @Test
+    void theJavaNamesDoNotDependOnTheOrderOfTheFields() {
+        for (String fields : List.of("class: Int class_: String", "class_: String class: Int")) {
+            generate("type Query { a: A } type A { " + fields + " }", Map.of(), Map.of(), Set.of());
+
+            assertCompiles();
+            assertTrue(source("A").contains("@Nullable String class_"), source("A"));
+            assertTrue(source("A").contains("@GraphQLName(\"class\") @Nullable Integer class__"), source("A"));
+        }
+    }
+
+    @Test
     void theTypesOfTheScalars() {
         generate("""
             scalar Id

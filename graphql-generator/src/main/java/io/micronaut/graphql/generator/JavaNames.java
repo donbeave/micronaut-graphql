@@ -80,7 +80,7 @@ public final class JavaNames {
      */
     public static String componentName(String graphQLName, Set<String> used, Set<String> reserved) {
         String name = graphQLName;
-        if (SourceVersion.isKeyword(name) || FORBIDDEN_COMPONENTS.contains(name) || reserved.contains(name)) {
+        if (isReservedComponentName(name) || reserved.contains(name)) {
             name = name + "_";
         }
         while (used.contains(name)) {
@@ -88,6 +88,14 @@ public final class JavaNames {
         }
         used.add(name);
         return name;
+    }
+
+    /**
+     * @param name a name
+     * @return whether no record component can have the name
+     */
+    public static boolean isReservedComponentName(String name) {
+        return SourceVersion.isKeyword(name) || FORBIDDEN_COMPONENTS.contains(name);
     }
 
     /**

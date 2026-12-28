@@ -246,10 +246,12 @@ public final class ServerGenerator {
             .addAnnotations(graphQLName(typeNames.get(type.getName()), type));
         supertypes.stream().map(this::className).distinct().forEach(name -> builder.addSuperinterface(ClassTypeDef.of(name)));
         StringBuilder javadoc = new StringBuilder(javadoc(type, kind));
-        Set<String> used = new HashSet<>();
+        // not one by one: the name of a field must not depend on the fields before it
+        Map<String, String> names = JavaNames.escape(fields.stream().map(GraphQLNamedSchemaElement::getName).toList(),
+            JavaNames::isReservedComponentName);
         String separator = "\n\n";
         for (GraphQLNamedSchemaElement field : fields) {
-            String name = JavaNames.componentName(field.getName(), used, Set.of());
+            String name = names.get(field.getName());
             builder.addProperty(PropertyDef.builder(name).ofType(typeDef(field)).addAnnotations(graphQLName(name, field)).build());
             if (field.getDescription() != null) {
                 javadoc.append(separator).append("@param ").append(name).append(' ')
