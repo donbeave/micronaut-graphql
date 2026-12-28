@@ -1,5 +1,6 @@
 package io.micronaut.graphql.generator;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -88,15 +89,26 @@ class GeneratorMainTest {
     }
 
     @Test
-    void anOptionOfAnotherCommandIsRefused() {
-        assertEquals(GeneratorMain.USAGE, run("validate", "--schema", "x", "--output-dir", "z"));
-        assertTrue(err().contains("The command validate has no option --output-dir"), err());
-        assertEquals(GeneratorMain.USAGE, run("update-baseline", "--schema", "x", "--baseline", "y", "--allow-breaking"));
-        assertTrue(err().contains("The command update-baseline has no option --allow-breaking"), err());
-        assertEquals(GeneratorMain.USAGE, run("diff", "--schema", "x", "--baseline", "y", "--operations", "z"));
-        assertTrue(err().contains("The command diff has no option --operations"), err());
-        assertEquals(GeneratorMain.USAGE, run("generate-client", "--schema", "x", "--operations", "y", "--output-dir", "z", "--baseline", "b"));
-        assertTrue(err().contains("The command generate-client has no option --baseline"), err());
+    void theOtherCommandsIgnoreAnOptionThatTheyDoNotUse() {
+        String schema = Fixtures.write(dir, "schema.graphqls", "type Query { a: String }").toString();
+        String baseline = dir.resolve("baseline.graphqls").toString();
+
+        assertEquals(GeneratorMain.OK, run("validate", "--schema", schema, "--output-dir", "z"));
+        assertEquals(GeneratorMain.OK, run("update-baseline", "--schema", schema, "--baseline", baseline, "--allow-breaking"));
+        assertEquals(GeneratorMain.OK, run("diff", "--schema", schema, "--baseline", baseline, "--operations", "z"));
+        Fixtures.write(dir, "ops/a.graphql", "query A { a }");
+        assertEquals(GeneratorMain.OK, run("generate-client", "--schema", schema, "--operations", dir.resolve("ops").toString(),
+            "--output-dir", dir.resolve("out").toString(), "--baseline", "b"));
+    }
+
+    @Test
+    void theOptionsOfTheServerAreOnlyThoseOfGenerateServer() {
+        for (String command : List.of("validate", "diff", "update-baseline", "generate-client")) {
+            for (String option : List.of("--type-mapping", "--resolver-field")) {
+                assertEquals(GeneratorMain.USAGE, run(command, option, "A=b.C"));
+                assertTrue(err().contains("The command " + command + " has no option " + option), err());
+            }
+        }
     }
 
     private int run(String... args) {

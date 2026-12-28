@@ -110,15 +110,12 @@ public final class GeneratorMain {
     private static final String TYPE_MAPPING = "--type-mapping";
     private static final String RESOLVER_FIELD = "--resolver-field";
 
-    // the options of each command: another one is refused rather than ignored
-    private static final Map<String, Set<String>> COMMAND_OPTIONS = Map.of(
-        "validate", Set.of(SCHEMA, OPERATIONS, BASE_DIR),
-        "diff", Set.of(SCHEMA, BASELINE, BASE_DIR, "--report-dir", "--allow-breaking", WRITE_BASELINE),
-        "update-baseline", Set.of(SCHEMA, BASELINE, BASE_DIR),
-        "generate-client", Set.of(SCHEMA, OPERATIONS, BASE_DIR, OUTPUT_DIR, PACKAGE, SCALAR, "--serdeable",
-            "--nullability", "--fail-on-unmapped-scalars", "--style"),
-        "generate-server", Set.of(SCHEMA, BASE_DIR, OUTPUT_DIR, PACKAGE, SCALAR, TYPE_MAPPING, RESOLVER_FIELD)
-    );
+    private static final String GENERATE_SERVER = "generate-server";
+
+    // generate-server refuses what it does not use; the other commands ignore it, but not what is only of the server
+    private static final Set<String> SERVER_OPTIONS = Set.of(SCHEMA, BASE_DIR, OUTPUT_DIR, PACKAGE, SCALAR,
+        TYPE_MAPPING, RESOLVER_FIELD);
+    private static final Set<String> SERVER_ONLY_OPTIONS = Set.of(TYPE_MAPPING, RESOLVER_FIELD);
 
     private GeneratorMain() {
     }
@@ -156,14 +153,11 @@ public final class GeneratorMain {
             err.print(USAGE_TEXT);
             return USAGE;
         }
-        Set<String> allowed = COMMAND_OPTIONS.get(args[0]);
-        if (allowed != null) {
-            for (String option : options.values().keySet()) {
-                if (!allowed.contains(option)) {
-                    err.println("The command " + args[0] + " has no option " + option);
-                    err.print(USAGE_TEXT);
-                    return USAGE;
-                }
+        for (String option : options.values().keySet()) {
+            if (GENERATE_SERVER.equals(args[0]) ? !SERVER_OPTIONS.contains(option) : SERVER_ONLY_OPTIONS.contains(option)) {
+                err.println("The command " + args[0] + " has no option " + option);
+                err.print(USAGE_TEXT);
+                return USAGE;
             }
         }
         try {
@@ -172,7 +166,7 @@ public final class GeneratorMain {
                 case "diff" -> diff(options, out, err);
                 case "update-baseline" -> updateBaseline(options, out);
                 case "generate-client" -> generateClient(options, out, err);
-                case "generate-server" -> generateServer(options, out);
+                case GENERATE_SERVER -> generateServer(options, out);
                 default -> {
                     err.println("Unknown command: " + args[0]);
                     err.print(USAGE_TEXT);

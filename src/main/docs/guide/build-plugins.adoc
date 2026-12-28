@@ -422,7 +422,7 @@ java -cp micronaut-graphql-generator.jar:graphql-java.jar:... io.micronaut.graph
     validate --schema src/main/resources/graphql --operations src/main/graphql
 ----
 
-The commands are `validate`, `diff`, `update-baseline`, `generate-client` and <<build-plugins-server-types, `generate-server`>>. Each refuses an option that it does not use. The options of the first four are `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars` and `--style <name>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
+The commands are `validate`, `diff`, `update-baseline`, `generate-client` and <<build-plugins-server-types, `generate-server`>>. `generate-server` refuses an option that it does not use. The options of the first four are `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars` and `--style <name>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
 
 [[build-plugins-server-types]]
 === Server types
