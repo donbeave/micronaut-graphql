@@ -427,7 +427,7 @@ The commands are `validate`, `diff`, `update-baseline`, `generate-client` and <<
 [[build-plugins-server-types]]
 === Server types
 
-For a schema-first application, `generate-server` writes the Java types that the resolver methods return and take: a record per object type and input type, an enum per enum, and an interface per interface and union. It does not write the resolvers. The Gradle and Maven plugins do not run it yet.
+For a schema-first application, `generate-server` writes the Java types that the resolver methods return and take: a record per object type and input type, an enum per enum, an interface per interface and union, and a <<build-plugins-server-resolvers, resolver interface>> per field that a method resolves. The Gradle and Maven plugins do not run it yet.
 
 [source,bash]
 ----
@@ -461,13 +461,73 @@ Compile the output directory as a source directory of the application, which nee
 |A class or interface of the application that stands for a type, which is then not generated: its qualified name, and a nested class as `Outer.Inner`. The records implement the interface given for an interface or union.
 
 |`--resolver-field <Type.field>`
-|A field without arguments that a resolver method resolves, so that the record of the type lacks it. A field with arguments is always left out.
+|A field without arguments that a resolver method resolves, so that the record of the type lacks it and it gets a resolver interface. A field with arguments is always treated so.
 
 |`--base-dir <dir>`
 |The directory that the paths in error messages are relative to.
 |===
 
 A record has no component for the fields of the `Query`, `Mutation` and `Subscription` types, which have no record. A name that Java does not allow, such as a field `class`, gets a trailing `_` in Java and keeps its GraphQL name through `@GraphQLName`.
+
+[[build-plugins-server-resolvers]]
+==== Resolver interfaces
+
+Each field of the `Query`, `Mutation` and `Subscription` types, each field with arguments, and each field named with `--resolver-field`, gets an interface with one method, named `<Type><Field>Resolver`. The method carries `@Query`, `@Mutation`, `@Subscription` or `@Field`, with `@Source` and `@Argument`, and a `@GraphQLApi` class that implements the interface takes them from it, see <<resolver-contracts, Resolver contracts>>. One class can implement several of them:
+
+[source,java]
+----
+// generated from: type Query { book(id: ID!): Book }  type Book { ... reviews(last: Int): [Review!]! }
+public interface QueryBookResolver {
+  @Query
+  @Nullable Book book(@Argument("id") String id);
+}
+
+public interface BookReviewsResolver {
+  @Field
+  List<Review> reviews(@Source Book source, @Argument("last") @Nullable Integer last);
+}
+
+@GraphQLApi
+class BookApi implements QueryBookResolver, BookReviewsResolver {
+    @Override
+    public @Nullable Book book(String id) {
+        // ...
+    }
+
+    @Override
+    public List<Review> reviews(Book source, @Nullable Integer last) {
+        // ...
+    }
+}
+----
+
+The class repeats `@Nullable`, as nullability annotations are not taken from an interface. The arguments are the parameters, in the order of the schema, after the `source` of an object type. A `@Subscription` method returns a `org.reactivestreams.Publisher` of items that are not `null`. A list of interfaces or unions, and a publisher of them, is a `? extends` type, so that the class can declare a narrower one, such as `List<Book>` for `List<? extends Node>`. A method or parameter whose name Java does not allow gets a trailing `_` and keeps its GraphQL name in the annotation. A field of a type mapped with `--type-mapping` names the type in `@Field(type = ...)`.
+
+The build of the application fails when the schema changes under a class that implements the interfaces:
+
+[cols="1,3"]
+|===
+|Change |The build fails because
+
+|a field is removed
+|its interface is gone. A field of a record changes the constructor of the record
+
+|a field is added
+|no resolver method resolves it
+
+|the type of a result changes
+|the method of the class does not fit the interface or the schema
+
+|an argument is added or removed, or changes its Java type
+|the class no longer implements the interface, and no resolver method resolves the field
+
+|arguments of the same Java type are swapped
+|the parameter names of the class show it, see <<resolver-contracts, Resolver contracts>>
+|===
+
+Some changes compile: a renamed argument, which the method receives as before, and an argument that becomes nullable, unless the parameter is declared non-null, in a `@NullMarked` package or in Kotlin. A method that has its own resolver annotations takes none from the interface, and is checked against the schema alone.
+
+The resolver interfaces are for Java, and for Kotlin with KSP. With kapt, a Kotlin class takes no annotations from an interface: use the records and enums, and annotate the methods. A field cannot be resolved for several objects in one call with a generated interface: write a <<data-loaders, `@Batched`>> method of your own for it, without implementing the interface.
 
 ==== Interfaces and unions
 
