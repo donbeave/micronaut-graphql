@@ -1,0 +1,238 @@
+Here you write the schema first. The build generates the Java types and one interface per resolver, and you implement the interfaces.
+
+== Write the schema
+
+.src/main/resources/graphql/schema.graphqls
+[source,graphql]
+----
+type Query {
+    book(id: ID!): Book
+    books: [Book!]!
+}
+
+type Book {
+    id: ID!
+    title: String!
+    author: Author!
+}
+
+type Author {
+    name: String!
+}
+----
+
+== Set up the build
+
+With Java and Gradle:
+
+.build.gradle.kts
+[source,kotlin,subs="attributes+"]
+----
+plugins {
+    id("io.micronaut.application") version "5.0.2"
+    id("io.micronaut.graphql") version "{version}"
+}
+
+dependencies {
+    annotationProcessor("io.micronaut.graphql:micronaut-graphql-processor:{version}")
+    annotationProcessor("io.micronaut.serde:micronaut-serde-processor")
+    implementation("io.micronaut.graphql:micronaut-graphql:{version}")
+    implementation("io.micronaut.serde:micronaut-serde-jackson")
+    runtimeOnly("ch.qos.logback:logback-classic")
+    runtimeOnly("org.yaml:snakeyaml")
+}
+
+micronaut {
+    runtime("netty")
+    processing {
+        annotations("example.*")
+    }
+}
+
+application {
+    mainClass = "example.Application"
+}
+
+graphql {
+    server {
+        packageName = "example.graphql"
+        resolverFields.add("Book.author")
+    }
+}
+----
+
+`packageName` turns the generation on. `resolverFields` names fields that a method resolves: the `Book` record has no `author`, and you get a `BookAuthorResolver` interface.
+
+With Kotlin, use KSP. These lines differ. Add the Kotlin plugins:
+
+.build.gradle.kts
+[source,kotlin]
+----
+plugins {
+    id("org.jetbrains.kotlin.jvm") version "2.3.21"
+    id("org.jetbrains.kotlin.plugin.allopen") version "2.3.21"
+    id("com.google.devtools.ksp") version "2.3.13"
+    // and the two Micronaut plugins above
+}
+----
+
+Use `ksp` instead of `annotationProcessor`, and change the main class:
+
+.build.gradle.kts
+[source,kotlin,subs="attributes+"]
+----
+dependencies {
+    ksp("io.micronaut.graphql:micronaut-graphql-processor:{version}")
+    ksp("io.micronaut.serde:micronaut-serde-processor")
+    // the other dependencies stay
+}
+
+application {
+    mainClass = "example.ApplicationKt"
+}
+----
+
+The generated types are Java sources, which KSP processes. Stop `javac` from processing them again, or the build fails on duplicate classes:
+
+.build.gradle.kts
+[source,kotlin]
+----
+tasks.named<JavaCompile>("compileJava") {
+    options.compilerArgs.add("-proc:none")
+}
+----
+
+Leave this out if the project has its own Java sources that need annotation processing. kapt does not work with the resolver interfaces.
+
+In both languages, set the Micronaut version and enable the endpoint:
+
+.gradle.properties
+[source,properties]
+----
+micronautVersion=5.2.4
+----
+
+.src/main/resources/application.yml
+[configuration]
+----
+graphql:
+  enabled: true
+----
+
+With Maven, bind the `generate-server` goal, see <<build-plugins-server-types, Server types>>. Set `packageName` and `Book.author` in `resolverFields` there too.
+
+== Implement the resolvers
+
+The methods take their GraphQL annotations from the generated interfaces.
+
+With Java:
+
+.src/main/java/example/BookApi.java
+[source,java]
+----
+package example;
+
+import example.graphql.Author;
+import example.graphql.Book;
+import example.graphql.BookAuthorResolver;
+import example.graphql.QueryBookResolver;
+import example.graphql.QueryBooksResolver;
+import io.micronaut.graphql.annotation.GraphQLApi;
+import java.util.List;
+import org.jspecify.annotations.Nullable;
+
+@GraphQLApi
+class BookApi implements QueryBookResolver, QueryBooksResolver, BookAuthorResolver {
+
+    private final List<Book> books = List.of(new Book("1", "Earthsea"));
+
+    @Override
+    public @Nullable Book book(String id) {
+        return books.stream().filter(book -> book.id().equals(id)).findFirst().orElse(null);
+    }
+
+    @Override
+    public List<Book> books() {
+        return books;
+    }
+
+    @Override
+    public Author author(Book source) {
+        return new Author("Ursula K. Le Guin");
+    }
+}
+----
+
+.src/main/java/example/Application.java
+[source,java]
+----
+package example;
+
+import io.micronaut.runtime.Micronaut;
+
+public class Application {
+    public static void main(String[] args) {
+        Micronaut.run(Application.class, args);
+    }
+}
+----
+
+With Kotlin:
+
+.src/main/kotlin/example/BookApi.kt
+[source,kotlin]
+----
+package example
+
+import example.graphql.Author
+import example.graphql.Book
+import example.graphql.BookAuthorResolver
+import example.graphql.QueryBookResolver
+import example.graphql.QueryBooksResolver
+import io.micronaut.graphql.annotation.GraphQLApi
+
+@GraphQLApi
+class BookApi : QueryBookResolver, QueryBooksResolver, BookAuthorResolver {
+
+    private val books = listOf(Book("1", "Earthsea"))
+
+    override fun book(id: String): Book? = books.firstOrNull { it.id() == id }
+
+    override fun books(): List<Book> = books
+
+    override fun author(source: Book): Author = Author("Ursula K. Le Guin")
+}
+----
+
+.src/main/kotlin/example/Application.kt
+[source,kotlin]
+----
+package example
+
+import io.micronaut.runtime.Micronaut
+
+fun main(args: Array<String>) {
+    Micronaut.run(*args)
+}
+----
+
+The record accessors are `id()` and `title()`, in Kotlin too.
+
+== Run a query
+
+Start the application with `./gradlew run`, then send a query:
+
+[source,bash]
+----
+curl http://localhost:8080/graphql -H 'Content-Type: application/json' \
+    -d '{"query": "{ book(id: \"1\") { title author { name } } }"}'
+----
+
+The answer is:
+
+[source,json]
+----
+{"data":{"book":{"title":"Earthsea","author":{"name":"Ursula K. Le Guin"}}}}
+----
+
+See <<build-plugins-server-resolvers, Resolver interfaces>> for their rules, and <<recompiling-sdl, Recompiling when an SDL file changes>>.

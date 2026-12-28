@@ -1,5 +1,6 @@
 introduction: Introduction
 quickStart: Quick Start
+schemaFirstQuickStart: Schema-first Quick Start
 setup: Setup
 schemaAndResolvers:
   title: Schema and Resolvers
