@@ -17,6 +17,7 @@ package io.micronaut.graphql.generator.server;
 
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.graphql.generator.JavaTypeSyntax;
+import io.micronaut.sourcegen.model.TypeDef;
 import org.jspecify.annotations.Nullable;
 
 import javax.lang.model.SourceVersion;
@@ -24,6 +25,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * The configuration of the {@link ServerGenerator}.
@@ -69,6 +71,10 @@ public record ServerGeneratorConfig(
             if (!JavaTypeSyntax.isType(type)) {
                 throw new IllegalArgumentException("Invalid Java type for GraphQL scalar '" + scalar + "': " + type);
             }
+            if (!Stream.of(type.split("[^\\w$.]+")).allMatch(ServerGeneratorConfig::isResolvable)) {
+                throw new IllegalArgumentException("Invalid Java type for GraphQL scalar '" + scalar + "': " + type
+                    + ". Expected the qualified name of each class that is not of java.lang, and a nested class as Outer.Inner");
+            }
         });
         typeMappings.forEach((name, type) -> {
             // unqualified, it would be looked for in the generated package, and a binary name is not one in a source
@@ -77,5 +83,11 @@ public record ServerGeneratorConfig(
                     + ". Expected the qualified name of a class, without type arguments, and a nested class as Outer.Inner");
             }
         });
+    }
+
+    // unqualified, a class would be looked for in the generated package, and a binary name is not one in a source
+    private static boolean isResolvable(String name) {
+        return name.indexOf('$') < 0 && (name.isEmpty() || name.indexOf('.') >= 0 || name.equals("extends") || name.equals("super")
+            || JavaTypeSyntax.parse(name) instanceof TypeDef.Primitive || !JavaTypeSyntax.qualify(name).equals(name));
     }
 }
