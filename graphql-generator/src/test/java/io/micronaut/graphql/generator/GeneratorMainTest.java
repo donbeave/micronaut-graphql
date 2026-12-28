@@ -1,5 +1,6 @@
 package io.micronaut.graphql.generator;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -85,6 +86,29 @@ class GeneratorMainTest {
         assertEquals(GeneratorMain.USAGE, run("validate"));
         assertEquals(GeneratorMain.USAGE, run("validate", "--bogus"));
         assertEquals(GeneratorMain.USAGE, run("generate-client", "--schema", "x", "--operations", "y", "--output-dir", "z", "--scalar", "Date"));
+    }
+
+    @Test
+    void theOtherCommandsIgnoreAnOptionThatTheyDoNotUse() {
+        String schema = Fixtures.write(dir, "schema.graphqls", "type Query { a: String }").toString();
+        String baseline = dir.resolve("baseline.graphqls").toString();
+
+        assertEquals(GeneratorMain.OK, run("validate", "--schema", schema, "--output-dir", "z"));
+        assertEquals(GeneratorMain.OK, run("update-baseline", "--schema", schema, "--baseline", baseline, "--allow-breaking"));
+        assertEquals(GeneratorMain.OK, run("diff", "--schema", schema, "--baseline", baseline, "--operations", "z"));
+        Fixtures.write(dir, "ops/a.graphql", "query A { a }");
+        assertEquals(GeneratorMain.OK, run("generate-client", "--schema", schema, "--operations", dir.resolve("ops").toString(),
+            "--output-dir", dir.resolve("out").toString(), "--baseline", "b"));
+    }
+
+    @Test
+    void theOptionsOfTheServerAreOnlyThoseOfGenerateServer() {
+        for (String command : List.of("validate", "diff", "update-baseline", "generate-client")) {
+            for (String option : List.of("--type-mapping", "--resolver-field")) {
+                assertEquals(GeneratorMain.USAGE, run(command, option, "A=b.C"));
+                assertTrue(err().contains("The command " + command + " has no option " + option), err());
+            }
+        }
     }
 
     private int run(String... args) {

@@ -20,7 +20,6 @@ import io.micronaut.graphql.generator.SourceFiles;
 import io.micronaut.graphql.generator.client.ClientGenerator;
 import io.micronaut.graphql.generator.client.ClientGeneratorConfig;
 import io.micronaut.graphql.generator.client.NullabilityMode;
-import org.apache.maven.artifact.DependencyResolutionRequiredException;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.plugins.annotations.LifecyclePhase;
@@ -29,15 +28,8 @@ import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.plugins.annotations.ResolutionScope;
 
 import java.io.File;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.net.MalformedURLException;
-import java.net.URL;
-import java.net.URLClassLoader;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -58,9 +50,6 @@ import java.util.stream.Stream;
 @Mojo(name = "generate-client", defaultPhase = LifecyclePhase.GENERATE_SOURCES, threadSafe = true,
     requiresDependencyResolution = ResolutionScope.COMPILE)
 public class GenerateClientMojo extends AbstractGraphQLMojo {
-
-    private static final String GENERATED_LIST_PREFIX = ".micronaut-graphql-client-";
-    private static final String GENERATED_LIST_SUFFIX = ".files";
 
     /**
      * SDL files or directories of the schema of the API the client operations call, when it is not the schema of
@@ -137,14 +126,14 @@ public class GenerateClientMojo extends AbstractGraphQLMojo {
             getLog().info("Skipping the GraphQL client generation");
             return;
         }
-        Path generatedList = outputDirectory.toPath().resolve(generatedListName(executionId()));
-        List<Path> previous = readGenerated(generatedList);
-        List<Path> otherExecutions = generatedByOtherExecutions(generatedList);
+        GeneratedList generatedList = new GeneratedList(outputDirectory.toPath(), "client", mojoExecution);
+        List<Path> previous = generatedList.read();
+        List<Path> otherExecutions = generatedList.otherExecutions();
         if (SourceFiles.expand(List.of(operationsDirectory.toPath()), SourceFiles.OPERATION_EXTENSIONS).isEmpty()) {
             // the operations were removed: the sources generated from them must not be compiled, while those
             // of another execution that shares the output directory stay
             List<Path> deleted = ClientGenerator.clean(previous, otherExecutions);
-            deleteGeneratedList(generatedList);
+            generatedList.delete();
             getLog().info("No GraphQL operations in " + operationsDirectory + ", skipping the client generation"
                 + (deleted.isEmpty() ? "" : " and deleting the " + deleted.size() + " source file(s) generated before"));
             return;
@@ -167,114 +156,10 @@ public class GenerateClientMojo extends AbstractGraphQLMojo {
         List<Path> keep = new ArrayList<>(result.files());
         keep.addAll(otherExecutions);
         ClientGenerator.clean(previous, keep);
-        writeGenerated(generatedList, result.files());
+        generatedList.write(result.files());
         result.warnings().forEach(warning -> getLog().warn(warning));
         project.addCompileSourceRoot(outputDirectory.getAbsolutePath());
         getLog().info("Generated " + result.files().size() + " GraphQL client source file(s) in " + outputDirectory);
-    }
-
-    /**
-     * Reads the scalars of the dependencies of the project, and not those of its own output directory: at
-     * this point of the build, it has the resources of the build before, if any.
-     */
-    private Map<String, String> loadProjectScalars() {
-        List<String> elements;
-        try {
-            elements = project.getCompileClasspathElements();
-        } catch (DependencyResolutionRequiredException e) {
-            getLog().warn("Unable to inspect compile classpath for " + ClientGeneratorConfig.SCALARS_RESOURCE + ": " + e.getMessage());
-            return Map.of();
-        }
-        if (elements == null || elements.isEmpty()) {
-            return Map.of();
-        }
-        List<URL> urls = new ArrayList<>(elements.size());
-        String ownOutput = project.getBuild().getOutputDirectory();
-        for (String element : elements) {
-            if (element == null || element.equals(ownOutput)) {
-                continue;
-            }
-            try {
-                urls.add(Path.of(element).toUri().toURL());
-            } catch (MalformedURLException e) {
-                getLog().warn("Skipping invalid classpath entry " + element + ": " + e.getMessage());
-            }
-        }
-        try (URLClassLoader loader = new URLClassLoader(urls.toArray(URL[]::new), null)) {
-            return new LinkedHashMap<>(ClientGeneratorConfig.loadClasspathScalars(loader));
-        } catch (IOException e) {
-            throw new UncheckedIOException("Unable to scan compile classpath for " + ClientGeneratorConfig.SCALARS_RESOURCE, e);
-        }
-    }
-
-    private String executionId() {
-        String id = mojoExecution == null ? null : mojoExecution.getExecutionId();
-        return id == null || id.isBlank() ? "default" : id;
-    }
-
-    /**
-     * @param executionId the id of an execution
-     * @return the name of the file that lists the sources the execution generated: the readable part of the id
-     * and a digest of the whole id, lowercase, so that ids that differ only in case or in characters a file
-     * name cannot hold get files of their own, also on a case-insensitive file system
-     */
-    static String generatedListName(String executionId) {
-        return GENERATED_LIST_PREFIX + executionName(executionId) + GENERATED_LIST_SUFFIX;
-    }
-
-    private List<Path> generatedByOtherExecutions(Path generatedList) {
-        Path directory = outputDirectory.toPath();
-        if (!Files.isDirectory(directory)) {
-            return List.of();
-        }
-        try (Stream<Path> files = Files.list(directory)) {
-            return files.filter(file -> {
-                    String name = file.getFileName().toString();
-                    return name.startsWith(GENERATED_LIST_PREFIX) && name.endsWith(GENERATED_LIST_SUFFIX)
-                        && !file.getFileName().equals(generatedList.getFileName());
-                })
-                .flatMap(file -> readGenerated(file).stream())
-                .toList();
-        } catch (IOException e) {
-            throw new UncheckedIOException("Unable to list " + directory + ": " + e.getMessage(), e);
-        }
-    }
-
-    private List<Path> readGenerated(Path generatedList) {
-        if (!Files.isRegularFile(generatedList)) {
-            return List.of();
-        }
-        try {
-            Path directory = outputDirectory.toPath().toAbsolutePath().normalize();
-            return Files.readAllLines(generatedList).stream()
-                .filter(line -> !line.isBlank())
-                .map(directory::resolve)
-                .map(Path::normalize)
-                .filter(file -> file.startsWith(directory))
-                .toList();
-        } catch (IOException e) {
-            throw new UncheckedIOException("Unable to read " + generatedList + ": " + e.getMessage(), e);
-        }
-    }
-
-    private void writeGenerated(Path generatedList, List<Path> files) {
-        Path directory = outputDirectory.toPath().toAbsolutePath().normalize();
-        try {
-            Files.write(generatedList, files.stream()
-                .map(file -> directory.relativize(file.toAbsolutePath().normalize()).toString().replace('\\', '/'))
-                .sorted()
-                .toList());
-        } catch (IOException e) {
-            throw new UncheckedIOException("Unable to write " + generatedList + ": " + e.getMessage(), e);
-        }
-    }
-
-    private static void deleteGeneratedList(Path generatedList) {
-        try {
-            Files.deleteIfExists(generatedList);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Unable to delete " + generatedList + ": " + e.getMessage(), e);
-        }
     }
 
     /**

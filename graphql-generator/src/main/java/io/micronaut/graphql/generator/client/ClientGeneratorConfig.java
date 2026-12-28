@@ -16,6 +16,7 @@
 package io.micronaut.graphql.generator.client;
 
 import graphql.Scalars;
+import io.micronaut.graphql.generator.JavaTypeSyntax;
 import org.jspecify.annotations.Nullable;
 
 import javax.lang.model.SourceVersion;

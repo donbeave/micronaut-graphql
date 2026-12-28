@@ -28,6 +28,7 @@ import org.gradle.api.file.FileCollection;
 import org.gradle.api.file.ProjectLayout;
 import org.gradle.api.plugins.GroovyPlugin;
 import org.gradle.api.plugins.JavaPlugin;
+import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.SourceSetContainer;
 import org.gradle.api.tasks.TaskContainer;
 import org.gradle.api.tasks.TaskProvider;
@@ -42,6 +43,8 @@ import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.Callable;
 
 /**
  * The {@code io.micronaut.graphql} Gradle plugin. It adds the {@code graphql} extension and the tasks:
@@ -53,6 +56,8 @@ import java.util.Properties;
  *     <li>{@code graphqlUpdateBaseline}: writes the baseline from the current schema</li>
  *     <li>{@code graphqlGenerateClient}: generates Java records for the client operations, a source directory
  *     of the {@code main} source set</li>
+ *     <li>{@code graphqlGenerateServer}: generates the Java types of a server and the interfaces of its
+ *     resolvers, a source directory of the {@code main} source set once {@code server.packageName} is set</li>
  * </ul>
  * <p>The tasks run the generator in a worker whose class loader holds the {@code graphqlGenerator}
  * configuration, which holds {@code io.micronaut.graphql:micronaut-graphql-generator} of the version of the
@@ -86,6 +91,13 @@ public final class GraphQLGradlePlugin implements Plugin<Project> {
      * The name of the client generation task.
      */
     public static final String GENERATE_CLIENT_TASK = "graphqlGenerateClient";
+
+    /**
+     * The name of the server generation task.
+     *
+     * @since 6.0.0
+     */
+    public static final String GENERATE_SERVER_TASK = "graphqlGenerateServer";
 
     /**
      * The name of the configuration of the generator class path.
@@ -140,6 +152,12 @@ public final class GraphQLGradlePlugin implements Plugin<Project> {
         client.getFailOnUnmappedScalars().convention(false);
         client.getStyle().convention("records");
         client.getOutputDirectory().convention(layout.getBuildDirectory().dir("generated/sources/graphql-client"));
+        GraphQLServerExtension server = extension.getServer();
+        server.getSchemaFiles().from(extension.getSchemaFiles());
+        server.getScalars().convention(Map.of());
+        server.getTypeMappings().convention(Map.of());
+        server.getResolverFields().convention(Set.of());
+        server.getOutputDirectory().convention(layout.getBuildDirectory().dir("generated/sources/graphql-server"));
 
         TaskContainer tasks = project.getTasks();
         Directory projectDirectory = layout.getProjectDirectory();
@@ -183,6 +201,24 @@ public final class GraphQLGradlePlugin implements Plugin<Project> {
             task.getOutputDirectory().convention(client.getOutputDirectory());
             task.getBaseDirectory().convention(projectDirectory);
         });
+        TaskProvider<GraphQLGenerateServerTask> generateServer = tasks.register(GENERATE_SERVER_TASK, GraphQLGenerateServerTask.class, task -> {
+            task.setGroup(GROUP);
+            task.setDescription("Generates the Java types of the server and the interfaces of its resolvers.");
+            Property<String> packageName = task.getPackageName();
+            task.onlyIf("graphql.server.packageName is set", ignored -> packageName.isPresent());
+            task.getSchemaFiles().from(server.getSchemaFiles());
+            packageName.convention(server.getPackageName());
+            task.getScalars().convention(server.getScalars());
+            task.getTypeMappings().convention(server.getTypeMappings());
+            task.getResolverFields().convention(server.getResolverFields());
+            task.getOutputDirectory().convention(server.getOutputDirectory());
+            // of the client task, which a build may configure apart from the extension, without depending on it
+            task.getClientOutputDirectory().convention(project.getLayout().dir(project.provider(() ->
+                generateClient.get().getOutputDirectory().get().getAsFile())));
+            task.getClientPackageName().convention(project.provider(() -> generateClient.get().getOperationFiles().isEmpty()
+                ? null : generateClient.get().getPackageName().get()));
+            task.getBaseDirectory().convention(projectDirectory);
+        });
 
         project.getPlugins().withType(LifecycleBasePlugin.class, ignored ->
             tasks.named(LifecycleBasePlugin.CHECK_TASK_NAME).configure(check -> check.dependsOn(validate, diff)));
@@ -194,6 +230,11 @@ public final class GraphQLGradlePlugin implements Plugin<Project> {
             sourceSets.named("main", main -> {
                 main.getJava().srcDir(generateClient.flatMap(GraphQLGenerateClientTask::getOutputDirectory));
                 generateClient.configure(task -> task.getScalarsClasspath()
+                    .from(withResources(project, main.getCompileClasspathConfigurationName())));
+                // read when the collection is, after the build script set the package or did not
+                main.getJava().srcDir(project.files((Callable<Object>) () -> server.getPackageName().isPresent()
+                    ? generateServer.flatMap(GraphQLGenerateServerTask::getOutputDirectory) : List.of()));
+                generateServer.configure(task -> task.getScalarsClasspath()
                     .from(withResources(project, main.getCompileClasspathConfigurationName())));
             });
         });

@@ -1,0 +1,115 @@
+interface Node {
+    id: ID!
+    "Each type narrows the elements to its own type."
+    similar: [Node!]
+    "A resolver of Book resolves it, so that the Java interface has no accessor for it."
+    summary: String
+    "A field with arguments, which every type resolves, so that the Java interface has no accessor for it."
+    label(prefix: String): String!
+}
+
+interface Person implements Node {
+    id: ID!
+    similar: [Person!]
+    summary: String
+    label(prefix: String): String!
+    name: String!
+}
+
+"A book of the shop."
+type Book implements Node {
+    id: ID!
+    title: String!
+    "A field that Java cannot name so."
+    class: String
+    genre: Genre!
+    homepage: Url
+    price: Money!
+    author: Author!
+    reviews(last: Int = 3): [Review!]!
+    similar: [Book!]
+    summary: String
+    label(prefix: String): String!
+}
+
+type Author implements Node & Person {
+    id: ID!
+    name: String!
+    books: [Book!]!
+    similar: [Author!]
+    summary: String
+    label(prefix: String): String!
+}
+
+type Review {
+    stars: Int!
+    text: String
+}
+
+type Money {
+    amount: String!
+    currency: String!
+    format(symbol: String!): String!
+}
+
+union SearchResult = Book | Author
+
+union Creator = Author
+
+"Money is a class of the application, which implements the interface of the union."
+union Item = Review | Money
+
+enum Genre {
+    FICTION
+    SCIENCE
+    default
+}
+
+scalar Url
+
+input NewBook {
+    title: String!
+    class: String
+    genre: Genre = FICTION
+    homepage: Url
+    price: MoneyInput!
+}
+
+input MoneyInput {
+    amount: String!
+    currency: String!
+}
+
+input BookFilter {
+    genre: Genre
+}
+
+type Query {
+    book(id: ID!): Book
+    books(filter: BookFilter, first: Int = 10): [Book!]!
+    search(text: String!): [SearchResult!]!
+    node(id: ID!): Node
+    person: Person
+    creators: [Creator!]!
+    items: [Item!]!
+    similar(id: ID!): [Node!]!
+    kind(id: ID!): String
+    "The book of a homepage, which is free of */ and costs $0."
+    byHomepage(
+        "Such as https://example.org/$id */"
+        url: Url!
+    ): Book
+}
+
+type Mutation {
+    addBook(input: NewBook!): Book!
+    default(class: String!): String!
+    retitle(id: ID!, title: String!): Book
+}
+
+type Subscription {
+    bookAdded(genre: Genre): Book!
+    changes: Node!
+    batches: [Node!]!
+    pages: [[Node!]!]!
+}

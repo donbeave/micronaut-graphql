@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.io.File;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -54,6 +55,17 @@ class GraphQLMojoHarnessTest {
         assertEquals(List.of("weather.graphqls"), mojo.getClientSchemaFiles().stream().map(File::getName).toList());
         assertTrue(mojo.isSerdeable());
         assertEquals(Map.of("Date", "java.time.LocalDate", "JSON", "java.util.Map"), mojo.getScalars());
+        assertTrue(mojo.getOutputDirectory().toPath().endsWith("target/generated-sources/client"));
+    }
+
+    @Test
+    @InjectMojo(goal = "generate-server", pom = POM)
+    void generateServerConfiguration(GenerateServerMojo mojo) {
+        assertShared(mojo);
+        assertEquals("example.client", mojo.getPackageName());
+        assertEquals(Map.of("Date", "java.time.LocalDate", "JSON", "java.util.Map"), mojo.getScalars());
+        assertEquals(Map.of("Money", "example.Money"), mojo.getTypeMappings());
+        assertEquals(Set.of("Book.author", "Author.books"), mojo.getResolverFields());
         assertTrue(mojo.getOutputDirectory().toPath().endsWith("target/generated-sources/client"));
     }
 

@@ -16,8 +16,8 @@
 /**
  * Build-time GraphQL tooling shared by the Micronaut GraphQL Gradle and Maven plugins: loading and
  * validating SDL files and client operation documents, comparing a schema with a baseline and generating
- * Java sources for client operations. {@link io.micronaut.graphql.generator.GeneratorMain} exposes each
- * capability as a command.
+ * Java sources for client operations and for the types of a server.
+ * {@link io.micronaut.graphql.generator.GeneratorMain} exposes each capability as a command.
  *
  * @since 6.0.0
  */

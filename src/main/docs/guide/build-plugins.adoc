@@ -1,4 +1,4 @@
-Micronaut GraphQL ships a Gradle plugin and a Maven plugin that check your GraphQL schema and client operations at build time and generate Java records for the operations your application sends to other GraphQL APIs. Both plugins run the same generator (`micronaut-graphql-generator`), which needs neither a running application nor the Micronaut runtime:
+Micronaut GraphQL ships a Gradle plugin and a Maven plugin that check your GraphQL schema and client operations at build time and generate Java records for the operations your application sends to other GraphQL APIs. Both also generate the <<build-plugins-server-types, Java types of a server>> from its schema. Both plugins run the same generator (`micronaut-graphql-generator`), which needs neither a running application nor the Micronaut runtime:
 
 * *validation*: parses the SDL files of the schema and the client operation documents, validates the operations against the schema with the rules of the GraphQL specification, and reports every problem as `file:line:column: message`
 * *schema diff*: compares the schema with a checked-in baseline and classifies each change as breaking, dangerous or safe, failing the build on breaking changes
@@ -50,9 +50,12 @@ The plugin adds these tasks:
 
 |`graphqlGenerateClient`
 |Generates Java records for the client operations into `build/generated/sources/graphql-client`, a source directory of the `main` source set, so `compileJava` runs it first. When the operations or the client schema files are removed, it deletes the sources it generated before and keeps the other files of the directory; operations without client schema files are reported with a warning. A file or directory that `client.schemaFiles` names but that has no SDL file, such as a mistyped path, fails this task and `graphqlValidate`.
+
+|`graphqlGenerateServer`
+|Generates the <<build-plugins-server-types, Java types of the server>> and its resolver interfaces into `build/generated/sources/graphql-server`, a source directory of the `main` source set. Skipped unless `server.packageName` is set.
 |===
 
-All the tasks are lazily configured, declare their inputs and outputs (so they are up to date when nothing changed), support the configuration cache, and are cacheable except `graphqlUpdateBaseline`, which writes into the source tree. `graphqlGenerateClient` owns its `outputDirectory` and refuses to run if it overlaps the project root, `src`, schema inputs, or operation inputs. It follows symbolic links for these and for the directories of the source sets, such as `src/main/java`, but does not look for links deeper in `src`: when a package directory is a link to shared sources, do not set `outputDirectory` to the directory it leads to. The tasks run the generator in an isolated worker: see <<build-plugins-generator-classpath, the generator class path>>.
+All the tasks are lazily configured, declare their inputs and outputs (so they are up to date when nothing changed), support the configuration cache, and are cacheable except `graphqlUpdateBaseline`, which writes into the source tree. `graphqlGenerateClient` and `graphqlGenerateServer` each own their `outputDirectory` and refuse to run if it overlaps the project root, `src`, schema inputs, or operation inputs. It follows symbolic links for these and for the directories of the source sets, such as `src/main/java`, but does not look for links deeper in `src`: when a package directory is a link to shared sources, do not set `outputDirectory` to the directory it leads to. The tasks run the generator in an isolated worker: see <<build-plugins-generator-classpath, the generator class path>>.
 
 Configure the plugin with the `graphql` extension. The values shown are the defaults:
 
@@ -76,6 +79,14 @@ graphql {
         failOnUnmappedScalars = false
         style = "records"
         outputDirectory = layout.buildDirectory.dir("generated/sources/graphql-client")
+    }
+    server {
+        schemaFiles.setFrom(graphql.schemaFiles)
+        // packageName has no default: set it to generate the server
+        scalars = [:]
+        typeMappings = [:]
+        resolverFields = []
+        outputDirectory = layout.buildDirectory.dir("generated/sources/graphql-server")
     }
 }
 ----
@@ -222,6 +233,10 @@ As with Gradle, the records that `generate-client` writes use the JSpecify annot
 |`generate-client`
 |`generate-sources`
 |Generates Java records for the client operations into `target/generated-sources/graphql` and adds that directory to the compile source roots. Without operations, it only deletes the sources it generated before; operations without a schema fail the build. Executions may share the output directory when each generates its own `packageName`: each deletes only the sources it generated, which it lists in `.micronaut-graphql-client-<execution id>-<digest>.files` there, and keeps those that another execution generates now, such as a package that execution took over.
+
+|`generate-server`
+|`generate-sources`
+|Generates the <<build-plugins-server-types, Java types of a server>> into `target/generated-sources/graphql-server` and adds that directory to the compile source roots, once `packageName` is set. Without `packageName`, or without schema files in `schemaDirectory`, it only deletes the sources it generated before. Executions may share the output directory as those of `generate-client` do, with `.micronaut-graphql-server-<execution id>-<digest>.files`.
 |===
 
 The parameters mirror the Gradle extension, with Maven paths:
@@ -278,13 +293,17 @@ The parameters mirror the Gradle extension, with Maven paths:
 |`graphql.client`
 |`generate-client`
 
+|`packageName` (`graphql.serverPackageName`)
+|none: without it, nothing is generated
+|`generate-server`
+
 |`serdeable` (`graphql.serdeable`)
 |`true`
 |`generate-client`
 
 |`scalars`
-|none (supports scalar names and `Type.field` overrides; also discovers `META-INF/micronaut/graphql/scalars.properties` of the compile dependencies of the project, in `fully.qualified.Type=ScalarName` format)
-|`generate-client`
+|none (supports scalar names and `Type.field` overrides; also discovers `META-INF/micronaut/graphql/scalars.properties` of the compile dependencies of the project, in `fully.qualified.Type=ScalarName` format). `generate-server` takes scalar names only
+|`generate-client`, `generate-server`
 
 |`nullability` (`graphql.nullability`)
 |`JSPECIFY` (`JSPECIFY` or `NONE`)
@@ -301,6 +320,14 @@ The parameters mirror the Gradle extension, with Maven paths:
 |`outputDirectory` (`graphql.outputDirectory`)
 |`${project.build.directory}/generated-sources/graphql`
 |`generate-client`
+
+|`outputDirectory` (`graphql.serverOutputDirectory`)
+|`${project.build.directory}/generated-sources/graphql-server`
+|`generate-server`
+
+|`typeMappings`, `resolverFields`
+|none
+|`generate-server`
 
 |`skip` (`graphql.skip`)
 |`false`
@@ -422,4 +449,200 @@ java -cp micronaut-graphql-generator.jar:graphql-java.jar:... io.micronaut.graph
     validate --schema src/main/resources/graphql --operations src/main/graphql
 ----
 
-The commands are `validate`, `diff`, `update-baseline` and `generate-client`, with the options `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars` and `--style <name>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
+The commands are `validate`, `diff`, `update-baseline`, `generate-client` and <<build-plugins-server-types, `generate-server`>>. `generate-server` refuses an option that it does not use. The options of the first four are `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars` and `--style <name>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
+
+[[build-plugins-server-types]]
+=== Server types
+
+For a schema-first application, `generate-server` writes the Java types that the resolver methods return and take: a record per object type and input type, an enum per enum, an interface per interface and union, and a <<build-plugins-server-resolvers, resolver interface>> per field that a method resolves. With Gradle, set the package of the generated sources, and compile the application as usual:
+
+[source,groovy]
+.build.gradle
+----
+graphql {
+    server {
+        packageName = "example.graphql"
+        scalars = [Url: "java.net.URI"]
+        typeMappings = [Money: "example.Money"]
+        resolverFields = ["Book.author"]
+    }
+}
+----
+
+[source,kotlin]
+.build.gradle.kts
+----
+graphql {
+    server {
+        packageName = "example.graphql"
+        scalars.put("Url", "java.net.URI")
+        typeMappings.put("Money", "example.Money")
+        resolverFields.add("Book.author")
+    }
+}
+----
+
+The settings of `server` are those of the options below, except that `packageName` has no default: the command line uses `graphql.server`, and the plugin generates nothing without one. The server shares neither its `outputDirectory` nor its package with the client.  `graphqlGenerateServer` reads `server.schemaFiles`, by default the `schemaFiles` of the extension. It finds the scalar descriptors on the compile class path of the project. The annotation processor reads `src/main/resources/graphql`: when the schema of the server is elsewhere, also pass `-Amicronaut.graphql.schema.dir=<directory>` to the compiler. After `codeFirst()` the server keeps reading `src/main/resources/graphql`.
+
+With Maven, the goal `generate-server` takes the same settings. Give it an execution of its own, as `packageName` of the configuration of the plugin is also that of `generate-client`. As with Gradle, `packageName` has no default:
+
+[source,xml]
+.pom.xml
+----
+<execution>
+    <id>server</id>
+    <goals>
+        <goal>generate-server</goal>
+    </goals>
+    <configuration>
+        <packageName>example.graphql</packageName>
+        <scalars>
+            <Url>java.net.URI</Url>
+        </scalars>
+        <typeMappings>
+            <Money>example.Money</Money>
+        </typeMappings>
+        <resolverFields>
+            <resolverField>Book.author</resolverField>
+        </resolverFields>
+    </configuration>
+</execution>
+----
+
+WARNING: `scalars` in the configuration of the plugin apply to both goals. A `Type.field` key, which only `generate-client` takes, fails `generate-server`: put such keys in the configuration of the `generate-client` execution.
+
+It reads `schemaFiles`, or else `schemaDirectory`, also with `codeFirst`. As with Gradle, pass `-Amicronaut.graphql.schema.dir=<directory>` to the compiler when that is not `src/main/resources/graphql`.
+
+On the command line:
+
+[source,bash]
+----
+java -cp micronaut-graphql-generator.jar:graphql-java.jar:... io.micronaut.graphql.generator.GeneratorMain \
+    generate-server --schema src/main/resources/graphql \
+    --output-dir build/generated/sources/graphql-server --package example.graphql \
+    --scalar Url=java.net.URI \
+    --type-mapping Money=example.Money \
+    --resolver-field Book.author
+----
+
+On the command line, compile the output directory as a source directory of the application. The application needs Micronaut GraphQL on its class path.
+
+[cols="1,3"]
+|===
+|Option |Meaning
+
+|`--schema <path>`
+|An SDL file, or a directory of them. Required, and can be repeated.
+
+|`--output-dir <dir>`
+|The source directory to write to. Required. The command deletes the files of the package that it wrote before and no longer writes, and never replaces a file that it did not write.
+
+|`--package <name>`
+|The package of the types, `graphql.server` by default.
+
+|`--scalar <Scalar>=<Java type>`
+|The Java type of a scalar, such as `java.net.URI`, `long` or `java.util.Map<String, Object>`. A class that is not of `java.lang` needs its qualified name, and a nested class is named as `Outer.Inner`. Scalar descriptors in `META-INF/micronaut/graphql/scalars.properties` on the class path of the command are read too. A scalar without a type is an error. The application still provides the scalar at run time, as for any schema.
+
+|`--type-mapping <Type>=<class>`
+|A class or interface of the application that stands for a type, which is then not generated: its qualified name, and a nested class as `Outer.Inner`. The records implement the interface given for an interface or union.
+
+|`--resolver-field <Type.field>`
+|A field without arguments that a resolver method resolves, so that the record of the type lacks it and it gets a resolver interface. A field with arguments is always treated so.
+
+|`--base-dir <dir>`
+|The directory that the paths in error messages are relative to.
+|===
+
+A record has no component for the fields of the `Query`, `Mutation` and `Subscription` types, which have no record. A name that Java does not allow, such as a field `class`, gets a trailing `_` in Java and keeps its GraphQL name through `@GraphQLName`.
+
+[[build-plugins-server-resolvers]]
+==== Resolver interfaces
+
+Each field of the `Query`, `Mutation` and `Subscription` types, each field with arguments, and each field named with `--resolver-field`, gets an interface with one method, named `<Type><Field>Resolver`. The method carries `@Query`, `@Mutation`, `@Subscription` or `@Field`, with `@Source` and `@Argument`, and a `@GraphQLApi` class that implements the interface takes them from it, see <<resolver-contracts, Resolver contracts>>. One class can implement several of them:
+
+[source,java]
+----
+// generated from: type Query { book(id: ID!): Book }  type Book { ... reviews(last: Int): [Review!]! }
+public interface QueryBookResolver {
+  @Query
+  @Nullable Book book(@Argument("id") String id);
+}
+
+public interface BookReviewsResolver {
+  @Field
+  List<Review> reviews(@Source Book source, @Argument("last") @Nullable Integer last);
+}
+
+@GraphQLApi
+class BookApi implements QueryBookResolver, BookReviewsResolver {
+    @Override
+    public @Nullable Book book(String id) {
+        // ...
+    }
+
+    @Override
+    public List<Review> reviews(Book source, @Nullable Integer last) {
+        // ...
+    }
+}
+----
+
+The class repeats `@Nullable`, as nullability annotations are not taken from an interface. A `@Subscription` method returns a `org.reactivestreams.Publisher` of items that are not `null`. A list of interfaces or unions, and a publisher of them or of their lists, is a `? extends` type, so that the class can declare a narrower one, such as `List<Book>` for `List<? extends Node>`. A method or parameter whose name Java does not allow gets a trailing `_` and keeps its GraphQL name in the annotation. A field of a type mapped with `--type-mapping` names the type in `@Field(type = ...)`.
+
+The arguments reach the method by position: its parameters are in the order of the arguments in the schema, after the `source` of an object type. After a change of the arguments, check the methods that implement them, as the build does not see every change:
+
+* Renaming an argument, or replacing it with another one of the same Java type, compiles. The parameter receives the value of the new argument.
+* Reordering arguments of the same Java type fails the build only if a parameter of the class has the GraphQL name of another argument than the one at its position, see <<resolver-contracts, Resolver contracts>>. With other parameter names, such as `first` and `second`, or `class_` for `class`, it can compile and swap the values.
+* An argument that becomes nullable compiles, unless the parameter is declared non-null, in a `@NullMarked` package or in Kotlin.
+
+The build of the application does fail when:
+
+[cols="1,3"]
+|===
+|Change |Because
+
+|a field is removed
+|its interface is gone. A field of a record changes the constructor of the record
+
+|a field is added to a root type, or with arguments
+|no resolver method resolves it
+
+|the type of a result changes
+|the method of the class does not fit the interface or the schema
+
+|the Java types of the arguments, in their order, change
+|the class no longer implements the interface, and no resolver method resolves the field
+|===
+
+A method that has its own resolver annotations takes none from the interface, and is checked against the schema alone.
+
+Limits of the resolver interfaces:
+
+* A method returns the value itself, or for a subscription a `Publisher`, so it cannot return a `CompletionStage`. Write such a method with its own annotations, without the interface. The same is true for a <<data-loaders, `@Batched`>> method.
+* One class cannot implement the interfaces of two methods with the same name and parameter types, such as those of `Query.book(id)` and `Mutation.book(id)`. Use two classes.
+* The names of two interfaces can be the same, and then `generate-server` fails: `Book.authorName` and `BookAuthor.name` both give `BookAuthorNameResolver`, and the root fields `entities` and `_entities` differ only in the underscore, which the name drops. No option renames an interface: rename a type or a field in the schema.
+* The interfaces are for Java, and for Kotlin with KSP. With kapt, a Kotlin class takes no annotations from an interface: use the records and enums, and annotate the methods.
+
+==== Interfaces and unions
+
+A GraphQL interface or union becomes a Java interface that the records of its types implement, so that a resolver method can return it, and an interface that implements another extends it. The interface is sealed, so that a `switch` over it needs no `default` branch.
+
+The interface of a GraphQL interface has an accessor for a field only if the record of every one of its types holds the field. A field with arguments, in the interface or in one of its types, and a field named with `--resolver-field` for one of its types, has none. Lists of interfaces and unions are read with a wildcard, such as `List<? extends Node>`, as a type can narrow the type of the elements.
+
+Java permits only classes of the same package to implement a sealed interface. The interface is therefore not sealed when one of its types is mapped with `--type-mapping`, or is a root type. It is not sealed either when no type implements it. A mapped class has to implement the generated interface itself, with the accessors:
+
+[source,java]
+----
+public record Money(String amount) implements Item { // union Item = Review | Money
+}
+----
+
+A mapped class of an interface that extends a generated one has to extend that one too. A mapped class of a member whose simple name differs from the type, such as `Cash` for `Money`, needs `@GraphQLName("Money")`, or a query can fail to determine the type of its values.
+
+Adding to the schema a type, or an interface that extends a sealed interface, breaks each exhaustive `switch` over that interface.
+
+In a generated input record, an omitted field and an explicit `null` look the same: where you need the difference, map the input type to your own class with api:graphql.InputValue[] components.
+
+The components of a record are in the order of the fields in the schema. Reordering fields of the same Java type therefore swaps the arguments of a constructor call without a compile error.
+
+A field whose name equals another one with its trailing `_`, such as `class_` next to `class`, changes the accessor name of the keyword field to `class__`.

@@ -28,5 +28,12 @@
       <instantiation-strategy>per-lookup</instantiation-strategy>
       <description>Test component descriptor for the generate-client goal.</description>
     </component>
+    <component>
+      <role>org.apache.maven.plugin.Mojo</role>
+      <role-hint>io.micronaut.graphql:micronaut-graphql-maven-plugin:${project.version}:generate-server</role-hint>
+      <implementation>io.micronaut.graphql.maven.GenerateServerMojo</implementation>
+      <instantiation-strategy>per-lookup</instantiation-strategy>
+      <description>Test component descriptor for the generate-server goal.</description>
+    </component>
   </components>
 </component-set>

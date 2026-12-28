@@ -1,0 +1,67 @@
+plugins {
+    id("io.micronaut.build.internal.graphql.test-suite-serialization")
+}
+
+description = "Resolvers that implement the interfaces generated from the schema, and use its types"
+
+application {
+    mainClass = "example.shop.Application"
+}
+
+configurations {
+    serverGenerator
+}
+
+dependencies {
+    serverGenerator(projects.micronautGraphqlGenerator)
+    annotationProcessor(projects.micronautGraphqlProcessor)
+}
+
+// the command line, which the build plugins do not run yet
+def schema = layout.projectDirectory.dir("src/main/resources/graphql")
+def generated = layout.buildDirectory.dir("generated/sources/graphql-server")
+def generatorOptions = [
+    "--package", "example.shop.graphql",
+    "--scalar", "Url=java.net.URI",
+    "--type-mapping", "Money=example.shop.Money",
+    "--resolver-field", "Book.author",
+    "--resolver-field", "Book.summary",
+    "--resolver-field", "Author.books"
+]
+def generateServer = tasks.register("generateGraphQLServer", JavaExec) {
+    classpath = configurations.serverGenerator
+    mainClass = "io.micronaut.graphql.generator.GeneratorMain"
+    inputs.dir(schema).withPropertyName("schema").withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(generated).withPropertyName("generated")
+    args("generate-server",
+        "--schema", schema.asFile.absolutePath,
+        "--output-dir", generated.get().asFile.absolutePath)
+    args(generatorOptions)
+}
+
+sourceSets.main.java.srcDir(files(generated).builtBy(generateServer))
+
+def mainSources = layout.projectDirectory.dir("src/main/java")
+def mainClasspath = files(sourceSets.main.compileClasspath)
+def processorPath = files(configurations.annotationProcessor)
+def generatorPath = files(configurations.serverGenerator)
+tasks.named("test") {
+    // SchemaChangeTest generates and compiles the application again, for changed schemas
+    inputs.dir(mainSources).withPropertyName("mainSources").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(mainClasspath).withPropertyName("mainClasspath").withNormalizer(ClasspathNormalizer)
+    inputs.files(processorPath).withPropertyName("processorPath").withNormalizer(ClasspathNormalizer)
+    inputs.files(generatorPath).withPropertyName("generatorPath").withNormalizer(ClasspathNormalizer)
+    def options = generatorOptions.join(" ")
+    inputs.property("generatorOptions", options)
+    doFirst {
+        systemProperty("main.classpath", mainClasspath.asPath)
+        systemProperty("processor.path", processorPath.asPath)
+        systemProperty("generator.path", generatorPath.asPath)
+        systemProperty("generator.options", options)
+    }
+}
+
+tasks.named("compileJava") {
+    // the processor reads the SDL, which Gradle does not know otherwise
+    inputs.files(schema.asFileTree).withPropertyName("graphqlSchema").withPathSensitivity(PathSensitivity.RELATIVE)
+}

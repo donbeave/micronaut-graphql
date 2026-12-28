@@ -28,7 +28,7 @@ class PluginDescriptorTest {
     @Test
     void theDescriptorDeclaresEachFieldOfEachMojo() throws Exception {
         List<Element> mojos = mojos();
-        assertEquals(List.of("validate", "diff", "update-baseline", "generate-client"),
+        assertEquals(List.of("validate", "diff", "update-baseline", "generate-client", "generate-server"),
             mojos.stream().map(mojo -> text(mojo, "goal")).toList());
         for (Element mojo : mojos) {
             String goal = text(mojo, "goal");
@@ -52,8 +52,14 @@ class PluginDescriptorTest {
     }
 
     @Test
-    void generateClientIsGivenItsExecution() throws Exception {
-        Element mojo = mojos().stream().filter(m -> "generate-client".equals(text(m, "goal"))).findFirst().orElseThrow();
+    void generationGoalsAreGivenTheirExecution() throws Exception {
+        for (String goal : List.of("generate-client", "generate-server")) {
+            assertGivenItsExecution(goal);
+        }
+    }
+
+    private void assertGivenItsExecution(String goal) throws Exception {
+        Element mojo = mojos().stream().filter(m -> goal.equals(text(m, "goal"))).findFirst().orElseThrow();
         Element execution = child(child(mojo, "configuration"), "mojoExecution");
         assertNotNull(execution, "the execution id names the list of the sources an execution generated");
         assertEquals("${mojoExecution}", execution.getAttribute("default-value"));
