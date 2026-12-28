@@ -87,6 +87,18 @@ class GeneratorMainTest {
         assertEquals(GeneratorMain.USAGE, run("generate-client", "--schema", "x", "--operations", "y", "--output-dir", "z", "--scalar", "Date"));
     }
 
+    @Test
+    void anOptionOfAnotherCommandIsRefused() {
+        assertEquals(GeneratorMain.USAGE, run("validate", "--schema", "x", "--output-dir", "z"));
+        assertTrue(err().contains("The command validate has no option --output-dir"), err());
+        assertEquals(GeneratorMain.USAGE, run("update-baseline", "--schema", "x", "--baseline", "y", "--allow-breaking"));
+        assertTrue(err().contains("The command update-baseline has no option --allow-breaking"), err());
+        assertEquals(GeneratorMain.USAGE, run("diff", "--schema", "x", "--baseline", "y", "--operations", "z"));
+        assertTrue(err().contains("The command diff has no option --operations"), err());
+        assertEquals(GeneratorMain.USAGE, run("generate-client", "--schema", "x", "--operations", "y", "--output-dir", "z", "--baseline", "b"));
+        assertTrue(err().contains("The command generate-client has no option --baseline"), err());
+    }
+
     private int run(String... args) {
         out.reset();
         err.reset();

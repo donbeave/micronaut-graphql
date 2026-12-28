@@ -34,6 +34,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The command line entry point of the generator, used by the Gradle and Maven plugins through the same
@@ -96,6 +97,19 @@ public final class GeneratorMain {
     private static final String OPERATIONS = "--operations";
     private static final String BASELINE = "--baseline";
     private static final String WRITE_BASELINE = "--write-baseline";
+    private static final String BASE_DIR = "--base-dir";
+    private static final String OUTPUT_DIR = "--output-dir";
+    private static final String PACKAGE = "--package";
+    private static final String SCALAR = "--scalar";
+
+    // the options of each command: another one is refused rather than ignored
+    private static final Map<String, Set<String>> COMMAND_OPTIONS = Map.of(
+        "validate", Set.of(SCHEMA, OPERATIONS, BASE_DIR),
+        "diff", Set.of(SCHEMA, BASELINE, BASE_DIR, "--report-dir", "--allow-breaking", WRITE_BASELINE),
+        "update-baseline", Set.of(SCHEMA, BASELINE, BASE_DIR),
+        "generate-client", Set.of(SCHEMA, OPERATIONS, BASE_DIR, OUTPUT_DIR, PACKAGE, SCALAR, "--serdeable",
+            "--nullability", "--fail-on-unmapped-scalars", "--style")
+    );
 
     private GeneratorMain() {
     }
@@ -132,6 +146,16 @@ public final class GeneratorMain {
             err.println(e.getMessage());
             err.print(USAGE_TEXT);
             return USAGE;
+        }
+        Set<String> allowed = COMMAND_OPTIONS.get(args[0]);
+        if (allowed != null) {
+            for (String option : options.values().keySet()) {
+                if (!allowed.contains(option)) {
+                    err.println("The command " + args[0] + " has no option " + option);
+                    err.print(USAGE_TEXT);
+                    return USAGE;
+                }
+            }
         }
         try {
             return switch (args[0]) {
