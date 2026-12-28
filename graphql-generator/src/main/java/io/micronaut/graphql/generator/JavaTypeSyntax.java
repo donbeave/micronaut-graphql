@@ -13,8 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.micronaut.graphql.generator.client;
+package io.micronaut.graphql.generator;
 
+import io.micronaut.core.annotation.Internal;
 import io.micronaut.sourcegen.model.ClassTypeDef;
 import io.micronaut.sourcegen.model.TypeDef;
 import org.jspecify.annotations.Nullable;
@@ -32,7 +33,8 @@ import java.util.Set;
  *
  * @since 6.0.0
  */
-final class JavaTypeSyntax {
+@Internal
+public final class JavaTypeSyntax {
 
     private static final String LANG_PACKAGE = "java.lang.";
     private static final Set<String> PRIMITIVES = Set.of("boolean", "byte", "short", "char", "int", "long", "float", "double");
@@ -48,7 +50,7 @@ final class JavaTypeSyntax {
      * @param text a text
      * @return whether it is a Java type
      */
-    static boolean isType(String text) {
+    public static boolean isType(String text) {
         return parse(text) != null;
     }
 
@@ -56,7 +58,7 @@ final class JavaTypeSyntax {
      * @param name the name of a Java type
      * @return the name, with its package if it is a class of {@code java.lang}, or one nested in it, which needs none
      */
-    static String qualify(String name) {
+    public static String qualify(String name) {
         int nested = name.indexOf('.');
         return isLangType(nested < 0 ? name : name.substring(0, nested)) ? LANG_PACKAGE + name : name;
     }
@@ -70,7 +72,7 @@ final class JavaTypeSyntax {
      * @param text a text
      * @return the Java type that it is, or {@code null} if it is none: the same for each way to write the type
      */
-    static @Nullable TypeDef parse(String text) {
+    public static @Nullable TypeDef parse(String text) {
         JavaTypeSyntax syntax = new JavaTypeSyntax(text.strip());
         TypeDef type = syntax.type();
         return syntax.position == syntax.text.length() ? type : null;

@@ -57,6 +57,8 @@ import graphql.schema.GraphQLUnionType;
 import graphql.schema.idl.TypeInfo;
 import io.micronaut.graphql.generator.GeneratedSources;
 import io.micronaut.graphql.generator.GraphQLSourceException;
+import io.micronaut.graphql.generator.JavaNames;
+import io.micronaut.graphql.generator.JavaTypeSyntax;
 import io.micronaut.graphql.generator.OperationLoader;
 import io.micronaut.graphql.generator.Problem;
 import io.micronaut.graphql.generator.SchemaLoader;
@@ -88,9 +90,6 @@ import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.function.Predicate;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -129,12 +128,6 @@ public final class ClientGenerator {
         "rename the operation or type, move the file, or generate the client into another package");
     private static final String SERDEABLE = "Serdeable";
     private static final String OBJECT = "java.lang.Object";
-    // a record component must not have the name of these methods of Object (JLS 8.10.1)
-    private static final Set<String> FORBIDDEN_COMPONENTS = Set.of(
-        "clone", "finalize", "getClass", "hashCode", "notify", "notifyAll", "toString", "wait"
-    );
-    // contextual keywords that cannot name a type (JLS 3.9)
-    private static final Set<String> RESTRICTED_TYPE_NAMES = Set.of("permits", "record", "sealed", "var", "yield");
     // the java.lang types the generated sources refer to, which a generated type of the same name would shadow
     private static final Set<String> JSPECIFY_ANNOTATIONS = Set.of("Nullable", "NullMarked");
     private static final Map<String, String> BOXES = Map.of(
@@ -153,8 +146,6 @@ public final class ClientGenerator {
     private static final String UPLOAD = "Upload";
     // the parameter slots of a method are at most 255 (JVMS 4.3.3), one of them this for a constructor
     private static final int MAX_CONSTRUCTOR_SLOTS = 254;
-    // the first identifier of a qualified name, which a type of the same simple name obscures (JLS 6.4.2)
-    private static final Pattern QUALIFIED_NAME_ROOT = Pattern.compile("(?<![\\w$.])([A-Za-z_$][\\w$]*)\\s*\\.");
 
     private final ClientGeneratorConfig config;
     private final GraphQLSchema schema;
@@ -208,38 +199,17 @@ public final class ClientGenerator {
         if (config.nullability() == NullabilityMode.JSPECIFY) {
             qualifiedNameRoots.add("org");
         }
-        qualifiedNameRoots.addAll(qualifiedNameRoots(config.packageName() + "."));
+        qualifiedNameRoots.addAll(JavaNames.qualifiedNameRoots(config.packageName() + "."));
         Stream.concat(
                 Stream.concat(ClientGeneratorConfig.DEFAULT_SCALARS.values().stream(), classpathScalars.values().stream()),
                 config.scalars().values().stream())
-            .forEach(type -> qualifiedNameRoots.addAll(qualifiedNameRoots(type)));
+            .forEach(type -> qualifiedNameRoots.addAll(JavaNames.qualifiedNameRoots(type)));
         reservedNames.addAll(qualifiedNameRoots);
-        typeNames.putAll(escape(generatedTypes, name ->
-            isReservedTypeName(name)
+        typeNames.putAll(JavaNames.escape(generatedTypes, name ->
+            JavaNames.isReservedTypeName(name)
                 || qualifiedNameRoots.contains(name)
                 || (config.nullability() == NullabilityMode.JSPECIFY && JSPECIFY_ANNOTATIONS.contains(name))));
         reservedNames.addAll(typeNames.values());
-    }
-
-    /**
-     * Assigns a Java name to each GraphQL name: itself, or for a reserved word the name followed by as many
-     * {@code _} as needed to differ from the other names, which keep their own, and from the reserved words.
-     */
-    private static Map<String, String> escape(List<String> names, Predicate<String> reserved) {
-        Set<String> taken = new HashSet<>();
-        names.stream().filter(name -> !reserved.test(name)).forEach(taken::add);
-        Map<String, String> javaNames = new LinkedHashMap<>();
-        for (String name : names) {
-            String javaName = name;
-            if (reserved.test(name)) {
-                javaName = name + "_";
-                while (reserved.test(javaName) || !taken.add(javaName)) {
-                    javaName = javaName + "_";
-                }
-            }
-            javaNames.put(name, javaName);
-        }
-        return javaNames;
     }
 
     /**
@@ -435,7 +405,7 @@ public final class ClientGenerator {
             case MUTATION -> "Mutation";
             case SUBSCRIPTION -> "Subscription";
         };
-        String name = capitalize(operation.getName());
+        String name = JavaNames.capitalize(operation.getName());
         return typeName(name.endsWith(suffix) ? name : name + suffix);
     }
 
@@ -463,7 +433,7 @@ public final class ClientGenerator {
                 checkNoUpload(schema.getType(TypeInfo.typeInfo(variable.getType()).getName()),
                     "The variable $" + variable.getName() + " of the operation " + operation.getName(), variable);
                 variables.components.add(new ComponentModel(
-                    componentName(variable.getName(), used, Set.of()),
+                    JavaNames.componentName(variable.getName(), used, Set.of()),
                     variable.getName(),
                     variableTypeRef(variable.getType()),
                     null,
@@ -521,7 +491,7 @@ public final class ClientGenerator {
             GraphQLNamedType fieldType = (GraphQLNamedType) GraphQLTypeUtil.unwrapAll(group.type);
             String nestedFqn = null;
             if (fieldType instanceof GraphQLCompositeType) {
-                String nestedName = nestedName(capitalize(group.key), enclosing, nestedNames);
+                String nestedName = nestedName(JavaNames.capitalize(group.key), enclosing, nestedNames);
                 nestedNames.add(nestedName);
                 nestedFqn = enclosingFqn + "$" + nestedName;
                 model.nested.add(lowerRecord(nestedName, nestedFqn, fieldType, group.selectionSets, path + "/" + group.key,
@@ -532,7 +502,7 @@ public final class ClientGenerator {
             group.mapped = mapped;
             TypeRef typeRef = schemaTypeRef(componentType, nestedFqn, mapped.getTypeName(), mapped.getFieldName(), false, false, true);
             model.components.add(new ComponentModel(
-                componentName(group.key, componentNames, reservedComponents),
+                JavaNames.componentName(group.key, componentNames, reservedComponents),
                 group.key,
                 typeRef,
                 group.description,
@@ -544,7 +514,7 @@ public final class ClientGenerator {
         selectionSets.forEach(selectionSet -> objectTypes.addAll(selectionSet.objects()));
         if (!objectTypes.equals(Set.of(type))) {
             for (GraphQLObjectType objectType : objectTypes) {
-                String javaName = nestedName(capitalize(objectType.getName()), enclosing, nestedNames);
+                String javaName = nestedName(JavaNames.capitalize(objectType.getName()), enclosing, nestedNames);
                 nestedNames.add(javaName);
                 model.possibleTypes.add(new PossibleTypeModel(javaName, objectType.getName(),
                     possibleTypeComponents(objectType, selectionSets, groups.values(), model.components)));
@@ -912,7 +882,7 @@ public final class ClientGenerator {
                 field.getDefinition());
             TypeRef typeRef = schemaTypeRef(field.getType(), null, input.getName(), field.getName(), false, false, true);
             model.components.add(new ComponentModel(
-                componentName(field.getName(), used, Set.of()),
+                JavaNames.componentName(field.getName(), used, Set.of()),
                 field.getName(),
                 typeRef,
                 field.getDescription(),
@@ -940,7 +910,7 @@ public final class ClientGenerator {
     private EnumModel lowerEnum(GraphQLEnumType enumType) {
         String description = enumType.getDescription() == null ? "The {@code " + enumType.getName() + "} enum." : enumType.getDescription();
         List<GraphQLEnumValueDefinition> values = enumType.getValues();
-        Map<String, String> constants = escape(values.stream().map(GraphQLEnumValueDefinition::getName).toList(), SourceVersion::isKeyword);
+        Map<String, String> constants = JavaNames.escape(values.stream().map(GraphQLEnumValueDefinition::getName).toList(), SourceVersion::isKeyword);
         List<EnumValueModel> valueModels = new ArrayList<>(values.size());
         for (GraphQLEnumValueDefinition value : values) {
             valueModels.add(new EnumValueModel(constants.get(value.getName()), value.getName(), value.getDescription(),
@@ -1047,47 +1017,8 @@ public final class ClientGenerator {
         return name;
     }
 
-    private static String componentName(String graphQLName, Set<String> used, Set<String> reserved) {
-        String name = graphQLName;
-        if (SourceVersion.isKeyword(name) || FORBIDDEN_COMPONENTS.contains(name) || reserved.contains(name)) {
-            name = name + "_";
-        }
-        while (used.contains(name)) {
-            name = name + "_";
-        }
-        used.add(name);
-        return name;
-    }
-
     private static String typeName(String name) {
-        return isReservedTypeName(name) ? name + "_" : name;
-    }
-
-    private static Set<String> qualifiedNameRoots(String type) {
-        Set<String> roots = new HashSet<>();
-        Matcher matcher = QUALIFIED_NAME_ROOT.matcher(type);
-        while (matcher.find()) {
-            roots.add(matcher.group(1));
-        }
-        return roots;
-    }
-
-    private static boolean isReservedTypeName(String name) {
-        return SourceVersion.isKeyword(name) || RESTRICTED_TYPE_NAMES.contains(name);
-    }
-
-    private static String capitalize(String name) {
-        if (name.isEmpty()) {
-            return name;
-        }
-        int start = 0;
-        while (start < name.length() - 1 && name.charAt(start) == '_') {
-            start++;
-        }
-        if (Character.isDigit(name.charAt(start))) {
-            return "_" + name.substring(start);
-        }
-        return Character.toUpperCase(name.charAt(start)) + name.substring(start + 1);
+        return JavaNames.isReservedTypeName(name) ? name + "_" : name;
     }
 
     /**

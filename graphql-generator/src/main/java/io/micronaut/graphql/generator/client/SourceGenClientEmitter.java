@@ -16,6 +16,7 @@
 package io.micronaut.graphql.generator.client;
 
 import io.micronaut.graphql.generator.JavaText;
+import io.micronaut.graphql.generator.JavaTypeSyntax;
 import io.micronaut.graphql.generator.client.ClientModel.ComponentModel;
 import io.micronaut.graphql.generator.client.ClientModel.ConstantModel;
 import io.micronaut.graphql.generator.client.ClientModel.EnumModel;
