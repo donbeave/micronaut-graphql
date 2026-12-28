@@ -1,0 +1,314 @@
+/*
+ * Copyright 2017-2026 original authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package io.micronaut.graphql.generator.server;
+
+import io.micronaut.graphql.generator.Fixtures;
+import io.micronaut.graphql.generator.GeneratorMain;
+import io.micronaut.graphql.generator.GraphQLSourceException;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ServerGeneratorTest {
+
+    @TempDir
+    Path directory;
+
+    @Test
+    void namesThatJavaDoesNotAccept() {
+        generate("""
+            type Query { a: record  b: var  c: class  d: String_  e: Nullable  f: List }
+            type record { class: Int  getClass: Int  hashCode: Int  wait: Int  _: Int  class_: Int }
+            type var { a: [var] }
+            type class { a: class_ }
+            type class_ { a: Int }
+            type String_ { a: String }
+            type Object { a: Int }
+            type Integer { a: Int  b: Integer }
+            type List { a: [Int!]!  b: [List] }
+            type Nullable { a: Int  b: Introspected  c: GraphQLName }
+            type Introspected { a: Int }
+            type GraphQLName { default: Int }
+            type java { a: java }
+            input io { int: Int  org: org }
+            enum org { default  this  values  _  default_ }
+            """, Map.of(), Map.of(), Set.of());
+
+        assertCompiles();
+        assertTrue(source("record_").contains("@GraphQLName(\"record\")"), source("record_"));
+        assertTrue(source("record_").contains("@GraphQLName(\"getClass\") @Nullable Integer getClass_"), source("record_"));
+        assertTrue(source("org_").contains("@io.micronaut.graphql.annotation.GraphQLName(\"default\")"), source("org_"));
+        assertTrue(Files.exists(output().resolve("class__.java")));
+    }
+
+    @Test
+    void theTypesOfTheScalars() {
+        generate("""
+            scalar Id
+            scalar Json
+            scalar Bytes
+            scalar Url
+            type Query { a: A }
+            type A { id: Id!  ids: [Id!]  json: Json!  bytes: Bytes  url: Url!  own: ID! }
+            """, Map.of("Id", "long", "Json", "java.util.Map<String, java.lang.Object>", "Bytes", "byte[]",
+            "Url", "java.net.URI", "ID", "java.util.UUID"), Map.of(), Set.of());
+
+        assertCompiles();
+        String source = source("A");
+        assertTrue(source.contains("Long id"), source);
+        assertTrue(source.contains("List<Long> ids"), source);
+        assertTrue(source.contains("Map<String, Object> json"), source);
+        assertTrue(source.contains("byte @Nullable [] bytes"), source);
+        assertTrue(source.contains("URI url"), source);
+        assertTrue(source.contains("UUID own"), source);
+    }
+
+    @Test
+    void theScalarsOfTheClassPathYieldToTheConfiguredOnes() {
+        Path schema = Fixtures.write(directory, "schema.graphqls",
+            "scalar A scalar B type Query { t: T } type T { a: A  b: B }");
+
+        ServerGenerator.generate(config(schema, Map.of("B", "java.net.URI"), Map.of(), Set.of()),
+            Map.of("A", "java.time.Instant", "B", "java.time.LocalDate"));
+
+        assertCompiles();
+        assertTrue(source("T").contains("Instant a"), source("T"));
+        assertTrue(source("T").contains("URI b"), source("T"));
+    }
+
+    @Test
+    void aClassPathDescriptorThatNamesNoType() {
+        Path schema = Fixtures.write(directory, "schema.graphqls", "scalar A type Query { t: T } type T { a: A  b: A }");
+
+        String message = assertThrows(GraphQLSourceException.class,
+            () -> ServerGenerator.generate(config(schema, Map.of(), Map.of(), Set.of()), Map.of("A", "not a type"))).getMessage();
+
+        assertEquals(1, count(message, "The Java type of the scalar A is not a Java type: not a type"), message);
+    }
+
+    @Test
+    void anInterfaceOrAUnionNeedsATypeMapping() {
+        String message = problems("""
+            type Query { node: Node  search: Result }
+            interface Node { id: ID! }
+            type Book implements Node { id: ID! }
+            union Result = Book
+            """, Map.of(), Map.of(), Set.of());
+
+        assertTrue(message.contains("The interface Node is not generated. Map it to an interface of the application,"
+            + " which the records of its types then implement"), message);
+        assertTrue(message.contains("The union Result is not generated. Map it to an interface of the application,"
+            + " which the records of its types then implement"), message);
+        assertTrue(message.contains("schema.graphqls:2:1"), message);
+        assertFalse(Files.exists(output()));
+    }
+
+    @Test
+    void theRecordsImplementTheInterfacesOfTheApplication() {
+        generate("""
+            type Query { node: Node  search: Result }
+            interface Node { id: ID! }
+            interface Named implements Node { id: ID! }
+            type Book implements Node & Named { id: ID! }
+            union Result = Book
+            """, Map.of(), Map.of("Node", "java.io.Serializable", "Named", "java.io.Serializable",
+            "Result", "java.lang.Cloneable"), Set.of());
+
+        assertCompiles();
+        assertTrue(source("Book").contains(") implements Serializable, Cloneable {"), source("Book"));
+        assertFalse(Files.exists(output().resolve("Node.java")));
+        assertFalse(Files.exists(output().resolve("Result.java")));
+    }
+
+    @Test
+    void optionsThatMatchNothing() {
+        String message = problems("""
+            type Query { a: A }
+            type A { id: ID }
+            input B { a: Int }
+            """, Map.of("Typo", "java.net.URI", "A", "java.net.URI"), Map.of("Other", "app.Other", "ID", "app.Id"),
+            Set.of("A.typo", "B.a", "id"));
+
+        for (String expected : List.of(
+            "The scalar Typo that is given a Java type is not in the schema",
+            "The scalar A that is given a Java type is not in the schema",
+            "The type mapping of Other matches no type of the schema other than a scalar",
+            "The type mapping of ID matches no type of the schema other than a scalar",
+            "The resolver field A.typo matches no field of an object type",
+            "The resolver field B.a matches no field of an object type",
+            "The resolver field id matches no field of an object type")) {
+            assertTrue(message.contains(expected), message);
+        }
+    }
+
+    @Test
+    void aScalarWithoutAJavaTypeIsReportedOnce() {
+        String message = problems("scalar Url type Query { a: A } type A { url: Url  other: Url }", Map.of(), Map.of(), Set.of());
+
+        assertEquals(1, count(message, "The scalar Url has no Java type. Configure it in the scalars, or add it to "
+            + "META-INF/micronaut/graphql/scalars.properties"), message);
+    }
+
+    @Test
+    void aFieldOfARootType() {
+        String sdl = "type Query { a: A } type A { query: Query }";
+
+        String message = problems(sdl, Map.of(), Map.of(), Set.of());
+        assertTrue(message.contains("The field query has the root type Query, which has no record. Map it to a class of the application"),
+            message);
+
+        generate(sdl, Map.of(), Map.of("Query", "java.lang.Object"), Set.of());
+        assertCompiles();
+    }
+
+    @Test
+    void moreFieldsThanARecordCanHave() {
+        String fields = IntStream.range(0, 255).mapToObj(i -> "f" + i + ": Int").collect(Collectors.joining(" "));
+
+        String message = problems("type Query { a: A  b(in: B): Int } type A { " + fields + " } input B { " + fields + " }",
+            Map.of(), Map.of(), Set.of());
+
+        assertTrue(message.contains("The record of A would have 255 components, more than the 254 that Java allows."
+            + " Name some of its fields in the resolver fields"), message);
+        assertTrue(message.contains("The record of B would have 255 components, more than the 254 that Java allows"), message);
+
+        generate("type Query { a: A } type A { " + fields + " }", Map.of(), Map.of(), Set.of("A.f0"));
+        assertCompiles();
+    }
+
+    @Test
+    void aHandWrittenFileIsNotReplaced() throws Exception {
+        Files.createDirectories(output());
+        Fixtures.write(output(), "A.java", "package example; class A { }");
+
+        String message = problems("type Query { a: A } type A { b: Int }", Map.of(), Map.of(), Set.of());
+
+        assertTrue(message.contains("The generated type A would replace this file, which the server generator did not write"), message);
+    }
+
+    @Test
+    void theFileOfARemovedTypeIsDeleted() {
+        generate("type Query { a: A } type A { b: B } type B { c: Int }", Map.of(), Map.of(), Set.of());
+
+        generate("type Query { a: A } type A { b: Int }", Map.of(), Map.of(), Set.of());
+
+        assertFalse(Files.exists(output().resolve("B.java")));
+        assertCompiles();
+    }
+
+    @Test
+    void invalidConfiguration() {
+        Path schema = directory.resolve("schema.graphqls");
+
+        assertMessage("Invalid package name for the generated GraphQL server: a.class",
+            () -> new ServerGeneratorConfig(List.of(schema), directory, "a.class", Map.of(), Map.of(), Set.of(), null));
+        assertMessage("Invalid Java type for GraphQL scalar 'A': List<",
+            () -> config(schema, Map.of("A", "List<"), Map.of(), Set.of()));
+        assertMessage("Invalid Java class for GraphQL type 'A': app.A<String>. Expected the name of a class, without type arguments",
+            () -> config(schema, Map.of(), Map.of("A", "app.A<String>"), Set.of()));
+    }
+
+    @Test
+    void theCommand() {
+        Fixtures.write(directory, "schema/a.graphqls", "scalar Url type Query { a: A } type A { url: Url  b: B  c: Int }");
+        Fixtures.write(directory, "more.graphqls", "type B { c: Int }");
+
+        assertEquals(GeneratorMain.OK, run("generate-server", "--schema", directory.resolve("schema").toString(),
+            "--schema", directory.resolve("more.graphqls").toString(), "--output-dir", directory.resolve("out").toString(),
+            "--package", "example", "--scalar", "Url=java.net.URI", "--type-mapping", "B=java.lang.Object",
+            "--resolver-field", "A.c"));
+
+        assertTrue(source("A").contains("@Nullable URI url"), source("A"));
+        assertTrue(source("A").contains("@Nullable Object b"), source("A"));
+        assertFalse(source("A").contains("Integer c"), source("A"));
+        assertFalse(Files.exists(output().resolve("B.java")));
+        assertEquals(GeneratorMain.FAILURE, run("generate-server", "--schema", directory.resolve("schema").toString(),
+            "--output-dir", directory.resolve("out").toString()));
+    }
+
+    @Test
+    void theCommandRefusesWrongOptions() {
+        for (String option : List.of("--operations", "--nullability", "--style", "--baseline")) {
+            assertEquals(GeneratorMain.USAGE, run("generate-server", "--schema", "x", "--output-dir", "y", option, "z"));
+        }
+        for (String flag : List.of("--serdeable", "--fail-on-unmapped-scalars", "--allow-breaking", "--write-baseline")) {
+            assertEquals(GeneratorMain.USAGE, run("generate-server", "--schema", "x", "--output-dir", "y", flag));
+        }
+        for (String option : List.of("--type-mapping", "--resolver-field")) {
+            assertEquals(GeneratorMain.USAGE, run("generate-client", "--schema", "x", "--operations", "y", "--output-dir", "z",
+                option, "A=B"));
+        }
+        assertEquals(GeneratorMain.USAGE, run("generate-server", "--output-dir", "y"));
+        assertEquals(GeneratorMain.USAGE, run("generate-server", "--schema", "x"));
+        assertEquals(GeneratorMain.USAGE, run("generate-server", "--schema", "x", "--output-dir", "y", "--type-mapping", "A"));
+    }
+
+    private void generate(String sdl, Map<String, String> scalars, Map<String, String> typeMappings, Set<String> resolverFields) {
+        Path schema = Fixtures.write(directory, "schema.graphqls", sdl);
+        ServerGenerator.generate(config(schema, scalars, typeMappings, resolverFields));
+    }
+
+    private String problems(String sdl, Map<String, String> scalars, Map<String, String> typeMappings, Set<String> resolverFields) {
+        return assertThrows(GraphQLSourceException.class, () -> generate(sdl, scalars, typeMappings, resolverFields)).getMessage();
+    }
+
+    private ServerGeneratorConfig config(Path schema, Map<String, String> scalars, Map<String, String> typeMappings,
+                                         Set<String> resolverFields) {
+        return new ServerGeneratorConfig(List.of(schema), directory.resolve("out"), "example", scalars, typeMappings,
+            resolverFields, directory);
+    }
+
+    private Path output() {
+        return directory.resolve("out/example");
+    }
+
+    private String source(String type) {
+        return Fixtures.read(output().resolve(type + ".java"));
+    }
+
+    private void assertCompiles() {
+        assertEquals(List.of(), Fixtures.compile(directory.resolve("out"), directory.resolve("classes")));
+    }
+
+    private static void assertMessage(String message, Runnable runnable) {
+        assertEquals(message, assertThrows(IllegalArgumentException.class, runnable::run).getMessage());
+    }
+
+    private static int count(String text, String part) {
+        return text.split(Pattern.quote(part), -1).length - 1;
+    }
+
+    private static int run(String... args) {
+        PrintStream stream = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+        return GeneratorMain.run(args, stream, stream);
+    }
+}
