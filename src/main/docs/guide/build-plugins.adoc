@@ -471,7 +471,7 @@ A record has no component for the fields of the `Query`, `Mutation` and `Subscri
 
 ==== Interfaces and unions
 
-A GraphQL interface or union becomes a Java interface that the records of its types implement, so that a resolver method can return it, and an interface that implements another extends it. The interface is sealed, so that a `switch` over it needs no `default` branch. Adding a type to the schema then breaks such a `switch` when the application compiles.
+A GraphQL interface or union becomes a Java interface that the records of its types implement, so that a resolver method can return it, and an interface that implements another extends it. The interface is sealed, so that a `switch` over it needs no `default` branch.
 
 The interface of a GraphQL interface has an accessor for a field only if the record of every one of its types holds the field. A field with arguments, in the interface or in one of its types, and a field named with `--resolver-field` for one of its types, has none. Lists of interfaces and unions are read with a wildcard, such as `List<? extends Node>`, as a type can narrow the type of the elements.
 
@@ -483,7 +483,9 @@ public record Money(String amount) implements Item { // union Item = Review | Mo
 }
 ----
 
-A mapped class of an interface that extends a generated one has to extend that one too.
+A mapped class of an interface that extends a generated one has to extend that one too. A mapped class of a member whose simple name differs from the type, such as `Cash` for `Money`, needs `@GraphQLName("Money")`, or a query can fail to determine the type of its values.
+
+Adding to the schema a type, or an interface that extends a sealed interface, breaks each exhaustive `switch` over that interface.
 
 In a generated input record, an omitted field and an explicit `null` look the same: where you need the difference, map the input type to your own class with api:graphql.InputValue[] components.
 
