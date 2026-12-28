@@ -18,8 +18,13 @@ package example.shop
 import example.shop.graphql.Author
 import example.shop.graphql.Book
 import example.shop.graphql.BookFilter
+import example.shop.graphql.Creator
 import example.shop.graphql.Genre
+import example.shop.graphql.Item
 import example.shop.graphql.NewBook
+import example.shop.graphql.Node
+import example.shop.graphql.Person
+import example.shop.graphql.SearchResult
 import example.shop.graphql.Review
 import io.micronaut.graphql.annotation.Field
 import io.micronaut.graphql.annotation.GraphQLApi
@@ -44,11 +49,32 @@ class ShopApi(private val catalog: Catalog) {
     @Query
     fun node(id: String): Node? = if (catalog.author.id() == id) catalog.author else book(id)
 
+    @Query
+    fun person(): Person? = catalog.author
+
+    @Query
+    fun creators(): List<Creator> = listOf(catalog.author)
+
+    @Query
+    fun items(): List<Item> = listOf(Review(3, null), Money("1", "EUR"))
+
+    // through the accessor of the interface
+    @Query
+    fun similar(id: String): List<Node> = node(id)?.similar().orEmpty()
+
+    // no else branch, as the interface is sealed
+    @Query
+    fun kind(id: String): String? = when (val node = node(id)) {
+        is Book -> "book ${node.title()}"
+        is Person -> "person"
+        null -> null
+    }
+
     @Mutation
     fun addBook(input: NewBook): Book {
         val book = Book(
             "b${catalog.books.size + 1}", input.title(), input.class_(), input.genre() ?: Genre.SCIENCE,
-            input.homepage(), Money(input.price().amount(), input.price().currency())
+            input.homepage(), Money(input.price().amount(), input.price().currency()), null
         )
         catalog.books.add(book)
         return book
@@ -56,6 +82,15 @@ class ShopApi(private val catalog: Catalog) {
 
     @Field
     fun author(@Source book: Book): Author = catalog.author
+
+    @Field
+    fun summary(@Source book: Book): String = "about ${book.title()}"
+
+    @Field
+    fun label(@Source book: Book, prefix: String?): String = prefix.orEmpty() + book.title()
+
+    @Field
+    fun label(@Source author: Author, prefix: String?): String = prefix.orEmpty() + author.name()
 
     @Field
     fun reviews(@Source book: Book, last: Int?): List<Review> =

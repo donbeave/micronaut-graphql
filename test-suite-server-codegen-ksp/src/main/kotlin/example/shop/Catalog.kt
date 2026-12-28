@@ -23,9 +23,10 @@ import java.net.URI
 
 @Singleton
 class Catalog {
-    val author = Author("a1", "Ursula")
+    val author = Author("a1", "Ursula", listOf(), "writes")
     val books = mutableListOf(
-        Book("b1", "Earthsea", "novel", Genre.FICTION, URI.create("https://example.org/b1"), Money("9.50", "EUR")),
-        Book("b2", "Physics", null, Genre.default_, null, Money("20", "EUR"))
+        Book("b1", "Earthsea", "novel", Genre.FICTION, URI.create("https://example.org/b1"), Money("9.50", "EUR"), null),
+        Book("b2", "Physics", null, Genre.default_, null, Money("20", "EUR"),
+            listOf(Book("b0", "Draft", null, Genre.SCIENCE, null, Money("0", "EUR"), null)))
     )
 }

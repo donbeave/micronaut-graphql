@@ -15,10 +15,11 @@
  */
 package example.shop
 
+import example.shop.graphql.Item
 import io.micronaut.core.annotation.Introspected
 
 /**
  * A class of the application that stands for the type `Money`.
  */
 @Introspected
-data class Money(val amount: String, val currency: String)
+data class Money(val amount: String, val currency: String) : Item

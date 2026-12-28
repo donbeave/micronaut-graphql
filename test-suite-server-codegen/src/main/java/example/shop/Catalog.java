@@ -27,8 +27,9 @@ import java.util.List;
 @Singleton
 class Catalog {
 
-    final Author author = new Author("a1", "Ursula");
+    final Author author = new Author("a1", "Ursula", List.of(), "writes");
     final List<Book> books = new ArrayList<>(List.of(
-        new Book("b1", "Earthsea", "novel", Genre.FICTION, URI.create("https://example.org/b1"), new Money("9.50", "EUR")),
-        new Book("b2", "Physics", null, Genre.default_, null, new Money("20", "EUR"))));
+        new Book("b1", "Earthsea", "novel", Genre.FICTION, URI.create("https://example.org/b1"), new Money("9.50", "EUR"), null),
+        new Book("b2", "Physics", null, Genre.default_, null, new Money("20", "EUR"),
+            List.of(new Book("b0", "Draft", null, Genre.SCIENCE, null, new Money("0", "EUR"), null)))));
 }

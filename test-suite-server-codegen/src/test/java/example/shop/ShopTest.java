@@ -58,6 +58,23 @@ class ShopTest {
     }
 
     @Test
+    void interfacesAndUnions() {
+        assertEquals("{node={__typename=Book, summary=about Physics, similar=[{__typename=Book, id=b0}]}}",
+            data("{ node(id: \"b2\") { __typename summary similar { __typename id } } }"));
+        assertEquals("{person={__typename=Author, name=Ursula, summary=writes, similar=[]}}",
+            data("{ person { __typename name summary similar { id } } }"));
+        assertEquals("{creators=[{__typename=Author, id=a1}]}", data("{ creators { __typename ... on Author { id } } }"));
+        assertEquals("{items=[{__typename=Review, stars=3}, {__typename=Money, amount=1}]}",
+            data("{ items { __typename ... on Review { stars } ... on Money { amount } } }"));
+        assertEquals("{similar=[{__typename=Book, id=b0}]}", data("{ similar(id: \"b2\") { __typename id } }"));
+        assertEquals("{book={summary=about Earthsea}, a={__typename=Author}}",
+            data("{ book(id: \"b1\") { summary } a: node(id: \"a1\") { __typename } }"));
+        assertEquals("{a={label=> Earthsea}, b={label=Ursula}}",
+            data("{ a: node(id: \"b1\") { label(prefix: \"> \") } b: node(id: \"a1\") { label } }"));
+        assertEquals("{book=book Earthsea, author=person}", data("{ book: kind(id: \"b1\") author: kind(id: \"a1\") }"));
+    }
+
+    @Test
     void mutationWithLiterals() {
         assertEquals("{addBook={id=b3, class=essay, genre=default, homepage=https://example.org/b3, price={currency=EUR}}}",
             data("mutation { addBook(input: {title: \"A\", class: \"essay\", genre: default, homepage: \"https://example.org/b3\", "

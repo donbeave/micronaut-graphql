@@ -18,8 +18,13 @@ package example.shop;
 import example.shop.graphql.Author;
 import example.shop.graphql.Book;
 import example.shop.graphql.BookFilter;
+import example.shop.graphql.Creator;
 import example.shop.graphql.Genre;
+import example.shop.graphql.Item;
 import example.shop.graphql.NewBook;
+import example.shop.graphql.Node;
+import example.shop.graphql.Person;
+import example.shop.graphql.SearchResult;
 import example.shop.graphql.Review;
 import io.micronaut.graphql.annotation.Field;
 import io.micronaut.graphql.annotation.GraphQLApi;
@@ -29,6 +34,7 @@ import io.micronaut.graphql.annotation.Source;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Stream;
 
 @GraphQLApi
@@ -63,11 +69,43 @@ class ShopApi {
         return catalog.author.id().equals(id) ? catalog.author : book(id);
     }
 
+    @Query
+    @Nullable Person person() {
+        return catalog.author;
+    }
+
+    @Query
+    List<Creator> creators() {
+        return List.of(catalog.author);
+    }
+
+    @Query
+    List<Item> items() {
+        return List.of(new Review(3, null), new Money("1", "EUR"));
+    }
+
+    // through the accessor of the interface
+    @Query
+    List<Node> similar(String id) {
+        Node node = node(id);
+        return node == null || node.similar() == null ? List.of() : List.copyOf(node.similar());
+    }
+
+    // no default branch, as the interface is sealed
+    @Query
+    @Nullable String kind(String id) {
+        return switch (node(id)) {
+            case Book book -> "book " + book.title();
+            case Person person -> "person";
+            case null -> null;
+        };
+    }
+
     @Mutation
     Book addBook(NewBook input) {
         Book book = new Book("b" + (catalog.books.size() + 1), input.title(), input.class_(),
             input.genre() == null ? Genre.SCIENCE : input.genre(), input.homepage(),
-            new Money(input.price().amount(), input.price().currency()));
+            new Money(input.price().amount(), input.price().currency()), null);
         catalog.books.add(book);
         return book;
     }
@@ -75,6 +113,21 @@ class ShopApi {
     @Field
     Author author(@Source Book book) {
         return catalog.author;
+    }
+
+    @Field
+    String summary(@Source Book book) {
+        return "about " + book.title();
+    }
+
+    @Field
+    String label(@Source Book book, @Nullable String prefix) {
+        return Objects.toString(prefix, "") + book.title();
+    }
+
+    @Field
+    String label(@Source Author author, @Nullable String prefix) {
+        return Objects.toString(prefix, "") + author.name();
     }
 
     @Field

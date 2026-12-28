@@ -49,9 +49,8 @@ def generateServer = tasks.register("generateGraphQLServer", JavaExec) {
         "--package", "example.shop.graphql",
         "--scalar", "Url=java.net.URI",
         "--type-mapping", "Money=example.shop.Money",
-        "--type-mapping", "Node=example.shop.Node",
-        "--type-mapping", "SearchResult=example.shop.SearchResult",
         "--resolver-field", "Book.author",
+        "--resolver-field", "Book.summary",
         "--resolver-field", "Author.books")
 }
 

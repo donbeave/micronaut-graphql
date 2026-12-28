@@ -1,5 +1,19 @@
 interface Node {
     id: ID!
+    "Each type narrows the elements to its own type."
+    similar: [Node!]
+    "A resolver of Book resolves it, so that the Java interface has no accessor for it."
+    summary: String
+    "A field with arguments, which every type resolves, so that the Java interface has no accessor for it."
+    label(prefix: String): String!
+}
+
+interface Person implements Node {
+    id: ID!
+    similar: [Person!]
+    summary: String
+    label(prefix: String): String!
+    name: String!
 }
 
 "A book of the shop."
@@ -13,12 +27,18 @@ type Book implements Node {
     price: Money!
     author: Author!
     reviews(last: Int = 3): [Review!]!
+    similar: [Book!]
+    summary: String
+    label(prefix: String): String!
 }
 
-type Author implements Node {
+type Author implements Node & Person {
     id: ID!
     name: String!
     books: [Book!]!
+    similar: [Author!]
+    summary: String
+    label(prefix: String): String!
 }
 
 type Review {
@@ -32,6 +52,11 @@ type Money {
 }
 
 union SearchResult = Book | Author
+
+union Creator = Author
+
+"Money is a class of the application, which implements the interface of the union."
+union Item = Review | Money
 
 enum Genre {
     FICTION
@@ -63,6 +88,11 @@ type Query {
     books(filter: BookFilter, first: Int = 10): [Book!]!
     search(text: String!): [SearchResult!]!
     node(id: ID!): Node
+    person: Person
+    creators: [Creator!]!
+    items: [Item!]!
+    similar(id: ID!): [Node!]!
+    kind(id: ID!): String
 }
 
 type Mutation {

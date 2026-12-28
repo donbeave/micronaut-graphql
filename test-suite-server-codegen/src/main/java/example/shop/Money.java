@@ -15,6 +15,7 @@
  */
 package example.shop;
 
+import example.shop.graphql.Item;
 import io.micronaut.core.annotation.Introspected;
 
 /**
@@ -24,5 +25,5 @@ import io.micronaut.core.annotation.Introspected;
  * @param currency the currency
  */
 @Introspected
-public record Money(String amount, String currency) {
+public record Money(String amount, String currency) implements Item {
 }
