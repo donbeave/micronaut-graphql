@@ -1,0 +1,45 @@
+plugins {
+    id("io.micronaut.build.internal.graphql.test-suite-serialization")
+}
+
+description = "Resolvers that return and take the types generated from the schema"
+
+application {
+    mainClass = "example.shop.Application"
+}
+
+configurations {
+    serverGenerator
+}
+
+dependencies {
+    serverGenerator(projects.micronautGraphqlGenerator)
+    annotationProcessor(projects.micronautGraphqlProcessor)
+}
+
+// the command line, which the build plugins do not run yet
+def schema = layout.projectDirectory.dir("src/main/resources/graphql")
+def generated = layout.buildDirectory.dir("generated/sources/graphql-server")
+def generateServer = tasks.register("generateGraphQLServer", JavaExec) {
+    classpath = configurations.serverGenerator
+    mainClass = "io.micronaut.graphql.generator.GeneratorMain"
+    inputs.dir(schema).withPropertyName("schema").withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(generated).withPropertyName("generated")
+    args("generate-server",
+        "--schema", schema.asFile.absolutePath,
+        "--output-dir", generated.get().asFile.absolutePath,
+        "--package", "example.shop.graphql",
+        "--scalar", "Url=java.net.URI",
+        "--type-mapping", "Money=example.shop.Money",
+        "--type-mapping", "Node=example.shop.Node",
+        "--type-mapping", "SearchResult=example.shop.SearchResult",
+        "--resolver-field", "Book.author",
+        "--resolver-field", "Author.books")
+}
+
+sourceSets.main.java.srcDir(files(generated).builtBy(generateServer))
+
+tasks.named("compileJava") {
+    // the processor reads the SDL, which Gradle does not know otherwise
+    inputs.files(schema.asFileTree).withPropertyName("graphqlSchema").withPathSensitivity(PathSensitivity.RELATIVE)
+}

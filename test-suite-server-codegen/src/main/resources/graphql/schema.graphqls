@@ -1,0 +1,70 @@
+interface Node {
+    id: ID!
+}
+
+"A book of the shop."
+type Book implements Node {
+    id: ID!
+    title: String!
+    "A field that Java cannot name so."
+    class: String
+    genre: Genre!
+    homepage: Url
+    price: Money!
+    author: Author!
+    reviews(last: Int = 3): [Review!]!
+}
+
+type Author implements Node {
+    id: ID!
+    name: String!
+    books: [Book!]!
+}
+
+type Review {
+    stars: Int!
+    text: String
+}
+
+type Money {
+    amount: String!
+    currency: String!
+}
+
+union SearchResult = Book | Author
+
+enum Genre {
+    FICTION
+    SCIENCE
+    default
+}
+
+scalar Url
+
+input NewBook {
+    title: String!
+    class: String
+    genre: Genre = FICTION
+    homepage: Url
+    price: MoneyInput!
+}
+
+input MoneyInput {
+    amount: String!
+    currency: String!
+}
+
+input BookFilter {
+    genre: Genre
+}
+
+type Query {
+    book(id: ID!): Book
+    books(filter: BookFilter, first: Int = 10): [Book!]!
+    search(text: String!): [SearchResult!]!
+    node(id: ID!): Node
+}
+
+type Mutation {
+    addBook(input: NewBook!): Book!
+}

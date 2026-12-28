@@ -1,0 +1,83 @@
+/*
+ * Copyright 2017-2026 original authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package example.shop;
+
+import graphql.ExecutionInput;
+import graphql.ExecutionResult;
+import graphql.GraphQL;
+import io.micronaut.context.ApplicationContext;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class ShopTest {
+
+    private ApplicationContext context;
+    private GraphQL graphQL;
+
+    @BeforeEach
+    void start() {
+        context = ApplicationContext.run();
+        graphQL = context.getBean(GraphQL.class);
+    }
+
+    @AfterEach
+    void stop() {
+        context.close();
+    }
+
+    @Test
+    void queries() {
+        assertEquals("{book={title=Earthsea, class=novel, genre=FICTION, homepage=https://example.org/b1, price={amount=9.50}, "
+                + "author={name=Ursula, books=[{id=b1}, {id=b2}]}, reviews=[{stars=5, text=good}]}}",
+            data("{ book(id: \"b1\") { title class genre homepage price { amount } author { name books { id } } "
+                + "reviews(last: 1) { stars text } } }"));
+        assertEquals("{books=[{title=Physics, genre=default}]}",
+            data("{ books(filter: {genre: default}) { title genre } }"));
+        assertEquals("{search=[{__typename=Book, title=Earthsea}, {__typename=Book, title=Physics}, {__typename=Author, name=Ursula}]}",
+            data("{ search(text: \"x\") { __typename ... on Book { title } ... on Author { name } } }"));
+        assertEquals("{node={__typename=Author, id=a1}}", data("{ node(id: \"a1\") { __typename id } }"));
+    }
+
+    @Test
+    void mutationWithLiterals() {
+        assertEquals("{addBook={id=b3, class=essay, genre=default, homepage=https://example.org/b3, price={currency=EUR}}}",
+            data("mutation { addBook(input: {title: \"A\", class: \"essay\", genre: default, homepage: \"https://example.org/b3\", "
+                + "price: {amount: \"1\", currency: \"EUR\"}}) { id class genre homepage price { currency } } }"));
+    }
+
+    @Test
+    void mutationWithVariables() {
+        ExecutionResult result = graphQL.execute(ExecutionInput.newExecutionInput()
+            .query("mutation($input: NewBook!) { addBook(input: $input) { class genre price { amount } } }")
+            .variables(Map.of("input", Map.of("title", "B", "class", "poem", "price", Map.of("amount", "2", "currency", "EUR"))))
+            .build());
+
+        assertEquals(List.of(), result.getErrors());
+        assertEquals("{addBook={class=poem, genre=FICTION, price={amount=2}}}", result.<Object>getData().toString());
+    }
+
+    private String data(String query) {
+        ExecutionResult result = graphQL.execute(query);
+        assertEquals(List.of(), result.getErrors());
+        return result.<Object>getData().toString();
+    }
+}
