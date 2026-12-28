@@ -501,33 +501,41 @@ class BookApi implements QueryBookResolver, BookReviewsResolver {
 }
 ----
 
-The class repeats `@Nullable`, as nullability annotations are not taken from an interface. The arguments are the parameters, in the order of the schema, after the `source` of an object type. A `@Subscription` method returns a `org.reactivestreams.Publisher` of items that are not `null`. A list of interfaces or unions, and a publisher of them, is a `? extends` type, so that the class can declare a narrower one, such as `List<Book>` for `List<? extends Node>`. A method or parameter whose name Java does not allow gets a trailing `_` and keeps its GraphQL name in the annotation. A field of a type mapped with `--type-mapping` names the type in `@Field(type = ...)`.
+The class repeats `@Nullable`, as nullability annotations are not taken from an interface. A `@Subscription` method returns a `org.reactivestreams.Publisher` of items that are not `null`. A list of interfaces or unions, and a publisher of them or of their lists, is a `? extends` type, so that the class can declare a narrower one, such as `List<Book>` for `List<? extends Node>`. A method or parameter whose name Java does not allow gets a trailing `_` and keeps its GraphQL name in the annotation. A field of a type mapped with `--type-mapping` names the type in `@Field(type = ...)`.
 
-The build of the application fails when the schema changes under a class that implements the interfaces:
+The arguments reach the method by position: its parameters are in the order of the arguments in the schema, after the `source` of an object type. After a change of the arguments, check the methods that implement them, as the build does not see every change:
+
+* Renaming an argument, or replacing it with another one of the same Java type, compiles. The parameter receives the value of the new argument.
+* Reordering arguments of the same Java type fails the build only if a parameter of the class has the GraphQL name of another argument than the one at its position, see <<resolver-contracts, Resolver contracts>>. With other parameter names, such as `first` and `second`, or `class_` for `class`, it can compile and swap the values.
+* An argument that becomes nullable compiles, unless the parameter is declared non-null, in a `@NullMarked` package or in Kotlin.
+
+The build of the application does fail when:
 
 [cols="1,3"]
 |===
-|Change |The build fails because
+|Change |Because
 
 |a field is removed
 |its interface is gone. A field of a record changes the constructor of the record
 
-|a field is added
+|a field is added to a root type, or with arguments
 |no resolver method resolves it
 
 |the type of a result changes
 |the method of the class does not fit the interface or the schema
 
-|an argument is added or removed, or changes its Java type
+|the Java types of the arguments, in their order, change
 |the class no longer implements the interface, and no resolver method resolves the field
-
-|arguments of the same Java type are swapped
-|the parameter names of the class show it, see <<resolver-contracts, Resolver contracts>>
 |===
 
-Some changes compile: a renamed argument, which the method receives as before, and an argument that becomes nullable, unless the parameter is declared non-null, in a `@NullMarked` package or in Kotlin. A method that has its own resolver annotations takes none from the interface, and is checked against the schema alone.
+A method that has its own resolver annotations takes none from the interface, and is checked against the schema alone.
 
-The resolver interfaces are for Java, and for Kotlin with KSP. With kapt, a Kotlin class takes no annotations from an interface: use the records and enums, and annotate the methods. A field cannot be resolved for several objects in one call with a generated interface: write a <<data-loaders, `@Batched`>> method of your own for it, without implementing the interface.
+Limits of the resolver interfaces:
+
+* A method returns the value itself, or for a subscription a `Publisher`, so it cannot return a `CompletionStage`. Write such a method with its own annotations, without the interface. The same is true for a <<data-loaders, `@Batched`>> method.
+* One class cannot implement the interfaces of two methods with the same name and parameter types, such as those of `Query.book(id)` and `Mutation.book(id)`. Use two classes.
+* The names of two interfaces can be the same, and then `generate-server` fails: `Book.authorName` and `BookAuthor.name` both give `BookAuthorNameResolver`, and the root fields `entities` and `_entities` differ only in the underscore, which the name drops. No option renames an interface: rename a type or a field in the schema.
+* The interfaces are for Java, and for Kotlin with KSP. With kapt, a Kotlin class takes no annotations from an interface: use the records and enums, and annotate the methods.
 
 ==== Interfaces and unions
 
