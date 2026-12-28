@@ -873,6 +873,141 @@ class GraphQLGradlePluginFunctionalTest {
         assertTrue(result.getOutput().contains("graphql-java is not on the build class path"), result.getOutput());
     }
 
+    // what the server sources compile against, with a scalar, a mapped type and a resolver field
+    private static final String SERVER_BUILD = BUILD + "\ndependencies {\n    implementation files(" + String.join(", ",
+        Arrays.stream(System.getProperty("graphql.server.classpath").split(File.pathSeparator))
+            .map(path -> "'" + path + "'")
+            .toList()) + ")\n}\n" + """
+        graphql {
+            server {
+                packageName = 'example.server'
+                scalars = [Date: 'java.time.LocalDate']
+                typeMappings = [Money: 'example.Money']
+                resolverFields = ['Book.publisher']
+            }
+        }
+        """;
+
+    private static final String SERVER_SCHEMA = """
+        type Query { book(id: ID!): Book }
+        type Book { id: ID!, published: Date, price: Money, publisher: String }
+        type Money { amount: String! }
+        scalar Date
+        """;
+
+    private static final String SERVER_SOURCES = "build/generated/sources/graphql-server/example/server/";
+
+    @Test
+    void theServerSourcesCompileWithTheResolversOfTheProject() {
+        write("build.gradle", SERVER_BUILD);
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA);
+        write("src/main/java/example/Money.java", "package example;\npublic record Money(String amount) {}\n");
+        write("src/main/java/example/BookApi.java", """
+            package example;
+
+            import example.server.Book;
+            import example.server.BookPublisherResolver;
+            import example.server.QueryBookResolver;
+
+            public class BookApi implements QueryBookResolver, BookPublisherResolver {
+                @Override
+                public Book book(String id) {
+                    return new Book(id, java.time.LocalDate.of(1965, 8, 1), new Money("9"));
+                }
+
+                @Override
+                public String publisher(Book source) {
+                    return "Chilton";
+                }
+            }
+            """);
+
+        BuildResult result = run("compileJava");
+
+        assertEquals(TaskOutcome.SUCCESS, result.task(":graphqlGenerateServer").getOutcome());
+        assertTrue(Files.isRegularFile(projectDir.resolve("build/classes/java/main/example/BookApi.class")));
+        result = run("compileJava");
+        assertEquals(TaskOutcome.UP_TO_DATE, result.task(":graphqlGenerateServer").getOutcome());
+        assertEquals(TaskOutcome.UP_TO_DATE, result.task(":compileJava").getOutcome());
+
+        // the sources of another package, and those of a schema that was removed, do not stay
+        write("build.gradle", SERVER_BUILD + "\ngraphql { server { packageName = 'example.other' } }\n");
+        run("graphqlGenerateServer");
+        assertFalse(Files.exists(projectDir.resolve(SERVER_SOURCES + "Book.java")));
+        String other = "build/generated/sources/graphql-server/example/other/Book.java";
+        assertTrue(Files.isRegularFile(projectDir.resolve(other)));
+        delete("src/main/resources/graphql/schema.graphqls");
+        run("graphqlGenerateServer");
+        assertFalse(Files.exists(projectDir.resolve(other)));
+    }
+
+    @Test
+    void withoutAPackageNoServerIsGenerated() {
+        write("build.gradle", BUILD + "\ngraphql { server { resolverFields = ['Book.publisher'] } }\n");
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA);
+        write("src/main/java/example/Money.java", "package example;\npublic record Money(String amount) {}\n");
+
+        BuildResult result = run("compileJava");
+
+        assertEquals(null, result.task(":graphqlGenerateServer"));
+        assertEquals(TaskOutcome.SKIPPED, run("graphqlGenerateServer").task(":graphqlGenerateServer").getOutcome());
+        assertFalse(Files.exists(projectDir.resolve("build/generated/sources/graphql-server")));
+    }
+
+    @Test
+    void theServerGenerationReusesTheConfigurationCacheAndBuildCache() {
+        write("settings.gradle", "rootProject.name = 'cc'\nbuildCache { local { directory = new File(rootDir, 'build-cache') } }\n");
+        write("build.gradle", SERVER_BUILD);
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA);
+        write("src/main/java/example/Money.java", "package example;\npublic record Money(String amount) {}\n");
+
+        BuildResult first = run("--configuration-cache", "--build-cache", "compileJava");
+        assertTrue(first.getOutput().contains("Configuration cache entry stored"), first.getOutput());
+        BuildResult second = run("--configuration-cache", "--build-cache", "compileJava");
+        assertTrue(second.getOutput().contains("Reusing configuration cache"), second.getOutput());
+        assertEquals(TaskOutcome.UP_TO_DATE, second.task(":graphqlGenerateServer").getOutcome());
+
+        BuildResult fromCache = run("--configuration-cache", "--build-cache", "clean", "compileJava");
+        assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":graphqlGenerateServer").getOutcome());
+    }
+
+    @Test
+    void theServerGenerationReportsProblemsAndRefusesToWriteToTheSources() {
+        write("build.gradle", BUILD + "\ngraphql { server { packageName = 'example.server' } }\n");
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA);
+
+        BuildResult result = runAndFail("graphqlGenerateServer");
+        assertTrue(result.getOutput().contains("src/main/resources/graphql/schema.graphqls:2:"), result.getOutput());
+        assertTrue(result.getOutput().contains("The scalar Date has no Java type"), result.getOutput());
+
+        write("build.gradle", SERVER_BUILD + "\ngraphql { server { outputDirectory = layout.projectDirectory.dir('src/main/java') } }\n");
+        result = runAndFail("graphqlGenerateServer");
+        assertTrue(result.getOutput().contains("GraphQL server outputDirectory"), result.getOutput());
+        assertTrue(result.getOutput().contains("must not overlap the source directory"), result.getOutput());
+    }
+
+    @Test
+    void theServerSharesNeitherTheOutputDirectoryNorThePackageOfTheClient() {
+        write("src/main/resources/graphql/schema.graphqls", SERVER_SCHEMA);
+        write("src/main/java/example/Money.java", "package example;\npublic record Money(String amount) {}\n");
+        write("src/main/graphql/book.graphql", "query GetBook { book(id: 1) { id } }");
+        String client = SERVER_BUILD + "\ngraphql { client { packageName = 'example.client'; serdeable = false } }\n";
+
+        write("build.gradle", client + "tasks.named('graphqlGenerateClient') { outputDirectory = layout.buildDirectory.dir('generated/sources/graphql-server') }\n");
+        BuildResult result = runAndFail("compileJava");
+        assertEquals(TaskOutcome.FAILED, result.task(":graphqlGenerateServer").getOutcome());
+        assertTrue(result.getOutput().contains("must not overlap the client outputDirectory"), result.getOutput());
+
+        write("build.gradle", client + "graphql { client { packageName = 'example.server' } }\n");
+        result = runAndFail("--configuration-cache", "compileJava");
+        assertTrue(result.getOutput().contains("GraphQL server and client must not use the same package (example.server)"),
+            result.getOutput());
+
+        // without operations there is no client, and so nothing in its package
+        delete("src/main/graphql/book.graphql");
+        assertEquals(TaskOutcome.SUCCESS, run("--configuration-cache", "compileJava").task(":compileJava").getOutcome());
+    }
+
     private BuildResult run(String... args) {
         return runner(args).build();
     }

@@ -26,6 +26,8 @@ import io.micronaut.graphql.generator.client.NullabilityMode;
 import io.micronaut.graphql.generator.diff.SchemaBaseline;
 import io.micronaut.graphql.generator.diff.SchemaDiffReport;
 import io.micronaut.graphql.generator.diff.SchemaDiffer;
+import io.micronaut.graphql.generator.server.ServerGenerator;
+import io.micronaut.graphql.generator.server.ServerGeneratorConfig;
 import org.gradle.api.GradleException;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.logging.Logger;
@@ -155,6 +157,35 @@ final class GeneratorRunner {
         ClientGenerator.clean(outputDirectory, result.files());
         result.warnings().forEach(warning -> LOG.warn("warning: {}", warning));
         LOG.info("Generated {} GraphQL client source file(s)", result.files().size());
+    }
+
+    static void generateServer(GraphQLWorkParameters parameters) {
+        Path outputDirectory = parameters.getOutputDirectory().get().getAsFile().toPath();
+        List<Path> schema = paths(parameters.getSchemaFiles());
+        // as for the client: a configured schema that does not exist is not an empty collection, and fails
+        if (schema.isEmpty()) {
+            List<Path> deleted = ServerGenerator.clean(outputDirectory, List.of());
+            LOG.warn("No GraphQL schema files, no server types are generated");
+            LOG.info("Deleted {} previously generated source file(s)", deleted.size());
+            return;
+        }
+        List<Path> files;
+        try {
+            files = ServerGenerator.generate(new ServerGeneratorConfig(
+                schema,
+                outputDirectory,
+                parameters.getPackageName().get(),
+                parameters.getScalars().get(),
+                parameters.getTypeMappings().get(),
+                parameters.getResolverFields().get(),
+                baseDirectory(parameters)
+            ), loadClasspathScalars(parameters.getScalarsClasspath()));
+        } catch (GraphQLSourceException | IllegalArgumentException e) {
+            throw new GradleException(e.getMessage());
+        }
+        // the output directory is the task's own: the sources of another package generated before go too
+        ServerGenerator.clean(outputDirectory, files);
+        LOG.info("Generated {} GraphQL server source file(s)", files.size());
     }
 
     private static Map<String, String> loadClasspathScalars(FileCollection classpath) {

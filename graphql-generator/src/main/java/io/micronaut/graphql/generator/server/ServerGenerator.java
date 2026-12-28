@@ -62,6 +62,7 @@ import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -169,6 +170,18 @@ public final class ServerGenerator {
             .forEach(loader -> classpathScalars.putAll(ClientGeneratorConfig.loadClasspathScalars(loader)));
         Map<String, String> sources = new ServerGenerator(config, schema, classpathScalars).generate();
         return SOURCES.write(config.outputDirectory().resolve(config.packageName().replace('.', '/')), sources, config.baseDir());
+    }
+
+    /**
+     * Deletes the files that a previous generation wrote to an output directory, the ones that start with
+     * {@link #GENERATED_MARKER}, except those to keep: for a build whose output directory the generation owns.
+     *
+     * @param outputDirectory the output directory
+     * @param keep            the files to keep
+     * @return the deleted files
+     */
+    public static List<Path> clean(Path outputDirectory, Collection<Path> keep) {
+        return SOURCES.clean(outputDirectory, keep);
     }
 
     private Map<String, String> generate() {

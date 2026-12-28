@@ -1,4 +1,4 @@
-Micronaut GraphQL ships a Gradle plugin and a Maven plugin that check your GraphQL schema and client operations at build time and generate Java records for the operations your application sends to other GraphQL APIs. Both plugins run the same generator (`micronaut-graphql-generator`), which needs neither a running application nor the Micronaut runtime:
+Micronaut GraphQL ships a Gradle plugin and a Maven plugin that check your GraphQL schema and client operations at build time and generate Java records for the operations your application sends to other GraphQL APIs. The Gradle plugin also generates the <<build-plugins-server-types, Java types of a server>> from its schema. Both plugins run the same generator (`micronaut-graphql-generator`), which needs neither a running application nor the Micronaut runtime:
 
 * *validation*: parses the SDL files of the schema and the client operation documents, validates the operations against the schema with the rules of the GraphQL specification, and reports every problem as `file:line:column: message`
 * *schema diff*: compares the schema with a checked-in baseline and classifies each change as breaking, dangerous or safe, failing the build on breaking changes
@@ -50,9 +50,12 @@ The plugin adds these tasks:
 
 |`graphqlGenerateClient`
 |Generates Java records for the client operations into `build/generated/sources/graphql-client`, a source directory of the `main` source set, so `compileJava` runs it first. When the operations or the client schema files are removed, it deletes the sources it generated before and keeps the other files of the directory; operations without client schema files are reported with a warning. A file or directory that `client.schemaFiles` names but that has no SDL file, such as a mistyped path, fails this task and `graphqlValidate`.
+
+|`graphqlGenerateServer`
+|Generates the <<build-plugins-server-types, Java types of the server>> and its resolver interfaces into `build/generated/sources/graphql-server`, a source directory of the `main` source set. Skipped unless `server.packageName` is set.
 |===
 
-All the tasks are lazily configured, declare their inputs and outputs (so they are up to date when nothing changed), support the configuration cache, and are cacheable except `graphqlUpdateBaseline`, which writes into the source tree. `graphqlGenerateClient` owns its `outputDirectory` and refuses to run if it overlaps the project root, `src`, schema inputs, or operation inputs. It follows symbolic links for these and for the directories of the source sets, such as `src/main/java`, but does not look for links deeper in `src`: when a package directory is a link to shared sources, do not set `outputDirectory` to the directory it leads to. The tasks run the generator in an isolated worker: see <<build-plugins-generator-classpath, the generator class path>>.
+All the tasks are lazily configured, declare their inputs and outputs (so they are up to date when nothing changed), support the configuration cache, and are cacheable except `graphqlUpdateBaseline`, which writes into the source tree. `graphqlGenerateClient` and `graphqlGenerateServer` each own their `outputDirectory` and refuse to run if it overlaps the project root, `src`, schema inputs, or operation inputs. It follows symbolic links for these and for the directories of the source sets, such as `src/main/java`, but does not look for links deeper in `src`: when a package directory is a link to shared sources, do not set `outputDirectory` to the directory it leads to. The tasks run the generator in an isolated worker: see <<build-plugins-generator-classpath, the generator class path>>.
 
 Configure the plugin with the `graphql` extension. The values shown are the defaults:
 
@@ -76,6 +79,14 @@ graphql {
         failOnUnmappedScalars = false
         style = "records"
         outputDirectory = layout.buildDirectory.dir("generated/sources/graphql-client")
+    }
+    server {
+        schemaFiles.setFrom(graphql.schemaFiles)
+        // packageName has no default: set it to generate the server
+        scalars = [:]
+        typeMappings = [:]
+        resolverFields = []
+        outputDirectory = layout.buildDirectory.dir("generated/sources/graphql-server")
     }
 }
 ----
@@ -427,7 +438,37 @@ The commands are `validate`, `diff`, `update-baseline`, `generate-client` and <<
 [[build-plugins-server-types]]
 === Server types
 
-For a schema-first application, `generate-server` writes the Java types that the resolver methods return and take: a record per object type and input type, an enum per enum, an interface per interface and union, and a <<build-plugins-server-resolvers, resolver interface>> per field that a method resolves. The Gradle and Maven plugins do not run it yet.
+For a schema-first application, `generate-server` writes the Java types that the resolver methods return and take: a record per object type and input type, an enum per enum, an interface per interface and union, and a <<build-plugins-server-resolvers, resolver interface>> per field that a method resolves. The Maven plugin does not run it yet. With Gradle, set the package of the generated sources, and compile the application as usual:
+
+[source,groovy]
+.build.gradle
+----
+graphql {
+    server {
+        packageName = "example.graphql"
+        scalars = [Url: "java.net.URI"]
+        typeMappings = [Money: "example.Money"]
+        resolverFields = ["Book.author"]
+    }
+}
+----
+
+[source,kotlin]
+.build.gradle.kts
+----
+graphql {
+    server {
+        packageName = "example.graphql"
+        scalars.put("Url", "java.net.URI")
+        typeMappings.put("Money", "example.Money")
+        resolverFields.add("Book.author")
+    }
+}
+----
+
+The settings of `server` are those of the options below, except that `packageName` has no default: the command line uses `graphql.server`, and the plugin generates nothing without one. The server shares neither its `outputDirectory` nor its package with the client.  `graphqlGenerateServer` reads `server.schemaFiles`, by default the `schemaFiles` of the extension. It finds the scalar descriptors on the compile class path of the project. The annotation processor reads `src/main/resources/graphql`: when the schema of the server is elsewhere, also pass `-Amicronaut.graphql.schema.dir=<directory>` to the compiler. After `codeFirst()` the server keeps reading `src/main/resources/graphql`.
+
+On the command line:
 
 [source,bash]
 ----
@@ -439,7 +480,7 @@ java -cp micronaut-graphql-generator.jar:graphql-java.jar:... io.micronaut.graph
     --resolver-field Book.author
 ----
 
-Compile the output directory as a source directory of the application, which needs Micronaut GraphQL on its class path.
+On the command line, compile the output directory as a source directory of the application. The application needs Micronaut GraphQL on its class path.
 
 [cols="1,3"]
 |===

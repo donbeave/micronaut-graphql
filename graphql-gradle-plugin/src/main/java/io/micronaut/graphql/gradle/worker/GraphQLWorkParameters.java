@@ -20,6 +20,7 @@ import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.MapProperty;
 import org.gradle.api.provider.Property;
+import org.gradle.api.provider.SetProperty;
 import org.gradle.workers.WorkParameters;
 
 /**
@@ -108,4 +109,14 @@ public interface GraphQLWorkParameters extends WorkParameters {
      * @return the compile classpath searched for {@code META-INF/micronaut/graphql/scalars.properties} descriptors
      */
     ConfigurableFileCollection getScalarsClasspath();
+
+    /**
+     * @return the classes of the application that stand for types of the server, by GraphQL name
+     */
+    MapProperty<String, String> getTypeMappings();
+
+    /**
+     * @return the fields of the server that a resolver method resolves
+     */
+    SetProperty<String> getResolverFields();
 }
