@@ -109,6 +109,31 @@ class ServerGeneratorTest {
     }
 
     @Test
+    void aDollarInADescriptionStaysAsItIs() {
+        generate("""
+            type Query { a: A  b(in: B): E  u: U }
+            "I $L $$ $T"
+            interface I { "Price in $USD $$ $[" x: Int @deprecated(reason: "$S") }
+            "A $L $$"
+            type A implements I { "Price in $USD $$" x: Int }
+            "B $N"
+            input B { "$$ $W" x: Int }
+            "E $["
+            enum E { "$] $W" ONE }
+            "U $$ $T"
+            union U = A
+            """, Map.of(), Map.of(), Set.of());
+
+        assertCompiles();
+        assertTrue(source("I").contains("I $L $$ $T"), source("I"));
+        assertTrue(source("I").contains("* Price in $USD $$ $[\n   * Deprecated: $S"), source("I"));
+        assertTrue(source("A").contains("A $L $$") && source("A").contains("@param x Price in $USD $$"), source("A"));
+        assertTrue(source("B").contains("B $N") && source("B").contains("@param x $$ $W"), source("B"));
+        assertTrue(source("E").contains("E $[") && source("E").contains("$] $W"), source("E"));
+        assertTrue(source("U").contains("U $$ $T"), source("U"));
+    }
+
+    @Test
     void theTypesOfTheScalars() {
         generate("""
             scalar Id

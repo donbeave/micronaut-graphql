@@ -314,7 +314,8 @@ public final class ServerGenerator {
                 .returns(typeDef(field.getType(), field, isAbstract(GraphQLTypeUtil.unwrapAll(field.getType()))));
             String documentation = documentation(field.getDescription(), field.getDeprecationReason());
             if (documentation != null) {
-                method.addJavadoc(JavaText.escapeJavadoc(documentation));
+                // SourceGen 2.2.4 reads the Javadoc of a method, unlike that of a type, as a JavaPoet format
+                method.addJavadoc(JavaText.escapeJavadoc(documentation).replace("$", "$$"));
             }
             builder.addMethod(method.build());
         }
