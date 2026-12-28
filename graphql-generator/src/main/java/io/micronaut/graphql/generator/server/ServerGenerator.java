@@ -219,8 +219,9 @@ public final class ServerGenerator {
             SourceVersion::isKeyword);
         for (GraphQLEnumValueDefinition value : type.getValues()) {
             EnumDef.EnumConstantDefBuilder constant = EnumDef.EnumConstantDef.builder(constants.get(value.getName()));
-            if (value.getDescription() != null) {
-                constant.addJavadoc(JavaText.escapeJavadoc(value.getDescription()));
+            String documentation = documentation(value.getDescription(), value.getDeprecationReason());
+            if (documentation != null) {
+                constant.addJavadoc(JavaText.escapeJavadoc(documentation));
             }
             builder.addEnumConstant(constant.build());
         }
@@ -253,13 +254,31 @@ public final class ServerGenerator {
         for (GraphQLNamedSchemaElement field : fields) {
             String name = names.get(field.getName());
             builder.addProperty(PropertyDef.builder(name).ofType(typeDef(field)).addAnnotations(graphQLName(name, field)).build());
-            if (field.getDescription() != null) {
+            String documentation = documentation(field.getDescription(), deprecationReason(field));
+            if (documentation != null) {
                 javadoc.append(separator).append("@param ").append(name).append(' ')
-                    .append(String.join("\n       ", JavaText.escapeJavadoc(field.getDescription()).split("\\R", -1)));
+                    .append(String.join("\n       ", JavaText.escapeJavadoc(documentation).split("\\R", -1)));
                 separator = "\n";
             }
         }
         sources.put(typeNames.get(type.getName()) + ".java", render(builder.addJavadoc(javadoc.toString()).build()));
+    }
+
+    private static @Nullable String deprecationReason(GraphQLNamedSchemaElement field) {
+        return field instanceof GraphQLFieldDefinition definition ? definition.getDeprecationReason()
+            : ((GraphQLInputObjectField) field).getDeprecationReason();
+    }
+
+    /**
+     * @return the description, followed by why it is deprecated: not the {@code @deprecated} tag, which javac
+     * warns about without the annotation, or {@code null} if there is neither
+     */
+    private static @Nullable String documentation(@Nullable String description, @Nullable String deprecationReason) {
+        if (deprecationReason == null) {
+            return description;
+        }
+        String deprecation = "Deprecated: " + deprecationReason;
+        return description == null ? deprecation : description + "\n" + deprecation;
     }
 
     private String className(GraphQLNamedType type) {

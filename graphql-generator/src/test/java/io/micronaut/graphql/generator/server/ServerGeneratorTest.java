@@ -82,6 +82,32 @@ class ServerGeneratorTest {
     }
 
     @Test
+    void deprecationIsInTheJavadoc() {
+        generate("""
+            type Query { a: A  b(in: B): E }
+            type A {
+              "The old one"
+              old: Int @deprecated(reason: "use */ new")
+              bare: Int @deprecated
+            }
+            input B { old: Int @deprecated(reason: "gone") }
+            enum E {
+              "First"
+              ONE @deprecated(reason: "use TWO")
+              TWO
+              default @deprecated
+            }
+            """, Map.of(), Map.of(), Set.of());
+
+        assertCompiles();
+        assertTrue(source("A").contains("@param old The old one\n *        Deprecated: use *&#47; new"), source("A"));
+        assertTrue(source("A").contains("@param bare Deprecated: No longer supported"), source("A"));
+        assertTrue(source("B").contains("@param old Deprecated: gone"), source("B"));
+        assertTrue(source("E").contains("* First\n   * Deprecated: use TWO"), source("E"));
+        assertTrue(source("E").contains("Deprecated: No longer supported"), source("E"));
+    }
+
+    @Test
     void theTypesOfTheScalars() {
         generate("""
             scalar Id
