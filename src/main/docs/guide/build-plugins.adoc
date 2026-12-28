@@ -455,7 +455,7 @@ Compile the output directory as a source directory of the application, which nee
 |The package of the types, `graphql.server` by default.
 
 |`--scalar <Scalar>=<Java type>`
-|The Java type of a scalar, such as `java.net.URI`, `long` or `java.util.Map<String, Object>`. Scalar descriptors in `META-INF/micronaut/graphql/scalars.properties` on the class path of the command are read too. A scalar without a type is an error. The application still provides the scalar at run time, as for any schema.
+|The Java type of a scalar, such as `java.net.URI`, `long` or `java.util.Map<String, Object>`. A class that is not of `java.lang` needs its qualified name, and a nested class is named as `Outer.Inner`. Scalar descriptors in `META-INF/micronaut/graphql/scalars.properties` on the class path of the command are read too. A scalar without a type is an error. The application still provides the scalar at run time, as for any schema.
 
 |`--type-mapping <Type>=<class>`
 |A class or interface of the application that stands for a type, which is then not generated: its qualified name, and a nested class as `Outer.Inner`. Each interface and union needs one: the records of its types implement it.
@@ -470,3 +470,7 @@ Compile the output directory as a source directory of the application, which nee
 A record has no component for the fields of the `Query`, `Mutation` and `Subscription` types, which have no record. A name that Java does not allow, such as a field `class`, gets a trailing `_` in Java and keeps its GraphQL name through `@GraphQLName`.
 
 In a generated input record, an omitted field and an explicit `null` look the same: where you need the difference, map the input type to your own class with api:graphql.InputValue[] components.
+
+The components of a record are in the order of the fields in the schema. Reordering fields of the same Java type therefore swaps the arguments of a constructor call without a compile error.
+
+A field whose name equals another one with its trailing `_`, such as `class_` next to `class`, changes the accessor name of the keyword field to `class__`.
