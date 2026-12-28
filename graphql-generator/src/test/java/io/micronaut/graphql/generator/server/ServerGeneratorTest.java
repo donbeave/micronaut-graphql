@@ -32,6 +32,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -153,20 +154,225 @@ class ServerGeneratorTest {
     }
 
     @Test
-    void anInterfaceOrAUnionNeedsATypeMapping() {
-        String message = problems("""
-            type Query { node: Node  search: Result }
-            interface Node { id: ID! }
-            type Book implements Node { id: ID! }
+    void anInterfaceOrAUnionIsSealed() {
+        generate("""
+            type Query { node: Node  search: Result  other: Other }
+            "Anything with an id."
+            interface Node {
+              "The id"
+              id: ID!
+              old: Int @deprecated(reason: "use */ id")
+            }
+            interface Named implements Node { id: ID!  old: Int  name: String }
+            type Book implements Node & Named { id: ID!  old: Int  name: String! }
+            type Pen implements Node { id: ID!  old: Int }
+            union Result = Pen | Book
+            union Other = Book
+            """, Map.of(), Map.of(), Set.of());
+
+        assertCompiles();
+        assertTrue(source("Node").contains("public sealed interface Node permits Book, Named, Pen {"), source("Node"));
+        assertTrue(source("Named").contains("public sealed interface Named extends Node permits Book {"), source("Named"));
+        assertTrue(source("Result").contains("public sealed interface Result permits Book, Pen {"), source("Result"));
+        assertTrue(source("Other").contains("public sealed interface Other permits Book {"), source("Other"));
+        assertTrue(source("Book").contains(") implements Named, Node, Other, Result {"), source("Book"));
+        assertTrue(source("Node").contains("Anything with an id."), source("Node"));
+        assertTrue(source("Node").contains("The id"), source("Node"));
+        assertTrue(source("Node").contains("Deprecated: use *&#47; id"), source("Node"));
+        assertTrue(source("Named").contains("@Nullable String name();"), source("Named"));
+    }
+
+    @Test
+    void aRecordWithNarrowerTypesImplementsItsInterface() {
+        generate("""
+            type Query { node: Node }
+            interface Node {
+              self: Node
+              list: [Node!]
+              nested: [[Node]!]
+              union: [Result!]
+              one: Result
+              books: [Book]
+              names: [String]
+              sub: [Named!]!
+            }
+            interface Named implements Node {
+              self: Named
+              list: [Named!]
+              nested: [[Named]!]
+              union: [Book!]
+              one: Book
+              books: [Book]
+              names: [String!]
+              sub: [Named!]!
+            }
+            type Book implements Node & Named {
+              self: Book!
+              list: [Book!]!
+              nested: [[Book!]!]
+              union: [Book!]
+              one: Book
+              books: [Book!]
+              names: [String!]!
+              sub: [Book!]!
+            }
             union Result = Book
             """, Map.of(), Map.of(), Set.of());
 
-        assertTrue(message.contains("The interface Node is not generated. Map it to an interface of the application,"
-            + " which the records of its types then implement"), message);
-        assertTrue(message.contains("The union Result is not generated. Map it to an interface of the application,"
-            + " which the records of its types then implement"), message);
-        assertTrue(message.contains("schema.graphqls:2:1"), message);
-        assertFalse(Files.exists(output()));
+        assertCompiles();
+        String node = source("Node");
+        assertTrue(node.contains("List<? extends Node> list();"), node);
+        assertTrue(node.contains("List<? extends Result> union();"), node);
+        assertTrue(node.contains("List<? extends Named> sub();"), node);
+        assertTrue(node.contains("List<@Nullable Book> books();"), node);
+        assertTrue(node.contains("List<@Nullable String> names();"), node);
+        assertTrue(source("Book").contains("List<Book> list"), source("Book"));
+    }
+
+    @Test
+    void aFieldThatAResolverResolvesHasNoAccessor() {
+        String sdl = """
+            type Query { node: Node }
+            interface Node { id: ID!  args(a: Int): Int  optional: Int  named: Int  inherited: Int  kept: Int }
+            interface Sub implements Node { id: ID!  args(a: Int): Int  optional: Int  named: Int  inherited(a: Int): Int  kept: Int }
+            type Book implements Node { id: ID!  args(a: Int): Int  optional(a: Int): Int  named: Int  inherited: Int  kept: Int }
+            type Pen implements Node & Sub {
+              id: ID!  args(a: Int): Int  optional: Int  named: Int  inherited(a: Int): Int  kept: Int
+            }
+            """;
+
+        generate(sdl, Map.of(), Map.of(), Set.of("Book.named"));
+
+        assertCompiles();
+        String node = source("Node");
+        assertTrue(node.contains("String id();"), node);
+        assertTrue(node.contains("Integer kept();"), node);
+        for (String omitted : List.of("args", "optional", "named", "inherited")) {
+            assertFalse(node.contains(" " + omitted + "()"), node);
+        }
+        // the resolver field of one type does not concern an interface that it does not implement
+        assertTrue(source("Sub").contains("Integer named();"), source("Sub"));
+        assertTrue(source("Sub").contains("Integer optional();"), source("Sub"));
+    }
+
+    @Test
+    void anInterfaceWithoutAccessorsOrTypes() {
+        generate("""
+            type Query { node: Node  lonely: Lonely  child: Child }
+            interface Node { id(a: Int): ID }
+            type Book implements Node { id(a: Int): ID }
+            interface Lonely { id: ID! }
+            interface Child implements Node { id(a: Int): ID }
+            """, Map.of(), Map.of(), Set.of());
+
+        assertCompiles();
+        assertTrue(source("Node").contains("public sealed interface Node permits Book, Child {"), source("Node"));
+        assertFalse(source("Node").contains("id()"), source("Node"));
+        assertTrue(source("Child").contains("public non-sealed interface Child extends Node {"), source("Child"));
+        assertTrue(source("Lonely").contains("public interface Lonely {"), source("Lonely"));
+        assertTrue(source("Lonely").contains("String id();"), source("Lonely"));
+    }
+
+    @Test
+    void anInterfaceWithATypeThatIsNotGeneratedIsNotSealed() {
+        generate("""
+            type Query implements Rooted { node: Node  search: Result  rooted: Rooted  id: ID }
+            interface Node { id: ID! }
+            interface Named implements Node { id: ID! }
+            type Book implements Node & Named { id: ID! }
+            type Money implements Node & Named { id: ID! }
+            union Result = Book | Money
+            interface Rooted { id: ID }
+            type Pen implements Rooted { id: ID }
+            """, Map.of(), Map.of("Money", "java.lang.Object"), Set.of());
+
+        assertCompiles();
+        for (String name : List.of("Node", "Named", "Result", "Rooted")) {
+            assertFalse(source(name).contains("sealed"), source(name));
+        }
+        // the root type has no record, so its fields keep no accessor from being written
+        assertTrue(source("Rooted").contains("@Nullable String id();"), source("Rooted"));
+    }
+
+    @Test
+    void aMappedSubInterface() {
+        generate("""
+            type Query { node: Node }
+            interface Node { id: ID! }
+            interface Named implements Node { id: ID! }
+            type Book implements Node & Named { id: ID! }
+            """, Map.of(), Map.of("Named", "java.io.Serializable"), Set.of());
+
+        assertCompiles();
+        assertTrue(source("Node").contains("public interface Node {"), source("Node"));
+        assertTrue(source("Book").contains(") implements Serializable, Node {"), source("Book"));
+
+        generate("""
+            type Query { node: Node }
+            interface Node { id: ID! }
+            interface Named implements Node { id: ID! }
+            type Book implements Node & Named { id: ID! }
+            """, Map.of(), Map.of("Node", "java.io.Serializable"), Set.of());
+
+        assertCompiles();
+        assertTrue(source("Named").contains("public sealed interface Named extends Serializable permits Book {"), source("Named"));
+    }
+
+    @Test
+    void theNamesOfAccessorsAndComponentsAgree() {
+        generate("""
+            type Query { a: I  b: record  c: List  d: class }
+            interface I { class: Int  hashCode: Int  equals: Int  list: [I]  other: List  self: record }
+            interface record implements I { class: Int  hashCode: Int  equals: Int  list: [I]  other: List  self: record }
+            type class implements I & record {
+              class_: Int  class: Int  hashCode: Int  equals: Int  list: [class]  other: List  self: class
+            }
+            type List { a: Int }
+            union Nullable = List
+            """, Map.of(), Map.of(), Set.of());
+
+        assertCompiles();
+        for (String name : List.of("I", "record_", "class_")) {
+            assertTrue(source(name).contains("class__"), source(name));
+        }
+        assertTrue(source("record_").contains("@GraphQLName(\"record\")"), source("record_"));
+        assertTrue(source("record_").contains("public sealed interface record_ extends I permits class_ {"), source("record_"));
+    }
+
+    @Test
+    void anImportDoesNotHideAPermittedType() {
+        generate("""
+            type Query { a: I }
+            interface I { a: [Int] }
+            type List implements I { a: [Int] }
+            """, Map.of(), Map.of(), Set.of());
+
+        assertCompiles();
+        assertTrue(source("I").contains("permits example.List {"), source("I"));
+    }
+
+    @Test
+    void theSourcesDoNotDependOnTheOrderOfTheDeclarations() {
+        List<String> types = List.of(
+            "type Query { a: I }",
+            "interface I { class: Int  x: Int }",
+            "interface J { x: Int }",
+            "type B implements J & I { class: Int  x: Int  class_: Int }",
+            "type A implements I & J { class: Int  x: Int }",
+            "union U = B | A",
+            "union T = A | B");
+
+        generate(String.join("\n", types), Map.of(), Map.of(), Set.of());
+        List<String> first = sources();
+        generate(String.join("\n", types.reversed()).replace("J & I", "I & J").replace("B | A", "A | B"),
+            Map.of(), Map.of(), Set.of());
+
+        assertCompiles();
+        assertEquals(first, sources());
+    }
+
+    private List<String> sources() {
+        return Stream.of("I", "J", "A", "B", "U", "T").map(this::source).toList();
     }
 
     @Test

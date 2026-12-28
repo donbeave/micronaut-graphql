@@ -18,6 +18,7 @@ package io.micronaut.graphql.generator.server;
 import graphql.schema.GraphQLEnumType;
 import graphql.schema.GraphQLEnumValueDefinition;
 import graphql.schema.GraphQLFieldDefinition;
+import graphql.schema.GraphQLImplementingType;
 import graphql.schema.GraphQLInputObjectField;
 import graphql.schema.GraphQLInputObjectType;
 import graphql.schema.GraphQLInterfaceType;
@@ -43,6 +44,8 @@ import io.micronaut.sourcegen.JavaPoetSourceGenerator;
 import io.micronaut.sourcegen.model.AnnotationDef;
 import io.micronaut.sourcegen.model.ClassTypeDef;
 import io.micronaut.sourcegen.model.EnumDef;
+import io.micronaut.sourcegen.model.InterfaceDef;
+import io.micronaut.sourcegen.model.MethodDef;
 import io.micronaut.sourcegen.model.ObjectDef;
 import io.micronaut.sourcegen.model.PropertyDef;
 import io.micronaut.sourcegen.model.RecordDef;
@@ -56,6 +59,7 @@ import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -63,16 +67,22 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * Generates the Java types of a server from its schema: a record per object type and input object, and an enum per enum.
+ * Generates the Java types of a server from its schema: a record per object type and input object, an enum per enum, and
+ * an interface per interface and union, which the records of its types implement.
  * The application returns and takes them in the resolver methods of its {@code @GraphQLApi} classes, which the annotation
  * processor checks against the schema.
  *
  * <p>The record of an object type lacks the fields that a method resolves: those with arguments, and those named in
  * {@link ServerGeneratorConfig#resolverFields()}.</p>
+ *
+ * <p>An interface or union is sealed when all its types are generated, as Java permits only classes of the generated
+ * package. The interface of a GraphQL interface has an accessor for each field that the record of every one of its
+ * types holds.</p>
  *
  * @since 6.0.0
  */
@@ -100,6 +110,8 @@ public final class ServerGenerator {
     private final Map<String, String> scalars;
     private final Map<String, String> typeNames;
     private final Set<GraphQLObjectType> roots;
+    // the Java names of the components of the records and interfaces, by type name and field name
+    private final Map<String, Map<String, String>> componentNames = new HashMap<>();
     private final Map<String, String> sources = new TreeMap<>();
     private final List<Problem> problems = new ArrayList<>();
 
@@ -153,14 +165,15 @@ public final class ServerGenerator {
     private Map<String, String> generate() {
         checkOptions();
         sources.put("package-info.java", JavaText.nullMarkedPackage(config.packageName()));
+        nameComponents();
         types().filter(type -> !config.typeMappings().containsKey(type.getName())).forEach(type -> {
             switch (type) {
                 case GraphQLEnumType anEnum -> writeEnum(anEnum);
                 case GraphQLInputObjectType input -> writeRecord(input, "input", List.of(), input.getFieldDefinitions());
-                case GraphQLObjectType object when !roots.contains(object) -> writeRecord(object, "type", supertypes(object),
-                    object.getFieldDefinitions().stream().filter(field -> !isResolved(object, field)).toList());
-                case GraphQLInterfaceType anInterface -> unsupported(anInterface, "interface");
-                case GraphQLUnionType union -> unsupported(union, "union");
+                case GraphQLObjectType object when !roots.contains(object) ->
+                    writeRecord(object, "type", supertypes(object), components(object));
+                case GraphQLInterfaceType anInterface -> writeInterface(anInterface);
+                case GraphQLUnionType union -> writeUnion(union);
                 default -> { }
             }
         });
@@ -178,11 +191,6 @@ public final class ServerGenerator {
         config.resolverFields().stream().sorted().filter(field -> objectTypes()
                 .noneMatch(type -> type.getFieldDefinitions().stream().anyMatch(definition -> field.equals(coordinates(type, definition)))))
             .forEach(field -> problem(null, "The resolver field " + field + " matches no field of an object type"));
-    }
-
-    private void unsupported(GraphQLNamedType type, String kind) {
-        problem(type, "The " + kind + " " + type.getName() + " is not generated. Map it to an interface of the application,"
-            + " which the records of its types then implement");
     }
 
     private Stream<GraphQLNamedType> types() {
@@ -207,7 +215,143 @@ public final class ServerGenerator {
 
     private List<GraphQLNamedType> supertypes(GraphQLObjectType type) {
         return Stream.concat(type.getInterfaces().stream().map(GraphQLNamedType.class::cast), types()
-            .filter(other -> other instanceof GraphQLUnionType union && union.getTypes().contains(type))).toList();
+                .filter(other -> other instanceof GraphQLUnionType union && union.getTypes().contains(type)))
+            // not in the order of the declarations
+            .sorted(Comparator.comparing(GraphQLNamedType::getName))
+            .toList();
+    }
+
+    private List<GraphQLFieldDefinition> components(GraphQLObjectType type) {
+        return type.getFieldDefinitions().stream().filter(field -> !isResolved(type, field)).toList();
+    }
+
+    /**
+     * @return the object types that implement an interface, without the root types that no class of the application stands for
+     */
+    private Stream<GraphQLObjectType> implementers(GraphQLInterfaceType type) {
+        return objectTypes().filter(object -> implementsInterface(object, type)
+            && (!roots.contains(object) || config.typeMappings().containsKey(object.getName())));
+    }
+
+    private Stream<GraphQLInterfaceType> subInterfaces(GraphQLInterfaceType type) {
+        return types().filter(GraphQLInterfaceType.class::isInstance).map(GraphQLInterfaceType.class::cast)
+            .filter(other -> implementsInterface(other, type));
+    }
+
+    private static boolean implementsInterface(GraphQLImplementingType type, GraphQLInterfaceType anInterface) {
+        return type.getInterfaces().stream().anyMatch(other -> other.getName().equals(anInterface.getName()));
+    }
+
+    /**
+     * @return the fields that the interface has accessors for: those that the record of every implementing type holds. A
+     * GraphQL type declares all the interfaces that it implements, directly or not, so an interface never has fewer
+     * accessors than one that it extends requires it to override
+     */
+    private List<GraphQLFieldDefinition> accessors(GraphQLInterfaceType type) {
+        List<GraphQLObjectType> objects = implementers(type).toList();
+        List<GraphQLInterfaceType> interfaces = Stream.concat(Stream.of(type), subInterfaces(type)).toList();
+        return type.getFieldDefinitions().stream()
+            .filter(field -> interfaces.stream().allMatch(anInterface -> anInterface.getFieldDefinition(field.getName()).getArguments().isEmpty()))
+            .filter(field -> objects.stream().noneMatch(object -> isResolved(object, object.getFieldDefinition(field.getName()))))
+            .toList();
+    }
+
+    /**
+     * Names the record components and the accessors. A record implements the accessors of its interfaces, so all the types
+     * that interfaces connect are named together.
+     */
+    private void nameComponents() {
+        Map<String, Set<String>> groups = new HashMap<>();
+        List<GraphQLImplementingType> types = types().filter(GraphQLImplementingType.class::isInstance)
+            .map(GraphQLImplementingType.class::cast).toList();
+        types.forEach(type -> groups.put(type.getName(), new TreeSet<>(Set.of(type.getName()))));
+        for (GraphQLImplementingType type : types) {
+            for (GraphQLNamedType anInterface : type.getInterfaces()) {
+                Set<String> group = groups.get(type.getName());
+                Set<String> other = groups.get(anInterface.getName());
+                if (group != other) {
+                    group.addAll(other);
+                    other.forEach(name -> groups.put(name, group));
+                }
+            }
+        }
+        for (Set<String> group : Set.copyOf(groups.values())) {
+            Set<String> fields = new TreeSet<>();
+            for (String name : group) {
+                List<GraphQLFieldDefinition> definitions = schema.getType(name) instanceof GraphQLObjectType object
+                    ? components(object) : accessors((GraphQLInterfaceType) schema.getType(name));
+                definitions.forEach(field -> fields.add(field.getName()));
+            }
+            Map<String, String> names = JavaNames.escape(List.copyOf(fields), JavaNames::isReservedComponentName);
+            group.forEach(name -> componentNames.put(name, names));
+        }
+    }
+
+    private boolean isGenerated(GraphQLNamedType type) {
+        return !config.typeMappings().containsKey(type.getName()) && !(type instanceof GraphQLObjectType object && roots.contains(object));
+    }
+
+    /**
+     * @return whether the generated interface is sealed: it has a record, and all its subtypes are generated
+     */
+    private boolean isSealed(GraphQLInterfaceType type) {
+        return implementers(type).findAny().isPresent()
+            && objectTypes().filter(object -> implementsInterface(object, type)).allMatch(this::isGenerated)
+            && subInterfaces(type).allMatch(this::isGenerated);
+    }
+
+    private void writeInterface(GraphQLInterfaceType type) {
+        InterfaceDef.InterfaceDefBuilder builder = InterfaceDef.builder(className(type))
+            .addModifiers(Modifier.PUBLIC)
+            .addAnnotations(graphQLName(typeNames.get(type.getName()), type))
+            .addJavadoc(javadoc(type, "interface"));
+        type.getInterfaces().stream().map(GraphQLNamedType.class::cast).map(this::className).sorted().distinct()
+            .forEach(name -> builder.addSuperinterface(ClassTypeDef.of(name)));
+        for (GraphQLFieldDefinition field : accessors(type)) {
+            String name = componentNames.get(type.getName()).get(field.getName());
+            MethodDef.MethodDefBuilder method = MethodDef.builder(name)
+                .addModifiers(Modifier.PUBLIC, Modifier.ABSTRACT)
+                .returns(typeDef(field.getType(), field, isAbstract(GraphQLTypeUtil.unwrapAll(field.getType()))));
+            String documentation = documentation(field.getDescription(), field.getDeprecationReason());
+            if (documentation != null) {
+                method.addJavadoc(JavaText.escapeJavadoc(documentation));
+            }
+            builder.addMethod(method.build());
+        }
+        boolean sealed = isSealed(type);
+        List<GraphQLNamedType> subtypes = Stream.<GraphQLNamedType>concat(implementers(type), subInterfaces(type)).toList();
+        // an interface without a record cannot be sealed, and then Java wants to know that it is open on purpose
+        boolean nonSealed = !sealed && type.getInterfaces().stream().map(GraphQLInterfaceType.class::cast)
+            .anyMatch(parent -> isGenerated(parent) && isSealed(parent));
+        writeSealed(type, builder.build(), sealed ? subtypes : List.of(), nonSealed);
+    }
+
+    private void writeUnion(GraphQLUnionType type) {
+        InterfaceDef.InterfaceDefBuilder builder = InterfaceDef.builder(className(type))
+            .addModifiers(Modifier.PUBLIC)
+            .addAnnotations(graphQLName(typeNames.get(type.getName()), type))
+            .addJavadoc(javadoc(type, "union"));
+        List<GraphQLNamedType> members = type.getTypes().stream().map(GraphQLNamedType.class::cast).toList();
+        writeSealed(type, builder.build(), members.stream().allMatch(this::isGenerated) ? members : List.of(), false);
+    }
+
+    /**
+     * @param permits the types that a sealed interface permits, none for one that is not sealed
+     */
+    private void writeSealed(GraphQLNamedType type, InterfaceDef definition, List<GraphQLNamedType> permits, boolean nonSealed) {
+        String name = typeNames.get(type.getName());
+        String source = render(definition);
+        if (!permits.isEmpty()) {
+            source = JavaText.sealInterface(source, config.packageName(), name,
+                permits.stream().map(permitted -> typeNames.get(permitted.getName())).sorted().toList());
+        } else if (nonSealed) {
+            source = JavaText.unsealInterface(source, name);
+        }
+        sources.put(name + ".java", source);
+    }
+
+    private static boolean isAbstract(GraphQLType type) {
+        return type instanceof GraphQLInterfaceType || type instanceof GraphQLUnionType;
     }
 
     private void writeEnum(GraphQLEnumType type) {
@@ -248,8 +392,8 @@ public final class ServerGenerator {
         supertypes.stream().map(this::className).distinct().forEach(name -> builder.addSuperinterface(ClassTypeDef.of(name)));
         StringBuilder javadoc = new StringBuilder(javadoc(type, kind));
         // not one by one: the name of a field must not depend on the fields before it
-        Map<String, String> names = JavaNames.escape(fields.stream().map(GraphQLNamedSchemaElement::getName).toList(),
-            JavaNames::isReservedComponentName);
+        Map<String, String> names = type instanceof GraphQLObjectType ? componentNames.get(type.getName())
+            : JavaNames.escape(fields.stream().map(GraphQLNamedSchemaElement::getName).toList(), JavaNames::isReservedComponentName);
         String separator = "\n\n";
         for (GraphQLNamedSchemaElement field : fields) {
             String name = names.get(field.getName());
@@ -286,12 +430,20 @@ public final class ServerGenerator {
     }
 
     private TypeDef typeDef(GraphQLNamedSchemaElement element) {
-        return typeDef(element instanceof GraphQLFieldDefinition field ? field.getType() : ((GraphQLInputObjectField) element).getType(), element);
+        return typeDef(element instanceof GraphQLFieldDefinition field ? field.getType() : ((GraphQLInputObjectField) element).getType(),
+            element, false);
     }
 
-    private TypeDef typeDef(GraphQLType type, GraphQLNamedSchemaElement element) {
+    /**
+     * @param covariant whether the elements of lists are {@code ? extends}, so that a record whose elements have a
+     *                  narrower type implements the accessor of its interface
+     */
+    private TypeDef typeDef(GraphQLType type, GraphQLNamedSchemaElement element, boolean covariant) {
         TypeDef typeDef = switch (GraphQLTypeUtil.unwrapNonNull(type)) {
-            case GraphQLList list -> TypeDef.parameterized(ClassTypeDef.of(List.class), typeDef(list.getWrappedType(), element));
+            case GraphQLList list -> {
+                TypeDef item = typeDef(list.getWrappedType(), element, covariant);
+                yield TypeDef.parameterized(ClassTypeDef.of(List.class), covariant ? TypeDef.wildcardSubtypeOf(item) : item);
+            }
             case GraphQLScalarType scalar -> scalarType(scalar, element);
             case GraphQLNamedType named -> {
                 if (named instanceof GraphQLObjectType object && roots.contains(object) && !config.typeMappings().containsKey(named.getName())) {

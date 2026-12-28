@@ -17,9 +17,11 @@ package io.micronaut.graphql.generator;
 
 import io.micronaut.core.annotation.Internal;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Text of generated Java sources that comes from a schema.
@@ -96,6 +98,46 @@ public final class JavaText {
             }
         }
         return sb.append('"').toString();
+    }
+
+    /**
+     * Seals an interface of a rendered source, which Micronaut SourceGen 2.2.4 cannot write.
+     *
+     * @param rendered    the source of a public interface
+     * @param packageName its package, and that of the permitted types
+     * @param name        its simple name
+     * @param permits     the simple names of the permitted types
+     * @return the source
+     */
+    public static String sealInterface(String rendered, String packageName, String name, List<String> permits) {
+        // an import of the same simple name hides the type of the package
+        String clause = permits.stream()
+            .map(type -> rendered.contains("." + type + ";\n") ? packageName + "." + type : type)
+            .collect(Collectors.joining(", ", " permits ", " "));
+        Matcher matcher = declaration(rendered, name);
+        int brace = rendered.indexOf('{', matcher.end());
+        return rendered.substring(0, matcher.start()) + "public sealed interface " + name
+            + rendered.substring(matcher.end(), brace).stripTrailing() + clause + rendered.substring(brace);
+    }
+
+    /**
+     * Declares an interface of a rendered source {@code non-sealed}, which Micronaut SourceGen 2.2.4 cannot write.
+     *
+     * @param rendered the source of a public interface
+     * @param name     its simple name
+     * @return the source
+     */
+    public static String unsealInterface(String rendered, String name) {
+        Matcher matcher = declaration(rendered, name);
+        return rendered.substring(0, matcher.start()) + "public non-sealed interface " + name + rendered.substring(matcher.end());
+    }
+
+    private static Matcher declaration(String rendered, String name) {
+        Matcher matcher = Pattern.compile("(?m)^public interface " + Pattern.quote(name) + "(?![\\w$])").matcher(rendered);
+        if (!matcher.find()) {
+            throw new IllegalStateException("No declaration of the interface " + name + " in:\n" + rendered);
+        }
+        return matcher;
     }
 
     /**
