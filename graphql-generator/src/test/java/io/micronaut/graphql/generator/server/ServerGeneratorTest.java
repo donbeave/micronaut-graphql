@@ -270,8 +270,11 @@ class ServerGeneratorTest {
             () -> new ServerGeneratorConfig(List.of(schema), directory, "a.class", Map.of(), Map.of(), Set.of(), null));
         assertMessage("Invalid Java type for GraphQL scalar 'A': List<",
             () -> config(schema, Map.of("A", "List<"), Map.of(), Set.of()));
-        assertMessage("Invalid Java class for GraphQL type 'A': app.A<String>. Expected the name of a class, without type arguments",
-            () -> config(schema, Map.of(), Map.of("A", "app.A<String>"), Set.of()));
+        for (String type : List.of("app.A<String>", "Money", "app.Outer$Inner")) {
+            assertMessage("Invalid Java class for GraphQL type 'A': " + type
+                    + ". Expected the qualified name of a class, without type arguments, and a nested class as Outer.Inner",
+                () -> config(schema, Map.of(), Map.of("A", type), Set.of()));
+        }
     }
 
     @Test

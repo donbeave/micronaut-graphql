@@ -458,7 +458,7 @@ Compile the output directory as a source directory of the application, which nee
 |The Java type of a scalar, such as `java.net.URI`, `long` or `java.util.Map<String, Object>`. Scalar descriptors in `META-INF/micronaut/graphql/scalars.properties` on the class path of the command are read too. A scalar without a type is an error. The application still provides the scalar at run time, as for any schema.
 
 |`--type-mapping <Type>=<class>`
-|A class or interface of the application that stands for a type, which is then not generated. Each interface and union needs one: the records of its types implement it.
+|A class or interface of the application that stands for a type, which is then not generated: its qualified name, and a nested class as `Outer.Inner`. Each interface and union needs one: the records of its types implement it.
 
 |`--resolver-field <Type.field>`
 |A field without arguments that a resolver method resolves, so that the record of the type lacks it. A field with arguments is always left out.

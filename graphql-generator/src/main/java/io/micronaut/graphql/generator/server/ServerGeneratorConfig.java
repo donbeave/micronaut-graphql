@@ -71,9 +71,10 @@ public record ServerGeneratorConfig(
             }
         });
         typeMappings.forEach((name, type) -> {
-            if (!SourceVersion.isName(type)) {
+            // unqualified, it would be looked for in the generated package, and a binary name is not one in a source
+            if (!SourceVersion.isName(type) || type.indexOf('.') < 0 || type.indexOf('$') >= 0) {
                 throw new IllegalArgumentException("Invalid Java class for GraphQL type '" + name + "': " + type
-                    + ". Expected the name of a class, without type arguments");
+                    + ". Expected the qualified name of a class, without type arguments, and a nested class as Outer.Inner");
             }
         });
     }
