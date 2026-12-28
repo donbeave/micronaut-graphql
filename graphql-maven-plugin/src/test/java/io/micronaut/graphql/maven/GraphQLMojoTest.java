@@ -371,10 +371,10 @@ class GraphQLMojoTest {
 
     @Test
     void executionIdsThatDifferInCaseListTheirSourcesInDistinctFiles() {
-        String books = GenerateClientMojo.generatedListName("books");
-        String upper = GenerateClientMojo.generatedListName("Books");
-        String unsafe = GenerateClientMojo.generatedListName("books/");
-        String sanitized = GenerateClientMojo.generatedListName("books_");
+        String books = GeneratedList.name("client", "books");
+        String upper = GeneratedList.name("client", "Books");
+        String unsafe = GeneratedList.name("client", "books/");
+        String sanitized = GeneratedList.name("client", "books_");
         assertEquals(4, Stream.of(books, upper, unsafe, sanitized).map(name -> name.toLowerCase(Locale.ROOT)).distinct().count());
         assertTrue(books.startsWith(".micronaut-graphql-client-books-") && books.endsWith(".files"), books);
     }
@@ -446,6 +446,96 @@ class GraphQLMojoTest {
         mojo.skip = true;
         mojo.execute();
         assertFalse(Files.exists(dir.resolve("target/graphql/validation.txt")));
+    }
+
+    @Test
+    void generateServerAddsTheCompileSourceRoot() throws Exception {
+        write("src/main/resources/graphql/schema.graphqls",
+            "type Query { book: Book } type Book { title: String price: Money author: String at: Date } type Money { amount: String } scalar Date");
+        GenerateServerMojo mojo = generateServer("default", null);
+        mojo.execute();
+        assertTrue(project.getCompileSourceRoots().isEmpty(), "skipped without a package");
+        assertFalse(Files.exists(mojo.outputDirectory.toPath()));
+
+        mojo.packageName = "example.server";
+        mojo.scalars = Map.of("Date", "java.time.LocalDate");
+        mojo.typeMappings = Map.of("Money", "example.Money");
+        mojo.resolverFields = Set.of("Book.author");
+        // the schema of the sources, not the one the annotation processor writes after them
+        mojo.codeFirst = true;
+        mojo.execute();
+
+        assertEquals(List.of(mojo.outputDirectory.getAbsolutePath()), project.getCompileSourceRoots());
+        Path directory = dir.resolve("target/generated-sources/graphql-server/example/server");
+        String book = Files.readString(directory.resolve("Book.java"));
+        assertTrue(book.contains("LocalDate at") && book.contains("Money price") && !book.contains("author"), book);
+        assertTrue(Files.exists(directory.resolve("BookAuthorResolver.java")));
+        assertTrue(Files.exists(directory.resolve("QueryBookResolver.java")));
+        assertFalse(Files.exists(directory.resolve("Money.java")), "mapped");
+
+        mojo.resolverFields = Set.of("Book.nope");
+        MojoFailureException e = assertThrows(MojoFailureException.class, mojo::execute);
+        assertTrue(e.getMessage().contains("Book.nope"), e.getMessage());
+        mojo.resolverFields = Set.of();
+        mojo.typeMappings = Map.of("Money", "Money");
+        assertThrows(MojoFailureException.class, mojo::execute);
+
+        // without schema files, the sources generated before must not be compiled
+        Files.delete(dir.resolve("src/main/resources/graphql/schema.graphqls"));
+        mojo.execute();
+        assertFalse(Files.exists(directory.resolve("Book.java")));
+
+        mojo.typeMappings = Map.of();
+        mojo.schemaFiles = List.of(dir.resolve("missing.graphqls").toFile());
+        e = assertThrows(MojoFailureException.class, mojo::execute);
+        assertTrue(e.getMessage().contains("missing.graphqls"), e.getMessage());
+    }
+
+    @Test
+    void serverExecutionsThatShareTheOutputDirectoryDeleteOnlyTheirOwnSources() throws Exception {
+        GenerateServerMojo books = generateServer("books", "example.books");
+        GenerateServerMojo authors = generateServer("authors", "example.authors");
+        books.scalars = Map.of("Date", "java.time.LocalDate");
+        authors.scalars = books.scalars;
+        books.execute();
+        authors.execute();
+        Path output = dir.resolve("target/generated-sources/graphql-server/example");
+
+        books.packageName = "example.library";
+        books.execute();
+
+        assertFalse(Files.exists(output.resolve("books/QueryBookResolver.java")), "of the package before");
+        assertTrue(Files.exists(output.resolve("library/QueryBookResolver.java")));
+        assertTrue(Files.exists(output.resolve("authors/QueryBookResolver.java")));
+    }
+
+    @Test
+    void removingTheServerPackageDeletesTheServerSourcesOfASharedDirectoryOnly() throws Exception {
+        write("src/main/graphql/book.graphql", "query GetBook { book(id: 1) { id } }");
+        GenerateClientMojo client = clientExecution("default", "src/main/graphql", "example.client");
+        client.execute();
+        GenerateServerMojo server = generateServer("default", "example.server");
+        server.outputDirectory = client.outputDirectory;
+        server.scalars = Map.of("Date", "java.time.LocalDate");
+        server.execute();
+        Path output = client.outputDirectory.toPath().resolve("example");
+        assertTrue(Files.exists(output.resolve("server/QueryBookResolver.java")));
+
+        server.packageName = null;
+        server.execute();
+
+        assertFalse(Files.exists(output.resolve("server/QueryBookResolver.java")));
+        assertFalse(Files.exists(output.resolve("server/Book.java")));
+        assertTrue(Files.exists(output.resolve("client/GetBookQuery.java")));
+    }
+
+    private GenerateServerMojo generateServer(String id, String packageName) {
+        GenerateServerMojo mojo = new GenerateServerMojo();
+        configure(mojo);
+        mojo.packageName = packageName;
+        mojo.outputDirectory = dir.resolve("target/generated-sources/graphql-server").toFile();
+        mojo.mojoExecution = new MojoExecution(new MojoDescriptor(), id);
+        return mojo;
     }
 
     private ValidateMojo validate() {

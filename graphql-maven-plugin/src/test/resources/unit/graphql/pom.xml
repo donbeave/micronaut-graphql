@@ -31,6 +31,13 @@
             <Date>java.time.LocalDate</Date>
             <JSON>java.util.Map</JSON>
           </scalars>
+          <typeMappings>
+            <Money>example.Money</Money>
+          </typeMappings>
+          <resolverFields>
+            <resolverField>Book.author</resolverField>
+            <resolverField>Author.books</resolverField>
+          </resolverFields>
           <outputDirectory>target/generated-sources/client</outputDirectory>
           <skip>true</skip>
         </configuration>

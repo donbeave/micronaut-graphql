@@ -16,6 +16,8 @@
 package io.micronaut.graphql.maven;
 
 import io.micronaut.graphql.generator.SourceFiles;
+import io.micronaut.graphql.generator.client.ClientGeneratorConfig;
+import org.apache.maven.artifact.DependencyResolutionRequiredException;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.project.MavenProject;
@@ -24,6 +26,9 @@ import org.jspecify.annotations.Nullable;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.MalformedURLException;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -31,8 +36,11 @@ import java.nio.file.Path;
 import java.nio.file.PathMatcher;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 /**
@@ -148,6 +156,40 @@ public abstract class AbstractGraphQLMojo extends AbstractMojo {
      */
     protected static boolean hasSchemaFiles(List<Path> sources) {
         return !SourceFiles.expand(sources, SourceFiles.SCHEMA_EXTENSIONS).isEmpty();
+    }
+
+    /**
+     * Reads the scalars of the dependencies of the project, and not those of its own output directory: at
+     * this point of the build, it has the resources of the build before, if any.
+     */
+    Map<String, String> loadProjectScalars() {
+        List<String> elements;
+        try {
+            elements = project.getCompileClasspathElements();
+        } catch (DependencyResolutionRequiredException e) {
+            getLog().warn("Unable to inspect compile classpath for " + ClientGeneratorConfig.SCALARS_RESOURCE + ": " + e.getMessage());
+            return Map.of();
+        }
+        if (elements == null || elements.isEmpty()) {
+            return Map.of();
+        }
+        List<URL> urls = new ArrayList<>(elements.size());
+        String ownOutput = project.getBuild().getOutputDirectory();
+        for (String element : elements) {
+            if (element == null || element.equals(ownOutput)) {
+                continue;
+            }
+            try {
+                urls.add(Path.of(element).toUri().toURL());
+            } catch (MalformedURLException e) {
+                getLog().warn("Skipping invalid classpath entry " + element + ": " + e.getMessage());
+            }
+        }
+        try (URLClassLoader loader = new URLClassLoader(urls.toArray(URL[]::new), null)) {
+            return new LinkedHashMap<>(ClientGeneratorConfig.loadClasspathScalars(loader));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Unable to scan compile classpath for " + ClientGeneratorConfig.SCALARS_RESOURCE, e);
+        }
     }
 
     /**

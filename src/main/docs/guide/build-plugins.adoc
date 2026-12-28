@@ -1,4 +1,4 @@
-Micronaut GraphQL ships a Gradle plugin and a Maven plugin that check your GraphQL schema and client operations at build time and generate Java records for the operations your application sends to other GraphQL APIs. The Gradle plugin also generates the <<build-plugins-server-types, Java types of a server>> from its schema. Both plugins run the same generator (`micronaut-graphql-generator`), which needs neither a running application nor the Micronaut runtime:
+Micronaut GraphQL ships a Gradle plugin and a Maven plugin that check your GraphQL schema and client operations at build time and generate Java records for the operations your application sends to other GraphQL APIs. Both also generate the <<build-plugins-server-types, Java types of a server>> from its schema. Both plugins run the same generator (`micronaut-graphql-generator`), which needs neither a running application nor the Micronaut runtime:
 
 * *validation*: parses the SDL files of the schema and the client operation documents, validates the operations against the schema with the rules of the GraphQL specification, and reports every problem as `file:line:column: message`
 * *schema diff*: compares the schema with a checked-in baseline and classifies each change as breaking, dangerous or safe, failing the build on breaking changes
@@ -233,6 +233,10 @@ As with Gradle, the records that `generate-client` writes use the JSpecify annot
 |`generate-client`
 |`generate-sources`
 |Generates Java records for the client operations into `target/generated-sources/graphql` and adds that directory to the compile source roots. Without operations, it only deletes the sources it generated before; operations without a schema fail the build. Executions may share the output directory when each generates its own `packageName`: each deletes only the sources it generated, which it lists in `.micronaut-graphql-client-<execution id>-<digest>.files` there, and keeps those that another execution generates now, such as a package that execution took over.
+
+|`generate-server`
+|`generate-sources`
+|Generates the <<build-plugins-server-types, Java types of a server>> into `target/generated-sources/graphql-server` and adds that directory to the compile source roots, once `packageName` is set. Without `packageName`, or without schema files in `schemaDirectory`, it only deletes the sources it generated before. Executions may share the output directory as those of `generate-client` do, with `.micronaut-graphql-server-<execution id>-<digest>.files`.
 |===
 
 The parameters mirror the Gradle extension, with Maven paths:
@@ -289,13 +293,17 @@ The parameters mirror the Gradle extension, with Maven paths:
 |`graphql.client`
 |`generate-client`
 
+|`packageName` (`graphql.serverPackageName`)
+|none: without it, nothing is generated
+|`generate-server`
+
 |`serdeable` (`graphql.serdeable`)
 |`true`
 |`generate-client`
 
 |`scalars`
-|none (supports scalar names and `Type.field` overrides; also discovers `META-INF/micronaut/graphql/scalars.properties` of the compile dependencies of the project, in `fully.qualified.Type=ScalarName` format)
-|`generate-client`
+|none (supports scalar names and `Type.field` overrides; also discovers `META-INF/micronaut/graphql/scalars.properties` of the compile dependencies of the project, in `fully.qualified.Type=ScalarName` format). `generate-server` takes scalar names only
+|`generate-client`, `generate-server`
 
 |`nullability` (`graphql.nullability`)
 |`JSPECIFY` (`JSPECIFY` or `NONE`)
@@ -312,6 +320,14 @@ The parameters mirror the Gradle extension, with Maven paths:
 |`outputDirectory` (`graphql.outputDirectory`)
 |`${project.build.directory}/generated-sources/graphql`
 |`generate-client`
+
+|`outputDirectory` (`graphql.serverOutputDirectory`)
+|`${project.build.directory}/generated-sources/graphql-server`
+|`generate-server`
+
+|`typeMappings`, `resolverFields`
+|none
+|`generate-server`
 
 |`skip` (`graphql.skip`)
 |`false`
@@ -438,7 +454,7 @@ The commands are `validate`, `diff`, `update-baseline`, `generate-client` and <<
 [[build-plugins-server-types]]
 === Server types
 
-For a schema-first application, `generate-server` writes the Java types that the resolver methods return and take: a record per object type and input type, an enum per enum, an interface per interface and union, and a <<build-plugins-server-resolvers, resolver interface>> per field that a method resolves. The Maven plugin does not run it yet. With Gradle, set the package of the generated sources, and compile the application as usual:
+For a schema-first application, `generate-server` writes the Java types that the resolver methods return and take: a record per object type and input type, an enum per enum, an interface per interface and union, and a <<build-plugins-server-resolvers, resolver interface>> per field that a method resolves. With Gradle, set the package of the generated sources, and compile the application as usual:
 
 [source,groovy]
 .build.gradle
@@ -467,6 +483,35 @@ graphql {
 ----
 
 The settings of `server` are those of the options below, except that `packageName` has no default: the command line uses `graphql.server`, and the plugin generates nothing without one. The server shares neither its `outputDirectory` nor its package with the client.  `graphqlGenerateServer` reads `server.schemaFiles`, by default the `schemaFiles` of the extension. It finds the scalar descriptors on the compile class path of the project. The annotation processor reads `src/main/resources/graphql`: when the schema of the server is elsewhere, also pass `-Amicronaut.graphql.schema.dir=<directory>` to the compiler. After `codeFirst()` the server keeps reading `src/main/resources/graphql`.
+
+With Maven, the goal `generate-server` takes the same settings. Give it an execution of its own, as `packageName` of the configuration of the plugin is also that of `generate-client`. As with Gradle, `packageName` has no default:
+
+[source,xml]
+.pom.xml
+----
+<execution>
+    <id>server</id>
+    <goals>
+        <goal>generate-server</goal>
+    </goals>
+    <configuration>
+        <packageName>example.graphql</packageName>
+        <scalars>
+            <Url>java.net.URI</Url>
+        </scalars>
+        <typeMappings>
+            <Money>example.Money</Money>
+        </typeMappings>
+        <resolverFields>
+            <resolverField>Book.author</resolverField>
+        </resolverFields>
+    </configuration>
+</execution>
+----
+
+WARNING: `scalars` in the configuration of the plugin apply to both goals. A `Type.field` key, which only `generate-client` takes, fails `generate-server`: put such keys in the configuration of the `generate-client` execution.
+
+It reads `schemaFiles`, or else `schemaDirectory`, also with `codeFirst`. As with Gradle, pass `-Amicronaut.graphql.schema.dir=<directory>` to the compiler when that is not `src/main/resources/graphql`.
 
 On the command line:
 

@@ -184,6 +184,18 @@ public final class ServerGenerator {
         return SOURCES.clean(outputDirectory, keep);
     }
 
+    /**
+     * Deletes files that a previous generation wrote, except those to keep and those that do not start with
+     * {@link #GENERATED_MARKER}: for a build whose output directory other generations may share.
+     *
+     * @param files the files that a previous generation wrote
+     * @param keep  the files to keep
+     * @return the deleted files
+     */
+    public static List<Path> clean(Collection<Path> files, Collection<Path> keep) {
+        return SOURCES.clean(files, keep);
+    }
+
     private Map<String, String> generate() {
         checkOptions();
         sources.put("package-info.java", JavaText.nullMarkedPackage(config.packageName()));
