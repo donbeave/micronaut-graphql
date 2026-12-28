@@ -108,6 +108,8 @@ class ShopTest {
         assertEquals(List.of("{bookAdded={title=Physics}}"), events("subscription { bookAdded(genre: default) { title } }"));
         assertEquals(List.of("{changes={__typename=Author, id=a1}}", "{changes={__typename=Book, id=b1}}"),
             events("subscription { changes { __typename id } }"));
+        assertEquals(List.of("{batches=[{id=b1}, {id=b2}]}"), events("subscription { batches { id } }"));
+        assertEquals(List.of("{pages=[[{id=a1}]]}"), events("subscription { pages { id } }"));
     }
 
     private List<String> events(String subscription) {

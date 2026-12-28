@@ -15,18 +15,24 @@
  */
 package example.shop;
 
+import example.shop.graphql.Author;
 import example.shop.graphql.Book;
 import example.shop.graphql.Genre;
 import example.shop.graphql.Node;
+import example.shop.graphql.SubscriptionBatchesResolver;
 import example.shop.graphql.SubscriptionBookAddedResolver;
 import example.shop.graphql.SubscriptionChangesResolver;
+import example.shop.graphql.SubscriptionPagesResolver;
 import io.micronaut.graphql.annotation.GraphQLApi;
 import org.jspecify.annotations.Nullable;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
 
+import java.util.List;
+
 @GraphQLApi
-class SubscriptionApi implements SubscriptionBookAddedResolver, SubscriptionChangesResolver {
+class SubscriptionApi implements SubscriptionBookAddedResolver, SubscriptionChangesResolver,
+    SubscriptionBatchesResolver, SubscriptionPagesResolver {
 
     private final Catalog catalog;
 
@@ -42,5 +48,16 @@ class SubscriptionApi implements SubscriptionBookAddedResolver, SubscriptionChan
     @Override
     public Publisher<Node> changes() {
         return Flux.just(catalog.author, catalog.books.get(0));
+    }
+
+    // publishers of lists of a narrower type than that of the interface
+    @Override
+    public Publisher<List<Book>> batches() {
+        return Flux.just(catalog.books);
+    }
+
+    @Override
+    public Publisher<List<List<Author>>> pages() {
+        return Flux.just(List.of(List.of(catalog.author)));
     }
 }

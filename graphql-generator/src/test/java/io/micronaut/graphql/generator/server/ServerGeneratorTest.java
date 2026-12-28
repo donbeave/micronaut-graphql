@@ -524,6 +524,18 @@ class ServerGeneratorTest {
     }
 
     @Test
+    void publishersOfListsOfAbstractTypes() {
+        generate("type Query { a: Int } type Subscription { l: [N!]! m: [[U]] } interface N { a: Int } type M implements N { a: Int } union U = M",
+            Map.of(), Map.of(), Set.of());
+
+        assertCompiles();
+        assertTrue(source("SubscriptionLResolver").contains("Publisher<? extends List<? extends N>> l()"),
+            source("SubscriptionLResolver"));
+        assertTrue(source("SubscriptionMResolver").contains("Publisher<? extends List<? extends @Nullable List<? extends @Nullable U>>> m()"),
+            source("SubscriptionMResolver"));
+    }
+
+    @Test
     void namesThatTheResolverInterfacesAlsoUse() {
         generate("""
             type Query { a(in: Argument): Field  b(n: Int): [Source]  c: Publisher  d: Mutation_  e: List }

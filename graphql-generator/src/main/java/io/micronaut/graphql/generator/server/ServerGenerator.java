@@ -430,7 +430,8 @@ public final class ServerGenerator {
         boolean covariant = isAbstract(GraphQLTypeUtil.unwrapAll(field.getType()));
         TypeDef item = typeDef(GraphQLNonNull.nonNull(GraphQLTypeUtil.unwrapNonNull(field.getType())), field, covariant);
         return TypeDef.parameterized(ClassTypeDef.of("org.reactivestreams.Publisher"),
-            isAbstract(GraphQLTypeUtil.unwrapNonNull(field.getType())) ? TypeDef.wildcardSubtypeOf(item) : item);
+            // also for a list of them, whose type has a wildcard itself
+            covariant ? TypeDef.wildcardSubtypeOf(item) : item);
     }
 
     private static boolean isAbstract(GraphQLType type) {

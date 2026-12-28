@@ -110,4 +110,6 @@ type Mutation {
 type Subscription {
     bookAdded(genre: Genre): Book!
     changes: Node!
+    batches: [Node!]!
+    pages: [[Node!]!]!
 }
