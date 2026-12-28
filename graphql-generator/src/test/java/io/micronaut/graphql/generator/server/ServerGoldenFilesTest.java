@@ -38,7 +38,7 @@ class ServerGoldenFilesTest {
     Path dir;
 
     @Test
-    void recordsAndEnums() {
+    void typesAndResolverInterfaces() {
         ServerGenerator.generate(new ServerGeneratorConfig(List.of(SOURCES.resolve("schema.graphqls")), dir.resolve("out"),
             "example.server", Map.of("Date", "java.time.LocalDate"),
             Map.of("Node", "java.io.Serializable", "SearchResult", "java.lang.Cloneable"),

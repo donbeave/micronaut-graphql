@@ -15,6 +15,7 @@
  */
 package io.micronaut.graphql.generator.server;
 
+import graphql.schema.GraphQLArgument;
 import graphql.schema.GraphQLEnumType;
 import graphql.schema.GraphQLEnumValueDefinition;
 import graphql.schema.GraphQLFieldDefinition;
@@ -25,6 +26,7 @@ import graphql.schema.GraphQLInterfaceType;
 import graphql.schema.GraphQLList;
 import graphql.schema.GraphQLNamedSchemaElement;
 import graphql.schema.GraphQLNamedType;
+import graphql.schema.GraphQLNonNull;
 import graphql.schema.GraphQLObjectType;
 import graphql.schema.GraphQLScalarType;
 import graphql.schema.GraphQLSchema;
@@ -47,6 +49,7 @@ import io.micronaut.sourcegen.model.EnumDef;
 import io.micronaut.sourcegen.model.InterfaceDef;
 import io.micronaut.sourcegen.model.MethodDef;
 import io.micronaut.sourcegen.model.ObjectDef;
+import io.micronaut.sourcegen.model.ParameterDef;
 import io.micronaut.sourcegen.model.PropertyDef;
 import io.micronaut.sourcegen.model.RecordDef;
 import io.micronaut.sourcegen.model.TypeDef;
@@ -72,13 +75,16 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * Generates the Java types of a server from its schema: a record per object type and input object, an enum per enum, and
- * an interface per interface and union, which the records of its types implement.
- * The application returns and takes them in the resolver methods of its {@code @GraphQLApi} classes, which the annotation
- * processor checks against the schema.
+ * Generates the Java types of a server from its schema: a record per object type and input object, an enum per enum, an
+ * interface per interface and union, which the records of its types implement, and a resolver interface per field that a
+ * method resolves. The application implements the resolver interfaces in its {@code @GraphQLApi} classes, whose methods
+ * take the annotations from them, and which the annotation processor checks against the schema.
  *
  * <p>The record of an object type lacks the fields that a method resolves: those with arguments, and those named in
  * {@link ServerGeneratorConfig#resolverFields()}.</p>
+ *
+ * <p>A resolver interface has one method, for one field: of a root type, or of an object type if the record of the type
+ * lacks the field. It is named {@code <Type><Field>Resolver}.</p>
  *
  * <p>An interface or union is sealed when all its types are generated, as Java permits only classes of the generated
  * package. The interface of a GraphQL interface has an accessor for each field that the record of every one of its
@@ -98,7 +104,10 @@ public final class ServerGenerator {
         "rename the type, move the file, or generate the server into another package");
     private static final AnnotationDef NULLABLE = annotation("org.jspecify.annotations.Nullable");
     private static final AnnotationDef INTROSPECTED = annotation("io.micronaut.core.annotation.Introspected");
-    private static final String GRAPHQL_NAME = "io.micronaut.graphql.annotation.GraphQLName";
+    private static final String ANNOTATIONS = "io.micronaut.graphql.annotation.";
+    private static final String GRAPHQL_NAME = ANNOTATIONS + "GraphQLName";
+    // the name of the parameter that gets the object of a field
+    private static final String SOURCE = "source";
     // the first identifiers of the qualified names in the sources, and the supertypes that Java gives a type
     private static final Set<String> USED_NAMES = Set.of("java", "io", "org", "Object", "Record", "Enum");
     // the parameter slots of a method are at most 255 (JVMS 4.3.3), one of them this for a constructor
@@ -177,6 +186,7 @@ public final class ServerGenerator {
                 default -> { }
             }
         });
+        objectTypes().forEach(this::writeResolvers);
         if (!problems.isEmpty()) {
             throw new GraphQLSourceException("Unable to generate the GraphQL server:", problems);
         }
@@ -314,8 +324,7 @@ public final class ServerGenerator {
                 .returns(typeDef(field.getType(), field, isAbstract(GraphQLTypeUtil.unwrapAll(field.getType()))));
             String documentation = documentation(field.getDescription(), field.getDeprecationReason());
             if (documentation != null) {
-                // SourceGen 2.2.4 reads the Javadoc of a method, unlike that of a type, as a JavaPoet format
-                method.addJavadoc(JavaText.escapeJavadoc(documentation).replace("$", "$$"));
+                method.addJavadoc(methodJavadoc(JavaText.escapeJavadoc(documentation)));
             }
             builder.addMethod(method.build());
         }
@@ -349,6 +358,79 @@ public final class ServerGenerator {
             source = JavaText.unsealInterface(source, name);
         }
         sources.put(name + ".java", source);
+    }
+
+    private void writeResolvers(GraphQLObjectType type) {
+        // over all the fields: the name of a method must not depend on which of them are resolved, nor on their order
+        Map<String, String> methodNames = JavaNames.escape(type.getFieldDefinitions().stream().map(GraphQLFieldDefinition::getName).toList(),
+            // an interface cannot declare each signature of the methods of Object
+            name -> JavaNames.isReservedComponentName(name) || "equals".equals(name));
+        type.getFieldDefinitions().stream().filter(field -> isResolved(type, field))
+            .forEach(field -> writeResolver(type, field, methodNames.get(field.getName())));
+    }
+
+    private void writeResolver(GraphQLObjectType type, GraphQLFieldDefinition field, String methodName) {
+        String kind = !roots.contains(type) ? "Field"
+            : type.equals(schema.getQueryType()) ? "Query"
+            : type.equals(schema.getMutationType()) ? "Mutation" : "Subscription";
+        AnnotationDef.AnnotationDefBuilder annotation = AnnotationDef.builder(ClassTypeDef.of(ANNOTATIONS + kind));
+        if (!methodName.equals(field.getName())) {
+            annotation.addMember("value", field.getName());
+        }
+        if (kind.equals("Field") && config.typeMappings().containsKey(type.getName())) {
+            // the processor would take the type of the field from the name of the application's class
+            annotation.addMember("type", type.getName());
+        }
+        MethodDef.MethodDefBuilder method = MethodDef.builder(methodName)
+            .addModifiers(Modifier.PUBLIC, Modifier.ABSTRACT)
+            .addAnnotation(annotation.build())
+            .returns(kind.equals("Subscription") ? publisherDef(field)
+                : typeDef(field.getType(), field, isAbstract(GraphQLTypeUtil.unwrapAll(field.getType()))));
+        if (kind.equals("Field")) {
+            method.addParameter(ParameterDef.builder(SOURCE, ClassTypeDef.of(className(type)))
+                .addAnnotation(annotation(ANNOTATIONS + "Source"))
+                .build());
+        }
+        Map<String, String> parameterNames = JavaNames.escape(field.getArguments().stream().map(GraphQLArgument::getName).toList(),
+            name -> SourceVersion.isKeyword(name) || kind.equals("Field") && SOURCE.equals(name));
+        String description = documentation(field.getDescription(), field.getDeprecationReason());
+        StringBuilder javadoc = new StringBuilder(description == null ? "" : JavaText.escapeJavadoc(description));
+        String separator = "\n\n";
+        for (GraphQLArgument argument : field.getArguments()) {
+            String name = parameterNames.get(argument.getName());
+            // always with the name, so that it does not depend on the compiler option -parameters
+            method.addParameter(ParameterDef.builder(name, typeDef(argument.getType(), argument, false))
+                .addAnnotation(AnnotationDef.builder(ClassTypeDef.of(ANNOTATIONS + "Argument")).addMember("value", argument.getName()).build())
+                .build());
+            String documentation = documentation(argument.getDescription(), argument.getDeprecationReason());
+            if (documentation != null) {
+                javadoc.append(separator).append(param(name, documentation));
+                separator = "\n";
+            }
+        }
+        if (!javadoc.isEmpty()) {
+            method.addJavadoc(methodJavadoc(javadoc.toString().strip()));
+        }
+        String name = JavaNames.capitalize(type.getName()) + JavaNames.capitalize(field.getName()) + "Resolver";
+        InterfaceDef definition = InterfaceDef.builder(config.packageName() + "." + name)
+            .addModifiers(Modifier.PUBLIC)
+            .addJavadoc("Resolves {@code " + type.getName() + "." + field.getName() + "}.")
+            .addMethod(method.build())
+            .build();
+        if (sources.put(name + ".java", render(definition)) != null) {
+            problem(field, "Two generated types would have the name " + name + ", one of them the resolver interface of "
+                + coordinates(type, field) + ". Rename a type or a field in the schema");
+        }
+    }
+
+    /**
+     * @return the publisher of the events of a subscription, which has no {@code null} items
+     */
+    private TypeDef publisherDef(GraphQLFieldDefinition field) {
+        boolean covariant = isAbstract(GraphQLTypeUtil.unwrapAll(field.getType()));
+        TypeDef item = typeDef(GraphQLNonNull.nonNull(GraphQLTypeUtil.unwrapNonNull(field.getType())), field, covariant);
+        return TypeDef.parameterized(ClassTypeDef.of("org.reactivestreams.Publisher"),
+            isAbstract(GraphQLTypeUtil.unwrapNonNull(field.getType())) ? TypeDef.wildcardSubtypeOf(item) : item);
     }
 
     private static boolean isAbstract(GraphQLType type) {
@@ -401,12 +483,22 @@ public final class ServerGenerator {
             builder.addProperty(PropertyDef.builder(name).ofType(typeDef(field)).addAnnotations(graphQLName(name, field)).build());
             String documentation = documentation(field.getDescription(), deprecationReason(field));
             if (documentation != null) {
-                javadoc.append(separator).append("@param ").append(name).append(' ')
-                    .append(String.join("\n       ", JavaText.escapeJavadoc(documentation).split("\\R", -1)));
+                javadoc.append(separator).append(param(name, documentation));
                 separator = "\n";
             }
         }
         sources.put(typeNames.get(type.getName()) + ".java", render(builder.addJavadoc(javadoc.toString()).build()));
+    }
+
+    private static String param(String name, String documentation) {
+        return "@param " + name + " " + String.join("\n       ", JavaText.escapeJavadoc(documentation).split("\\R", -1));
+    }
+
+    /**
+     * @return the Javadoc of a method, which SourceGen 2.2.4 reads, unlike that of a type, as a JavaPoet format
+     */
+    private static String methodJavadoc(String javadoc) {
+        return javadoc.replace("$", "$$");
     }
 
     private static @Nullable String deprecationReason(GraphQLNamedSchemaElement field) {

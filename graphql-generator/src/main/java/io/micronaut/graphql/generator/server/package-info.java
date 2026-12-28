@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 /**
- * The generator of the Java types of a server.
+ * The generator of the Java types and resolver interfaces of a server.
  *
  * @since 6.0.0
  */

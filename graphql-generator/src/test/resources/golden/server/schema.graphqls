@@ -7,6 +7,14 @@ type Mutation {
   addBook(input: BookInput!): Book!
 }
 
+type Subscription {
+  "The books as they are added, for $1 */ each"
+  bookAdded(
+    "Only of this genre, if given"
+    genre: Genre
+  ): Book!
+}
+
 interface Node {
   id: ID!
 }

@@ -22,7 +22,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -494,6 +496,111 @@ class ServerGeneratorTest {
     }
 
     @Test
+    void aResolverInterfacePerResolvedField() {
+        generate("""
+            type Query { a(id: ID!, filter: [String!]): A  default: Int }
+            type Mutation { new(class: String, class_: Int, _: Int): Int }
+            type Subscription { events(after: Int): U! }
+            type A { plain: Int  b: B!  args(source: Int, source_: Int): [B]  equals(a: Int): Int  hashCode(a: Int): Int }
+            type B { c(n: Int): Int }
+            type C { a: Int }
+            union U = A | C
+            """, Map.of(), Map.of("B", "java.lang.Object"), Set.of("A.b"));
+
+        assertCompiles();
+        assertEquals(List.of("AArgsResolver.java", "ABResolver.java", "AEqualsResolver.java", "AHashCodeResolver.java",
+            "BCResolver.java", "MutationNewResolver.java", "QueryAResolver.java", "QueryDefaultResolver.java",
+            "SubscriptionEventsResolver.java"), resolvers());
+        assertTrue(source("AArgsResolver").contains("@Field"), source("AArgsResolver"));
+        assertTrue(source("AArgsResolver").contains("@Source A source, @Argument(\"source\") @Nullable Integer source__,"),
+            source("AArgsResolver"));
+        assertTrue(source("AEqualsResolver").contains("@Field(\n      \"equals\"\n  )") || source("AEqualsResolver").contains("@Field(\"equals\")"),
+            source("AEqualsResolver"));
+        assertTrue(source("BCResolver").contains("type = \"B\""), source("BCResolver"));
+        assertTrue(source("BCResolver").contains("@Source Object source"), source("BCResolver"));
+        assertTrue(source("MutationNewResolver").contains("@Argument(\"class\") @Nullable String class__"), source("MutationNewResolver"));
+        assertTrue(source("QueryAResolver").contains("@Argument(\"id\") String id"), source("QueryAResolver"));
+        assertTrue(source("SubscriptionEventsResolver").contains("Publisher<? extends U> events("), source("SubscriptionEventsResolver"));
+    }
+
+    @Test
+    void namesThatTheResolverInterfacesAlsoUse() {
+        generate("""
+            type Query { a(in: Argument): Field  b(n: Int): [Source]  c: Publisher  d: Mutation_  e: List }
+            type Subscription { f: Publisher }
+            type Field { a(n: Int): Subscription_  b(n: Int): Override }
+            type Source { a(n: Int): Source }
+            type Publisher { a: Int }
+            type Mutation_ { a: Int }
+            type Subscription_ { a: Int }
+            type Override { a: Int }
+            type List { a(n: [Int]): [List] }
+            input Argument { a: Int }
+            """, Map.of(), Map.of(), Set.of());
+
+        assertCompiles();
+    }
+
+    @Test
+    void theResolverInterfacesDoNotDependOnTheOrderOfDeclarations() {
+        String query = "a(n: Int): A";
+        String other = "b: B";
+        String a = "type A { x(n: Int): Int  class(n: Int): Int  class_(n: Int): Int }";
+        String b = "type B { y(n: Int): Int }";
+        generate("type Query { " + query + " " + other + " } " + a + " " + b, Map.of(), Map.of(), Set.of());
+        Map<String, String> first = resolvers().stream().collect(Collectors.toMap(name -> name, this::content));
+
+        generate(b + " type A { class_(n: Int): Int  class(n: Int): Int  x(n: Int): Int } type Query { " + other + " " + query + " }",
+            Map.of(), Map.of(), Set.of());
+
+        assertEquals(first, resolvers().stream().collect(Collectors.toMap(name -> name, this::content)));
+    }
+
+    @Test
+    void dollarSignsAndEndsOfCommentsInTheDescriptionsOfResolvers() {
+        generate("""
+            type Query {
+              "Costs $1, $$2 and $L. */ {@code */} @see Other"
+              a(
+                "In $ */ %s"
+                n: Int
+                "Old" old: Int @deprecated(reason: "Costs $3 */")
+              ): Int
+              b(n: Int @deprecated): Int @deprecated(reason: "$4")
+            }
+            """, Map.of(), Map.of(), Set.of());
+
+        assertCompiles();
+        String source = source("QueryAResolver");
+        assertTrue(source.contains("Costs $1, $$2 and $L. *&#47;"), source);
+        assertTrue(source.contains("@param n In $ *&#47; %s"), source);
+        assertTrue(source.contains("Deprecated: Costs $3 *&#47;"), source);
+        assertTrue(source("QueryBResolver").contains("Deprecated: $4"), source("QueryBResolver"));
+    }
+
+    @Test
+    void theNameOfAResolverInterfaceThatIsTaken() {
+        String message = problems("""
+            type Query { a(n: Int): Int  aB(n: Int): QueryAResolver }
+            type QueryA { b(n: Int): Int }
+            type QueryAResolver { a: Int }
+            type QueryAResolve { r: Int }
+            """, Map.of(), Map.of(), Set.of());
+
+        assertTrue(message.contains("Two generated types would have the name QueryAResolver, one of them the resolver interface of Query.a."),
+            message);
+        assertTrue(message.contains("Two generated types would have the name QueryABResolver, one of them the resolver interface of QueryA.b."),
+            message);
+    }
+
+    @Test
+    void anArgumentOfAScalarWithoutAJavaType() {
+        String message = problems("scalar Url type Query { a(url: Url): Int }", Map.of(), Map.of(), Set.of());
+
+        assertTrue(message.contains("The scalar Url has no Java type"), message);
+    }
+
+    @Test
     void invalidConfiguration() {
         Path schema = directory.resolve("schema.graphqls");
 
@@ -562,6 +669,18 @@ class ServerGeneratorTest {
                                          Set<String> resolverFields) {
         return new ServerGeneratorConfig(List.of(schema), directory.resolve("out"), "example", scalars, typeMappings,
             resolverFields, directory);
+    }
+
+    private List<String> resolvers() {
+        try (Stream<Path> files = Files.list(output())) {
+            return files.map(file -> file.getFileName().toString()).filter(name -> name.endsWith("Resolver.java")).sorted().toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private String content(String fileName) {
+        return Fixtures.read(output().resolve(fileName));
     }
 
     private Path output() {
