@@ -422,4 +422,49 @@ java -cp micronaut-graphql-generator.jar:graphql-java.jar:... io.micronaut.graph
     validate --schema src/main/resources/graphql --operations src/main/graphql
 ----
 
-The commands are `validate`, `diff`, `update-baseline` and `generate-client`, with the options `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars` and `--style <name>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
+The commands are `validate`, `diff`, `update-baseline`, `generate-client` and <<build-plugins-server-types, `generate-server`>>. Each refuses an option that it does not use. The options of the first four are `--schema`, `--operations`, `--baseline`, `--report-dir`, `--allow-breaking`, `--write-baseline`, `--output-dir`, `--package`, `--serdeable`, `--scalar <Scalar|Type.field>=<Java type>`, `--nullability <JSPECIFY|NONE>`, `--fail-on-unmapped-scalars` and `--style <name>`. The exit code is `1` when the sources have problems or the schema has breaking changes.
+
+[[build-plugins-server-types]]
+=== Server types
+
+For a schema-first application, `generate-server` writes the Java types that the resolver methods return and take: a record per object type and input type, and an enum per enum. It does not write the resolvers. The Gradle and Maven plugins do not run it yet.
+
+[source,bash]
+----
+java -cp micronaut-graphql-generator.jar:graphql-java.jar:... io.micronaut.graphql.generator.GeneratorMain \
+    generate-server --schema src/main/resources/graphql \
+    --output-dir build/generated/sources/graphql-server --package example.graphql \
+    --scalar Url=java.net.URI \
+    --type-mapping Node=example.Node \
+    --resolver-field Book.author
+----
+
+Compile the output directory as a source directory of the application, which needs Micronaut GraphQL on its class path.
+
+[cols="1,3"]
+|===
+|Option |Meaning
+
+|`--schema <path>`
+|An SDL file, or a directory of them. Required, and can be repeated.
+
+|`--output-dir <dir>`
+|The source directory to write to. Required. The command deletes the files of the package that it wrote before and no longer writes, and never replaces a file that it did not write.
+
+|`--package <name>`
+|The package of the types, `graphql.server` by default.
+
+|`--scalar <Scalar>=<Java type>`
+|The Java type of a scalar, such as `java.net.URI`, `long` or `java.util.Map<String, Object>`. Scalar descriptors in `META-INF/micronaut/graphql/scalars.properties` on the class path of the command are read too. A scalar without a type is an error. The application still provides the scalar at run time, as for any schema.
+
+|`--type-mapping <Type>=<class>`
+|A class or interface of the application that stands for a type, which is then not generated. Each interface and union needs one: the records of its types implement it.
+
+|`--resolver-field <Type.field>`
+|A field without arguments that a resolver method resolves, so that the record of the type lacks it. A field with arguments is always left out.
+
+|`--base-dir <dir>`
+|The directory that the paths in error messages are relative to.
+|===
+
+A record has no component for the fields of the `Query`, `Mutation` and `Subscription` types, which have no record. A name that Java does not allow, such as a field `class`, gets a trailing `_` in Java and keeps its GraphQL name through `@GraphQLName`.
