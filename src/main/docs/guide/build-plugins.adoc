@@ -468,3 +468,5 @@ Compile the output directory as a source directory of the application, which nee
 |===
 
 A record has no component for the fields of the `Query`, `Mutation` and `Subscription` types, which have no record. A name that Java does not allow, such as a field `class`, gets a trailing `_` in Java and keeps its GraphQL name through `@GraphQLName`.
+
+In a generated input record, an omitted field and an explicit `null` look the same: where you need the difference, map the input type to your own class with api:graphql.InputValue[] components.
