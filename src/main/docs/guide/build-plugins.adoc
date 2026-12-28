@@ -427,7 +427,7 @@ The commands are `validate`, `diff`, `update-baseline`, `generate-client` and <<
 [[build-plugins-server-types]]
 === Server types
 
-For a schema-first application, `generate-server` writes the Java types that the resolver methods return and take: a record per object type and input type, and an enum per enum. It does not write the resolvers. The Gradle and Maven plugins do not run it yet.
+For a schema-first application, `generate-server` writes the Java types that the resolver methods return and take: a record per object type and input type, an enum per enum, and an interface per interface and union. It does not write the resolvers. The Gradle and Maven plugins do not run it yet.
 
 [source,bash]
 ----
@@ -435,7 +435,7 @@ java -cp micronaut-graphql-generator.jar:graphql-java.jar:... io.micronaut.graph
     generate-server --schema src/main/resources/graphql \
     --output-dir build/generated/sources/graphql-server --package example.graphql \
     --scalar Url=java.net.URI \
-    --type-mapping Node=example.Node \
+    --type-mapping Money=example.Money \
     --resolver-field Book.author
 ----
 
@@ -458,7 +458,7 @@ Compile the output directory as a source directory of the application, which nee
 |The Java type of a scalar, such as `java.net.URI`, `long` or `java.util.Map<String, Object>`. A class that is not of `java.lang` needs its qualified name, and a nested class is named as `Outer.Inner`. Scalar descriptors in `META-INF/micronaut/graphql/scalars.properties` on the class path of the command are read too. A scalar without a type is an error. The application still provides the scalar at run time, as for any schema.
 
 |`--type-mapping <Type>=<class>`
-|A class or interface of the application that stands for a type, which is then not generated: its qualified name, and a nested class as `Outer.Inner`. Each interface and union needs one: the records of its types implement it.
+|A class or interface of the application that stands for a type, which is then not generated: its qualified name, and a nested class as `Outer.Inner`. The records implement the interface given for an interface or union.
 
 |`--resolver-field <Type.field>`
 |A field without arguments that a resolver method resolves, so that the record of the type lacks it. A field with arguments is always left out.
@@ -468,6 +468,22 @@ Compile the output directory as a source directory of the application, which nee
 |===
 
 A record has no component for the fields of the `Query`, `Mutation` and `Subscription` types, which have no record. A name that Java does not allow, such as a field `class`, gets a trailing `_` in Java and keeps its GraphQL name through `@GraphQLName`.
+
+==== Interfaces and unions
+
+A GraphQL interface or union becomes a Java interface that the records of its types implement, so that a resolver method can return it, and an interface that implements another extends it. The interface is sealed, so that a `switch` over it needs no `default` branch. Adding a type to the schema then breaks such a `switch` when the application compiles.
+
+The interface of a GraphQL interface has an accessor for a field only if the record of every one of its types holds the field. A field with arguments, in the interface or in one of its types, and a field named with `--resolver-field` for one of its types, has none. Lists of interfaces and unions are read with a wildcard, such as `List<? extends Node>`, as a type can narrow the type of the elements.
+
+Java permits only classes of the same package to implement a sealed interface. The interface is therefore not sealed when one of its types is mapped with `--type-mapping`, or is a root type. It is not sealed either when no type implements it. A mapped class has to implement the generated interface itself, with the accessors:
+
+[source,java]
+----
+public record Money(String amount) implements Item { // union Item = Review | Money
+}
+----
+
+A mapped class of an interface that extends a generated one has to extend that one too.
 
 In a generated input record, an omitted field and an explicit `null` look the same: where you need the difference, map the input type to your own class with api:graphql.InputValue[] components.
 
