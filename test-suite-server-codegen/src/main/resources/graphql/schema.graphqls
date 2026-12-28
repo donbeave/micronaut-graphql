@@ -49,6 +49,7 @@ type Review {
 type Money {
     amount: String!
     currency: String!
+    format(symbol: String!): String!
 }
 
 union SearchResult = Book | Author
@@ -93,8 +94,20 @@ type Query {
     items: [Item!]!
     similar(id: ID!): [Node!]!
     kind(id: ID!): String
+    "The book of a homepage, which is free of */ and costs $0."
+    byHomepage(
+        "Such as https://example.org/$id */"
+        url: Url!
+    ): Book
 }
 
 type Mutation {
     addBook(input: NewBook!): Book!
+    default(class: String!): String!
+    retitle(id: ID!, title: String!): Book
+}
+
+type Subscription {
+    bookAdded(genre: Genre): Book!
+    changes: Node!
 }

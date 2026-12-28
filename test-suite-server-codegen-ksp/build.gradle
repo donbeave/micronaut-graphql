@@ -35,6 +35,8 @@ def schema = javaSuite.dir("main/resources/graphql")
 sourceSets {
     main.resources.srcDir(javaSuite.dir("main/resources"))
     test.java.srcDir(javaSuite.dir("test/java"))
+    // it compiles the Java application again
+    test.java.exclude("example/shop/SchemaChangeTest.java")
 }
 
 def generated = layout.buildDirectory.dir("generated/sources/graphql-server")

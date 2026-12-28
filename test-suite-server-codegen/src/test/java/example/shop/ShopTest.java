@@ -22,7 +22,10 @@ import io.micronaut.context.ApplicationContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.reactivestreams.Publisher;
+import reactor.core.publisher.Flux;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -90,6 +93,33 @@ class ShopTest {
 
         assertEquals(List.of(), result.getErrors());
         assertEquals("{addBook={class=poem, genre=FICTION, price={amount=2}}}", result.<Object>getData().toString());
+    }
+
+    @Test
+    void argumentsOfACustomScalarAndKeywordNames() {
+        assertEquals("{byHomepage={id=b1}}", data("{ byHomepage(url: \"https://example.org/b1\") { id } }"));
+        assertEquals("{retitle={id=b2, title=Optics}}", data("mutation { retitle(id: \"b2\", title: \"Optics\") { id title } }"));
+        assertEquals("{default=poem}", data("mutation { default(class: \"poem\") }"));
+        assertEquals("{book={price={format=$9.50}}}", data("{ book(id: \"b1\") { price { format(symbol: \"$\") } } }"));
+    }
+
+    @Test
+    void subscriptions() {
+        assertEquals(List.of("{bookAdded={title=Physics}}"), events("subscription { bookAdded(genre: default) { title } }"));
+        assertEquals(List.of("{changes={__typename=Author, id=a1}}", "{changes={__typename=Book, id=b1}}"),
+            events("subscription { changes { __typename id } }"));
+    }
+
+    private List<String> events(String subscription) {
+        ExecutionResult result = graphQL.execute(subscription);
+        assertEquals(List.of(), result.getErrors());
+        return Flux.from(result.<Publisher<ExecutionResult>>getData())
+            .map(event -> {
+                assertEquals(List.of(), event.getErrors());
+                return event.<Object>getData().toString();
+            })
+            .collectList()
+            .block(Duration.ofSeconds(10));
     }
 
     private String data(String query) {

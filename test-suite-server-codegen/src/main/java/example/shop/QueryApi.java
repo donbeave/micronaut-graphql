@@ -19,124 +19,96 @@ import example.shop.graphql.Author;
 import example.shop.graphql.Book;
 import example.shop.graphql.BookFilter;
 import example.shop.graphql.Creator;
-import example.shop.graphql.Genre;
 import example.shop.graphql.Item;
-import example.shop.graphql.NewBook;
 import example.shop.graphql.Node;
 import example.shop.graphql.Person;
-import example.shop.graphql.SearchResult;
+import example.shop.graphql.QueryBookResolver;
+import example.shop.graphql.QueryBooksResolver;
+import example.shop.graphql.QueryByHomepageResolver;
+import example.shop.graphql.QueryCreatorsResolver;
+import example.shop.graphql.QueryItemsResolver;
+import example.shop.graphql.QueryKindResolver;
+import example.shop.graphql.QueryNodeResolver;
+import example.shop.graphql.QueryPersonResolver;
+import example.shop.graphql.QuerySearchResolver;
+import example.shop.graphql.QuerySimilarResolver;
 import example.shop.graphql.Review;
-import io.micronaut.graphql.annotation.Field;
+import example.shop.graphql.SearchResult;
 import io.micronaut.graphql.annotation.GraphQLApi;
-import io.micronaut.graphql.annotation.Mutation;
-import io.micronaut.graphql.annotation.Query;
-import io.micronaut.graphql.annotation.Source;
+import java.net.URI;
+import java.util.List;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
-import java.util.List;
-import java.util.Objects;
-import java.util.stream.Stream;
-
+// the methods take their annotations from the generated interfaces
 @GraphQLApi
-class ShopApi {
+class QueryApi implements QueryBookResolver, QueryBooksResolver, QueryByHomepageResolver, QuerySearchResolver, QueryNodeResolver,
+    QueryPersonResolver, QueryCreatorsResolver, QueryItemsResolver, QuerySimilarResolver, QueryKindResolver {
 
     private final Catalog catalog;
 
-    ShopApi(Catalog catalog) {
+    QueryApi(Catalog catalog) {
         this.catalog = catalog;
     }
 
-    @Query
-    @Nullable Book book(String id) {
+    @Override
+    public @Nullable Book book(String id) {
         return catalog.books.stream().filter(book -> book.id().equals(id)).findFirst().orElse(null);
     }
 
-    @Query
-    List<Book> books(@Nullable BookFilter filter, @Nullable Integer first) {
+    @Override
+    public List<Book> books(@Nullable BookFilter filter, @Nullable Integer first) {
         return catalog.books.stream()
             .filter(book -> filter == null || filter.genre() == null || filter.genre() == book.genre())
             .limit(first == null ? Long.MAX_VALUE : first)
             .toList();
     }
 
-    @Query
-    List<SearchResult> search(String text) {
+    @Override
+    public @Nullable Book byHomepage(URI url) {
+        return catalog.books.stream().filter(book -> url.equals(book.homepage())).findFirst().orElse(null);
+    }
+
+    @Override
+    public List<SearchResult> search(String text) {
         return Stream.<SearchResult>concat(catalog.books.stream(), Stream.of(catalog.author)).toList();
     }
 
-    @Query
-    @Nullable Node node(String id) {
+    @Override
+    public @Nullable Node node(String id) {
         return catalog.author.id().equals(id) ? catalog.author : book(id);
     }
 
-    @Query
-    @Nullable Person person() {
+    @Override
+    public @Nullable Person person() {
         return catalog.author;
     }
 
-    @Query
-    List<Creator> creators() {
+    // a list of a narrower type than the List<? extends Creator> of the interface
+    @Override
+    public List<Author> creators() {
         return List.of(catalog.author);
     }
 
-    @Query
-    List<Item> items() {
+    @Override
+    public List<Item> items() {
         return List.of(new Review(3, null), new Money("1", "EUR"));
     }
 
     // through the accessor of the interface
-    @Query
-    List<Node> similar(String id) {
+    @Override
+    public List<Node> similar(String id) {
         Node node = node(id);
         return node == null || node.similar() == null ? List.of() : List.copyOf(node.similar());
     }
 
     // no default branch, as the interface is sealed
-    @Query
-    @Nullable String kind(String id) {
+    @Override
+    public @Nullable String kind(String id) {
         return switch (node(id)) {
             case Book book -> "book " + book.title();
             case Person person -> "person";
             case null -> null;
         };
-    }
-
-    @Mutation
-    Book addBook(NewBook input) {
-        Book book = new Book("b" + (catalog.books.size() + 1), input.title(), input.class_(),
-            input.genre() == null ? Genre.SCIENCE : input.genre(), input.homepage(),
-            new Money(input.price().amount(), input.price().currency()), null);
-        catalog.books.add(book);
-        return book;
-    }
-
-    @Field
-    Author author(@Source Book book) {
-        return catalog.author;
-    }
-
-    @Field
-    String summary(@Source Book book) {
-        return "about " + book.title();
-    }
-
-    @Field
-    String label(@Source Book book, @Nullable String prefix) {
-        return Objects.toString(prefix, "") + book.title();
-    }
-
-    @Field
-    String label(@Source Author author, @Nullable String prefix) {
-        return Objects.toString(prefix, "") + author.name();
-    }
-
-    @Field
-    List<Review> reviews(@Source Book book, @Nullable Integer last) {
-        return Stream.of(new Review(5, "good"), new Review(4, null)).limit(last == null ? Long.MAX_VALUE : last).toList();
-    }
-
-    @Field
-    List<Book> books(@Source Author author) {
-        return catalog.books;
     }
 }
